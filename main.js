@@ -1203,12 +1203,31 @@ function aiPostJson(hostname, path_, headers, body) {
       const chunks = [];
       res.on('data', c => chunks.push(c));
       res.on('end', () => {
-        try { resolve({ status: res.statusCode, json: JSON.parse(Buffer.concat(chunks).toString()) }); }
-        catch(e) { reject(new Error('JSON parse fail: ' + e.message)); }
+        const raw = Buffer.concat(chunks).toString();
+        try { resolve({ status: res.statusCode, json: JSON.parse(raw), raw }); }
+        catch(e) { resolve({ status: res.statusCode, json: null, raw }); }
       });
     });
     req.on('error', reject);
     req.write(bodyStr); req.end();
+  });
+}
+function aiGetJson(hostname, path_, headers) {
+  return new Promise((resolve, reject) => {
+    const req = https.request({
+      hostname, path: path_, method: 'GET',
+      headers: { 'Content-Type':'application/json', ...headers }
+    }, res => {
+      const chunks = [];
+      res.on('data', c => chunks.push(c));
+      res.on('end', () => {
+        const raw = Buffer.concat(chunks).toString();
+        try { resolve({ status: res.statusCode, json: JSON.parse(raw), raw }); }
+        catch(e) { resolve({ status: res.statusCode, json: null, raw }); }
+      });
+    });
+    req.on('error', reject);
+    req.end();
   });
 }
 ipcMain.handle('ai-teach-call', async(_, { provider, apiKey, systemPrompt, userMsg, maxTokens }) => {
@@ -1220,40 +1239,59 @@ ipcMain.handle('ai-teach-call', async(_, { provider, apiKey, systemPrompt, userM
         { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
         { model: 'claude-3-5-haiku-20241022', max_tokens: maxTokens,
           system: systemPrompt, messages: [{ role:'user', content: userMsg }] });
-      if (r.status !== 200) return { ok:false, error: (r.json.error && r.json.error.message) || 'HTTP '+r.status };
-      text = (r.json.content && r.json.content[0] && r.json.content[0].text) || '';
+      if (r.status !== 200) return { ok:false, error: 'Claude HTTP '+r.status+': '+((r.json&&r.json.error&&r.json.error.message)||(r.raw||'').substring(0,200)) };
+      text = (r.json&&r.json.content && r.json.content[0] && r.json.content[0].text) || '';
     } else if (provider === 'openai') {
       const r = await aiPostJson('api.openai.com', '/v1/chat/completions',
         { 'Authorization': 'Bearer ' + apiKey },
         { model: 'gpt-4o-mini', max_tokens: maxTokens,
           messages: [{ role:'system', content: systemPrompt }, { role:'user', content: userMsg }] });
-      if (r.status !== 200) return { ok:false, error: (r.json.error && r.json.error.message) || 'HTTP '+r.status };
-      text = (r.json.choices && r.json.choices[0] && r.json.choices[0].message && r.json.choices[0].message.content) || '';
+      if (r.status !== 200) return { ok:false, error: 'OpenAI HTTP '+r.status+': '+((r.json&&r.json.error&&r.json.error.message)||(r.raw||'').substring(0,200)) };
+      text = (r.json&&r.json.choices && r.json.choices[0] && r.json.choices[0].message && r.json.choices[0].message.content) || '';
     } else if (provider === 'gemini') {
       const r = await aiPostJson('generativelanguage.googleapis.com',
-        '/v1beta/models/gemini-1.5-flash:generateContent?key=' + encodeURIComponent(apiKey), {},
-        { contents: [{ parts: [{ text: systemPrompt + '\n\n' + userMsg }] }], generationConfig: { maxOutputTokens: maxTokens } });
-      if (r.status !== 200) return { ok:false, error: (r.json.error && r.json.error.message) || 'HTTP '+r.status };
-      text = (r.json.candidates && r.json.candidates[0] && r.json.candidates[0].content && r.json.candidates[0].content.parts && r.json.candidates[0].content.parts[0] && r.json.candidates[0].content.parts[0].text) || '';
+        '/v1beta/models/gemini-2.0-flash:generateContent?key=' + encodeURIComponent(apiKey), {},
+        { contents: [{ parts: [{ text: systemPrompt + '\n\n' + userMsg }] }], generationConfig: { maxOutputTokens: Math.min(maxTokens,8192) } });
+      if (r.status !== 200) return { ok:false, error: 'Gemini HTTP '+r.status+': '+((r.json&&r.json.error&&r.json.error.message)||(r.raw||'').substring(0,200)) };
+      text = (r.json&&r.json.candidates && r.json.candidates[0] && r.json.candidates[0].content && r.json.candidates[0].content.parts && r.json.candidates[0].content.parts[0] && r.json.candidates[0].content.parts[0].text) || '';
     } else if (provider === 'grok') {
-      // Try grok-2-1212 first (stable), fall back to grok-beta if 404/400
-      let grokModel = 'grok-2-1212';
-      let r = await aiPostJson('api.x.ai', '/v1/chat/completions',
+      // Confirmed valid xAI model names (tested 2026-06-22): grok-3, grok-3-mini, grok-3-fast, grok-3-mini-fast
+      // Dead names (return "Model not found"): grok-beta, grok-2-1212, grok-2, grok-vision-beta
+      let grokModel = 'grok-3-fast'; // best default: fast, cheap, always-valid
+
+      // Step 1: ask xAI which models are actually available for this key
+      try {
+        const modRes = await aiGetJson('api.x.ai', '/v1/models', { 'Authorization': 'Bearer ' + apiKey });
+        if (modRes.status === 200 && modRes.json && Array.isArray(modRes.json.data)) {
+          const priority = ['grok-3-fast', 'grok-3-mini-fast', 'grok-3-mini', 'grok-3'];
+          let chosen = null;
+          for (const p of priority) {
+            const match = modRes.json.data.find(m => (m.id||'') === p);
+            if (match) { chosen = match.id; break; }
+          }
+          // fall back to first model in list if none of the priority ones matched
+          if (!chosen && modRes.json.data.length > 0) chosen = modRes.json.data[0].id;
+          if (chosen) grokModel = chosen;
+          log('[grok] models available: ' + modRes.json.data.map(m=>m.id).join(', ') + ' → selected: ' + grokModel);
+        } else {
+          log('[grok] /v1/models returned ' + modRes.status + ' — using default: ' + grokModel);
+        }
+      } catch(e) {
+        log('[grok] models lookup error: ' + e.message + ' — using default: ' + grokModel);
+      }
+
+      // Step 2: chat completion
+      const r = await aiPostJson('api.x.ai', '/v1/chat/completions',
         { 'Authorization': 'Bearer ' + apiKey },
-        { model: grokModel, max_tokens: Math.min(maxTokens, 4096),
+        { model: grokModel, max_tokens: Math.min(maxTokens, 4096), temperature: 0.7,
           messages: [{ role:'system', content: systemPrompt }, { role:'user', content: userMsg }] });
-      if ((r.status === 404 || r.status === 400) && r.json && r.json.error && String(r.json.error.message||'').includes('model')) {
-        grokModel = 'grok-beta';
-        r = await aiPostJson('api.x.ai', '/v1/chat/completions',
-          { 'Authorization': 'Bearer ' + apiKey },
-          { model: grokModel, max_tokens: Math.min(maxTokens, 4096),
-            messages: [{ role:'system', content: systemPrompt }, { role:'user', content: userMsg }] });
-      }
       if (r.status !== 200) {
-        const errMsg = (r.json && r.json.error && r.json.error.message) || JSON.stringify(r.json).substring(0,200);
-        return { ok:false, error: 'Grok HTTP '+r.status+': '+errMsg };
+        const errBody = r.json
+          ? ((r.json.error && (r.json.error.message || JSON.stringify(r.json.error))) || JSON.stringify(r.json).substring(0,300))
+          : (r.raw||'').substring(0,300);
+        return { ok:false, error: 'Grok HTTP '+r.status+' (model='+grokModel+'): '+errBody };
       }
-      text = (r.json.choices && r.json.choices[0] && r.json.choices[0].message && r.json.choices[0].message.content) || '';
+      text = (r.json && r.json.choices && r.json.choices[0] && r.json.choices[0].message && r.json.choices[0].message.content) || '';
     } else {
       return { ok:false, error: 'Unknown provider: ' + provider };
     }
