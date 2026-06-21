@@ -856,7 +856,7 @@ button, .ni, .ibtn, .sbtn, .btn, .pi, .tb-dot,
         <button id="agent-toggle-btn" style="padding:6px 16px;border-radius:8px;border:1px solid var(--border2);background:var(--s2);color:var(--text);font-size:12px;font-weight:600;cursor:pointer">Activate Agent</button>
       </div>
       <div style="display:flex;flex:1;overflow:hidden;">
-        <div style="width:310px;flex-shrink:0;border-right:1px solid var(--border);display:flex;flex-direction:column;overflow-y:auto;padding:16px;gap:12px;">
+        <div id="agent-sidebar" style="width:310px;min-width:180px;max-width:520px;flex-shrink:0;border-right:1px solid var(--border);display:flex;flex-direction:column;overflow-y:auto;padding:16px;gap:12px;">
           <div style="display:flex;flex-direction:column;gap:4px;">
             <div style="font-size:11px;font-weight:600;color:var(--text2)">Agent Model</div>
             <select class="sselect" id="agent-model-sel" style="width:100%;"><option value="">Use whatever's currently loaded</option></select>
@@ -926,11 +926,12 @@ button, .ni, .ibtn, .sbtn, .btn, .pi, .tb-dot,
             </div>
             <div id="tr-body" style="display:none;padding:10px;flex-direction:column;gap:8px;">
               <!-- Tab strip -->
-              <div style="display:flex;gap:3px;background:var(--dim,#1a1f2e);border-radius:6px;padding:2px;">
+              <div style="display:flex;gap:3px;background:var(--dim,#1a1f2e);border-radius:6px;padding:2px;flex-wrap:wrap;">
                 <button class="tr-tab act" data-tr="tr-teach">📝 Teach</button>
                 <button class="tr-tab" data-tr="tr-files">📁 Files</button>
                 <button class="tr-tab" data-tr="tr-links">🔗 Links</button>
                 <button class="tr-tab" data-tr="tr-base">📚 Base</button>
+                <button class="tr-tab" data-tr="tr-aiteach" style="color:#a78bfa;">🤖 AI Teach</button>
               </div>
 
               <!-- ── Teach ── -->
@@ -968,6 +969,42 @@ button, .ni, .ibtn, .sbtn, .btn, .pi, .tb-dot,
                 <button class="tr-btn" id="tr-base-clear" style="display:none;background:rgba(248,113,113,.12);color:#f87171;">🗑 Clear All Training Data</button>
               </div>
 
+              <!-- ── AI Teach ── -->
+              <div id="tr-aiteach" class="tr-pane">
+                <div style="font-size:10px;color:#a78bfa;font-weight:700;letter-spacing:.4px;">LET AN EXTERNAL AI TRAIN O-AI</div>
+                <div style="font-size:10px;color:var(--text3);line-height:1.5;">Connect Claude or ChatGPT — it will generate high-quality training examples tailored to O-AI's exact weaknesses and inject them into the planning prompt automatically.</div>
+                <select id="ait-provider" style="padding:6px 8px;border-radius:6px;border:1px solid var(--border2);background:var(--bg);color:var(--text);font-size:11px;width:100%;">
+                  <option value="">Choose AI provider…</option>
+                  <option value="claude">Claude (Anthropic)</option>
+                  <option value="openai">ChatGPT (OpenAI)</option>
+                  <option value="gemini">Gemini (Google)</option>
+                </select>
+                <input id="ait-key" class="tr-inp" type="password" placeholder="Paste API key here…">
+                <div style="display:flex;gap:6px;align-items:center;">
+                  <div style="font-size:10px;color:var(--text3);white-space:nowrap;">Examples to generate:</div>
+                  <select id="ait-count" style="flex:1;padding:5px 7px;border-radius:6px;border:1px solid var(--border2);background:var(--bg);color:var(--text);font-size:11px;">
+                    <option value="10">10 examples</option>
+                    <option value="20" selected>20 examples</option>
+                    <option value="40">40 examples</option>
+                    <option value="60">60 examples</option>
+                  </select>
+                </div>
+                <div style="font-size:10px;color:var(--text3);">Focus areas (the AI will prioritise these):</div>
+                <div style="display:flex;flex-wrap:wrap;gap:5px;" id="ait-focus-wrap">
+                  <label style="font-size:10px;display:flex;align-items:center;gap:3px;cursor:pointer;"><input type="checkbox" value="incognito" checked> Incognito search</label>
+                  <label style="font-size:10px;display:flex;align-items:center;gap:3px;cursor:pointer;"><input type="checkbox" value="repeat" checked> Repeat loops</label>
+                  <label style="font-size:10px;display:flex;align-items:center;gap:3px;cursor:pointer;"><input type="checkbox" value="files" checked> Files &amp; folders</label>
+                  <label style="font-size:10px;display:flex;align-items:center;gap:3px;cursor:pointer;"><input type="checkbox" value="email" checked> Email tasks</label>
+                  <label style="font-size:10px;display:flex;align-items:center;gap:3px;cursor:pointer;"><input type="checkbox" value="apps" checked> Opening apps</label>
+                  <label style="font-size:10px;display:flex;align-items:center;gap:3px;cursor:pointer;"><input type="checkbox" value="web" checked> Web research</label>
+                  <label style="font-size:10px;display:flex;align-items:center;gap:3px;cursor:pointer;"><input type="checkbox" value="casual"> Casual language</label>
+                  <label style="font-size:10px;display:flex;align-items:center;gap:3px;cursor:pointer;"><input type="checkbox" value="pc"> PC control</label>
+                </div>
+                <button class="tr-btn" id="ait-start-btn" style="background:rgba(167,139,250,.18);color:#a78bfa;">🤖 Start AI Teaching Session</button>
+                <div id="ait-log" style="display:none;background:var(--dim,#1a1f2e);border-radius:6px;padding:8px;font-size:10px;font-family:monospace;color:var(--text2);max-height:160px;overflow-y:auto;line-height:1.7;white-space:pre-wrap;"></div>
+                <div id="ait-result" style="display:none;font-size:10px;color:#10b981;font-weight:700;text-align:center;padding:4px 0;"></div>
+              </div>
+
               <!-- ── AI Enhancement (optional) ── -->
               <div style="border-top:1px solid rgba(16,185,129,.15);padding-top:8px;display:flex;flex-direction:column;gap:5px;">
                 <div style="font-size:10px;color:var(--text3);">🤖 AI Enhancement — summarises files &amp; pages using an external AI:</div>
@@ -988,6 +1025,8 @@ button, .ni, .ibtn, .sbtn, .btn, .pi, .tb-dot,
             <div id="agent-plan-list" style="display:flex;flex-direction:column;gap:4px;"></div>
           </div>
         </div>
+        <!-- Drag handle — resize sidebar width -->
+        <div id="agent-resize-handle" style="width:5px;flex-shrink:0;cursor:col-resize;background:transparent;position:relative;z-index:10;transition:background .15s;" title="Drag to resize"></div>
         <div style="flex:1;display:flex;flex-direction:column;overflow:hidden;">
           <div style="padding:10px 16px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:8px;flex-shrink:0;">
             <span style="font-size:12px;font-weight:700;color:var(--bright)">Activity Log</span>
@@ -6561,16 +6600,25 @@ function getAgentTrainingBlock(){
   var items=(at&&at.items)||[];
   if(!items.length) return '';
   var instrs=items.filter(function(x){return x.type==='instruction';});
-  var know=items.filter(function(x){return x.type!=='instruction';});
+  var aiEx=items.filter(function(x){return x.type==='ai-teach';});
+  var know=items.filter(function(x){return x.type!=='instruction'&&x.type!=='ai-teach';});
   var out='';
   if(instrs.length){
     out+='[USER-TRAINED RULES — always follow these, higher priority than defaults]\n';
-    instrs.slice(0,8).forEach(function(x){ out+='• '+(x.content||'').substring(0,260)+'\n'; });
+    instrs.slice(0,8).forEach(function(x){ out+='• '+(x.content||x.text||'').substring(0,260)+'\n'; });
+  }
+  if(aiEx.length){
+    // AI-generated TASK/JSON examples — injected directly as planning examples
+    // Cap at 10 to avoid context overflow (~4000 chars ≈ 1000 tokens)
+    out+='\n[AI-GENERATED TRAINING EXAMPLES — generated by Claude/GPT, follow these patterns exactly]\n\n';
+    aiEx.slice(0,10).forEach(function(x){
+      out+=(x.text||x.content||'').substring(0,500)+'\n\n';
+    });
   }
   if(know.length){
     out+='\n[USER-TRAINED KNOWLEDGE — use when relevant to the task]\n';
-    know.slice(0,5).forEach(function(x){
-      out+=(x.title?'['+x.title+']: ':'')+(x.content||'').substring(0,600)+'\n\n';
+    know.slice(0,4).forEach(function(x){
+      out+=(x.title?'['+x.title+']: ':'')+(x.content||x.text||'').substring(0,500)+'\n\n';
     });
   }
   return out.trim();
@@ -6582,7 +6630,7 @@ function saveTrainingItem(item){
   item.id='tr_'+Date.now()+'_'+Math.random().toString(36).slice(2,7);
   item.at=new Date().toLocaleDateString();
   DATA.agentTraining.items.unshift(item);
-  if(DATA.agentTraining.items.length>80) DATA.agentTraining.items=DATA.agentTraining.items.slice(0,80);
+  if(DATA.agentTraining.items.length>200) DATA.agentTraining.items=DATA.agentTraining.items.slice(0,200);
   if(OAI) OAI.writeStore(DATA).catch(function(){});
   updateTrainingCount();
 }
@@ -6669,6 +6717,38 @@ function initAgentTraining(){
     if(arrow) arrow.textContent=open?'▶':'▼';
   });
 
+  // ── Sidebar resize handle ────────────────────────────────────────
+  (function(){
+    var handle=document.getElementById('agent-resize-handle');
+    var sidebar=document.getElementById('agent-sidebar');
+    if(!handle||!sidebar) return;
+    // Restore saved width
+    var saved=localStorage.getItem('oai-sidebar-w');
+    if(saved) sidebar.style.width=saved;
+    // Hover highlight
+    handle.addEventListener('mouseenter',function(){ handle.style.background='var(--bright)'; });
+    handle.addEventListener('mouseleave',function(){ if(!window._sidebarDragging) handle.style.background='transparent'; });
+    var dragging=false, startX=0, startW=0;
+    handle.addEventListener('mousedown',function(e){
+      dragging=true; window._sidebarDragging=true;
+      startX=e.clientX; startW=sidebar.getBoundingClientRect().width;
+      document.body.style.cursor='col-resize'; document.body.style.userSelect='none';
+      e.preventDefault();
+    });
+    document.addEventListener('mousemove',function(e){
+      if(!dragging) return;
+      var nw=Math.max(200,Math.min(560,startW+(e.clientX-startX)));
+      sidebar.style.width=nw+'px';
+    });
+    document.addEventListener('mouseup',function(){
+      if(!dragging) return;
+      dragging=false; window._sidebarDragging=false;
+      handle.style.background='transparent';
+      document.body.style.cursor=''; document.body.style.userSelect='';
+      localStorage.setItem('oai-sidebar-w',sidebar.style.width);
+    });
+  })();
+
   // Tab switching
   document.querySelectorAll('.tr-tab').forEach(function(btn){
     btn.addEventListener('click',function(){
@@ -6680,6 +6760,183 @@ function initAgentTraining(){
       if(btn.dataset.tr==='tr-base') renderTrainingBase();
     });
   });
+
+  // ── AI Teaching Engine ───────────────────────────────────────────
+  (function(){
+    var startBtn=document.getElementById('ait-start-btn');
+    var provSel=document.getElementById('ait-provider');
+    var keyInp2=document.getElementById('ait-key');
+    var countSel=document.getElementById('ait-count');
+    var logEl=document.getElementById('ait-log');
+    var resultEl=document.getElementById('ait-result');
+    if(!startBtn) return;
+
+    function aitLog(msg){ if(logEl){ logEl.style.display=''; logEl.textContent+=msg+'\n'; logEl.scrollTop=logEl.scrollHeight; } }
+    function aitClear(){ if(logEl){ logEl.textContent=''; logEl.style.display='none'; } if(resultEl){ resultEl.style.display='none'; resultEl.textContent=''; } }
+
+    // Load saved provider/key
+    if(DATA.aitProvider && provSel) provSel.value=DATA.aitProvider;
+    if(DATA.aitKey && keyInp2) keyInp2.value=DATA.aitKey;
+    if(provSel) provSel.addEventListener('change',function(){ DATA.aitProvider=provSel.value; if(OAI) OAI.writeStore(DATA).catch(function(){}); });
+    if(keyInp2) keyInp2.addEventListener('change',function(){ DATA.aitKey=keyInp2.value; if(OAI) OAI.writeStore(DATA).catch(function(){}); });
+
+    startBtn.addEventListener('click',async function(){
+      var provider=provSel&&provSel.value;
+      var apiKey=keyInp2&&keyInp2.value.trim();
+      var count=parseInt((countSel&&countSel.value)||'20');
+      // Collect focus areas
+      var focuses=[];
+      document.querySelectorAll('#ait-focus-wrap input[type=checkbox]').forEach(function(cb){ if(cb.checked) focuses.push(cb.value); });
+      if(!provider){ alert('Choose an AI provider first.'); return; }
+      if(!apiKey){ alert('Paste your API key first.'); return; }
+      // Save key
+      DATA.aitProvider=provider; DATA.aitKey=apiKey;
+      if(OAI) OAI.writeStore(DATA).catch(function(){});
+
+      aitClear();
+      startBtn.disabled=true; startBtn.textContent='Training in progress…';
+      aitLog('Starting AI teaching session with '+provider+'…');
+      aitLog('Asking it to generate '+count+' examples focused on: '+focuses.join(', ')+'…');
+
+      // ── Build the detailed teaching prompt ──────────────────────
+      var focusDesc={
+        incognito:'Opening Chrome incognito + searching + clicking real results + repeating N times',
+        repeat:'Tasks that say "do X N times / 50 times / 100 times" — use repeat:N in plan JSON, NOT N separate steps',
+        files:'Creating, editing, reading, moving, deleting files and folders on Windows',
+        email:'Sending emails via Gmail SMTP — correct JSON plan with to/from/subject/body/autoSend',
+        apps:'Opening apps by name — must use installed app names, never Microsoft Store for already-installed apps',
+        web:'Web research, reading websites, deep research, summarising pages',
+        casual:'Casual / slangy user language: "pull up" = open, "shoot an email" = send email, "jot down" = write to file, "dig up info" = research',
+        pc:'Cursor control, screenshots, hotkeys, window focus, typing text into apps'
+      };
+      var focusLines=focuses.map(function(f){ return '• '+focusDesc[f]; }).join('\n');
+
+      var systemPrompt=[
+        'You are an expert AI trainer. Your ONLY job in this session is to generate high-quality few-shot training examples for O-AI, a local desktop AI assistant.',
+        '',
+        '━━ WHAT IS O-AI ━━',
+        'O-AI runs on tiny local language models (1B–8B parameters, 4096–8192 token context). It controls the user\'s Windows PC by generating a JSON plan with steps. The plan is parsed and executed step by step.',
+        '',
+        '━━ HOW STUPID O-AI IS (READ THIS CAREFULLY) ━━',
+        'O-AI\'s local LLM is very dumb and makes these mistakes constantly:',
+        '1. YOUTUBE HALLUCINATION — for ANY task it doesn\'t understand, it generates a step to open YouTube and play a "fun video". This happens even for tasks about files, emails, or research.',
+        '2. PLACEHOLDER URLS — it writes urls like "something", "the website", "<url>", "example.com" instead of real https:// addresses.',
+        '3. WRONG STEP TYPES — it invents step types that don\'t exist (e.g. "browse_web", "search_google", "navigate") instead of using the real ones.',
+        '4. IGNORES REPEAT — when told to do something 50 times, it either creates 50 separate identical steps (hitting the token limit) or only does it once. It never uses the repeat:N plan field.',
+        '5. CASUAL LANGUAGE BLINDNESS — "pull up netflix" → it plans nothing. "shoot my boss an email" → it opens a browser. It can\'t map casual words to real actions.',
+        '6. FALSE DONE — it says "DONE" even when every step failed.',
+        '7. INCOGNITO CONFUSION — "open incognito and search X and click the result" → it just opens https://www.google.com in incognito. It doesn\'t use search_and_click which actually finds and opens the result.',
+        '8. WRONG APP PATHS — it tries to open Microsoft Store for apps already installed (Apple Music, Netflix, etc.).',
+        '',
+        '━━ THE STEP TYPES IT CAN USE ━━',
+        'open:{app} | open_url:{url} | open_incognito:{url} | search_and_click:{query,target?,incognito?} | type:{text} | hotkey:{keys} | click:{x,y} | click_by_name:{name} | wait:{seconds} | shell:{command} | create_file:{path,content} | edit_file:{path,find,replace} | read_file:{path} | create_folder:{path} | open_folder:{path} | web_search:{query} | read_website:{url,goal?} | deep_research:{query} | gmail_send:{to,from,subject,body,autoSend} | move_cursor:{x,y} | screenshot:{} | play_youtube:{query} | run_code:{language,code} | open_social:{platform} | open_profile:{profile} | ask_user:{question,options?} | speak:{text} | show_notification:{title,body} | complete:{message}',
+        '',
+        '━━ THE PLAN JSON FORMAT ━━',
+        '{"plan_summary":"short description","steps":[...steps...],"repeat":N,"delay_ms":1200}',
+        'repeat and delay_ms are optional — only use when the user explicitly says to do something N times.',
+        '',
+        '━━ FOCUS AREAS FOR THIS SESSION ━━',
+        focusLines,
+        '',
+        '━━ YOUR TASK ━━',
+        'Generate exactly '+count+' high-quality training examples. Each must be:',
+        '- A realistic task a real user would say (casual, natural language)',
+        '- Followed immediately by the correct JSON plan',
+        '- Diverse — cover all the focus areas above',
+        '- Fixing the exact failure modes listed above',
+        '',
+        'Format — STRICTLY follow this. One blank line between examples:',
+        'TASK: "user message here"',
+        '{"plan_summary":"...","steps":[...]}',
+        '',
+        'RULES:',
+        '• Never use placeholder URLs — always use real https:// addresses',
+        '• Never add play_youtube steps for non-video tasks',
+        '• Use search_and_click when user wants to search then click a result',
+        '• Use repeat:N (not N duplicate steps) when user says "X times"',
+        '• Map casual words correctly: pull up=open, ping/shoot=email, jot=file, dig into=research',
+        '• Use complete:{message} as the last step always',
+        '• Output ONLY the examples. No explanation, no intro, no headers.',
+      ].join('\n');
+
+      // ── Call the API ─────────────────────────────────────────────
+      var generated='';
+      try{
+        if(provider==='claude'){
+          aitLog('Calling Claude API (claude-3-5-haiku-20241022)…');
+          var resp=await fetch('https://api.anthropic.com/v1/messages',{
+            method:'POST',
+            headers:{'x-api-key':apiKey,'anthropic-version':'2023-06-01','content-type':'application/json'},
+            body:JSON.stringify({model:'claude-3-5-haiku-20241022',max_tokens:8000,system:systemPrompt,messages:[{role:'user',content:'Generate the '+count+' training examples now. Output ONLY the TASK/JSON pairs, nothing else.'}]})
+          });
+          if(!resp.ok){ var e=await resp.json(); throw new Error(e.error&&e.error.message||'HTTP '+resp.status); }
+          var d=await resp.json();
+          generated=(d.content&&d.content[0]&&d.content[0].text)||'';
+        } else if(provider==='openai'){
+          aitLog('Calling OpenAI API (gpt-4o-mini)…');
+          var resp=await fetch('https://api.openai.com/v1/chat/completions',{
+            method:'POST',
+            headers:{'Authorization':'Bearer '+apiKey,'Content-Type':'application/json'},
+            body:JSON.stringify({model:'gpt-4o-mini',max_tokens:8000,messages:[{role:'system',content:systemPrompt},{role:'user',content:'Generate the '+count+' training examples now. Output ONLY the TASK/JSON pairs, nothing else.'}]})
+          });
+          if(!resp.ok){ var e=await resp.json(); throw new Error((e.error&&e.error.message)||'HTTP '+resp.status); }
+          var d=await resp.json();
+          generated=(d.choices&&d.choices[0]&&d.choices[0].message&&d.choices[0].message.content)||'';
+        } else if(provider==='gemini'){
+          aitLog('Calling Gemini API (gemini-1.5-flash)…');
+          var resp=await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key='+encodeURIComponent(apiKey),{
+            method:'POST',
+            headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({contents:[{parts:[{text:systemPrompt+'\n\nGenerate the '+count+' training examples now. Output ONLY the TASK/JSON pairs, nothing else.'}]}],generationConfig:{maxOutputTokens:8000}})
+          });
+          if(!resp.ok){ var e=await resp.json(); throw new Error((e.error&&e.error.message)||'HTTP '+resp.status); }
+          var d=await resp.json();
+          generated=((d.candidates&&d.candidates[0]&&d.candidates[0].content&&d.candidates[0].content.parts&&d.candidates[0].content.parts[0]&&d.candidates[0].content.parts[0].text)||'');
+        }
+      } catch(err){
+        aitLog('ERROR: '+err.message);
+        startBtn.disabled=false; startBtn.textContent='🤖 Start AI Teaching Session';
+        return;
+      }
+
+      if(!generated){ aitLog('No output received from API.'); startBtn.disabled=false; startBtn.textContent='🤖 Start AI Teaching Session'; return; }
+      aitLog('Got response ('+generated.length+' chars). Parsing examples…');
+
+      // ── Parse generated examples and save as training items ──────
+      var saved=0;
+      // Split on lines starting with TASK:
+      var blocks=generated.split(/(?=TASK:\s*")/i).map(function(b){ return b.trim(); }).filter(Boolean);
+      blocks.forEach(function(block){
+        var taskM=block.match(/TASK:\s*"([^"]+)"/i);
+        var jsonM=block.match(/(\{[\s\S]*\})/);
+        if(!taskM||!jsonM) return;
+        var taskText=taskM[1].trim();
+        var jsonText=jsonM[1].trim();
+        // Validate JSON
+        try{ JSON.parse(jsonText); }catch(_){ return; }
+        // Save as training item
+        if(!DATA.agentTraining) DATA.agentTraining={items:[],apiProvider:'',apiKey:''};
+        if(!DATA.agentTraining.items) DATA.agentTraining.items=[];
+        var item={id:Date.now()+'-'+saved,type:'ai-teach',title:'[AI] '+taskText.substring(0,60),text:'TASK: "'+taskText+'"\n'+jsonText,date:new Date().toLocaleDateString(),provider:provider};
+        DATA.agentTraining.items.unshift(item);
+        saved++;
+      });
+
+      if(saved>0){
+        if(OAI) OAI.writeStore(DATA).catch(function(){});
+        aitLog('Saved '+saved+' training examples to knowledge base!');
+        if(resultEl){ resultEl.style.display=''; resultEl.textContent='✓ '+saved+' examples saved — O-AI will use them immediately!'; }
+        // Refresh base tab if open
+        if(typeof renderTrainingBase==='function') try{ renderTrainingBase(); }catch(_){}
+        // Update count badge
+        var badge=document.getElementById('tr-count');
+        if(badge){ badge.textContent=(DATA.agentTraining&&DATA.agentTraining.items&&DATA.agentTraining.items.length||0)+' items'; badge.style.display=''; }
+      } else {
+        aitLog('Could not parse any valid examples from the response. Try again.');
+      }
+      startBtn.disabled=false; startBtn.textContent='🤖 Start AI Teaching Session';
+    });
+  })();
 
   // Load saved API provider/key
   var prov=document.getElementById('tr-ai-prov');
