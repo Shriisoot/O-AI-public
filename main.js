@@ -769,6 +769,7 @@ function createWindow() {
   mainWindow = new BrowserWindow({
     width:1300, height:840, minWidth:960, minHeight:640,
     backgroundColor:'#080808',
+    icon: getOaiIcon(64),
     titleBarStyle: PLT==='darwin' ? 'hiddenInset' : 'hidden', frame: false,
     webPreferences: {
       preload: path.join(__dirname,'preload.js'),
@@ -812,10 +813,10 @@ function createPetWindow() {
     const store = readStore();
     const disp  = screen.getPrimaryDisplay();
     const { width, height } = disp.workAreaSize;
-    const savedPos = store.petPosition || [width - 150, height - 210];
+    const savedPos = store.petPosition || [width - 160, height - 355];
     petWindow = new BrowserWindow({
       x: savedPos[0], y: savedPos[1],
-      width: 130, height: 185,
+      width: 150, height: 340,
       transparent: true,
       frame: false,
       resizable: false,
@@ -870,9 +871,77 @@ ipcMain.on('pet-mood',      (_, d) => { if (petWindow && !petWindow.isDestroyed(
 ipcMain.on('pet-say',       (_, d) => { if (petWindow && !petWindow.isDestroyed()) petWindow.webContents.send('pet-say', d); });
 ipcMain.on('pet-listening', (_, d) => { if (petWindow && !petWindow.isDestroyed()) petWindow.webContents.send('pet-listening', d); });
 
+// ── Generate the O-AI logo icon PNG at runtime (no external assets needed) ──
+function createOaiIconPNG(size) {
+  size = size || 32;
+  const zlib = require('zlib');
+  const pixels = Buffer.alloc(size * size * 4, 0);
+  const cx = size / 2, cy = size / 2, rOuter = size / 2 - 0.5;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const dx = x + 0.5 - cx, dy = y + 0.5 - cy;
+      const d = Math.sqrt(dx * dx + dy * dy);
+      const idx = (y * size + x) * 4;
+      if (d <= rOuter) {
+        const t = d / rOuter;
+        // Purple gradient: bright centre → deep edge
+        pixels[idx]   = Math.round(196 - t * 72);   // R: 196→124
+        pixels[idx+1] = Math.round(139 - t * 81);   // G: 139→58
+        pixels[idx+2] = Math.round(253 - t * 16);   // B: 253→237
+        pixels[idx+3] = Math.min(255, Math.round((rOuter - d + 1) * 255));
+      }
+      // ring at ~0.55–0.75 r
+      const rI = rOuter * 0.55, rO2 = rOuter * 0.75;
+      if (d >= rI && d <= rO2) {
+        const a = Math.min(1, Math.min(d - rI, rO2 - d) * 5);
+        pixels[idx]   = Math.round(pixels[idx]   + (228 - pixels[idx])   * a * 0.9);
+        pixels[idx+1] = Math.round(pixels[idx+1] + (213 - pixels[idx+1]) * a * 0.9);
+        pixels[idx+2] = Math.round(pixels[idx+2] + (255 - pixels[idx+2]) * a * 0.9);
+        pixels[idx+3] = Math.max(pixels[idx+3], Math.round(a * 220));
+      }
+      // centre dot
+      if (d <= rOuter * 0.15) {
+        pixels[idx] = 240; pixels[idx+1] = 230; pixels[idx+2] = 255; pixels[idx+3] = 255;
+      }
+    }
+  }
+  // PNG encode
+  const crcTbl = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = (c&1) ? (0xEDB88320^(c>>>1)) : (c>>>1); crcTbl[n]=c; }
+  const crc32 = buf => { let c=0xFFFFFFFF; for (let i=0;i<buf.length;i++) c=crcTbl[(c^buf[i])&0xFF]^(c>>>8); return (c^0xFFFFFFFF)>>>0; };
+  const mkChunk = (type, data) => {
+    const tb = Buffer.from(type,'ascii'), lb = Buffer.alloc(4), cb = Buffer.alloc(4);
+    lb.writeUInt32BE(data.length, 0);
+    cb.writeUInt32BE(crc32(Buffer.concat([tb, data])), 0);
+    return Buffer.concat([lb, tb, data, cb]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(size,0); ihdr.writeUInt32BE(size,4);
+  ihdr[8]=8; ihdr[9]=6; // 8-bit RGBA
+  const raw = Buffer.alloc(size*(1+size*4));
+  for (let y=0;y<size;y++) {
+    raw[y*(1+size*4)]=0;
+    pixels.copy(raw, y*(1+size*4)+1, y*size*4, (y+1)*size*4);
+  }
+  return Buffer.concat([
+    Buffer.from([0x89,0x50,0x4E,0x47,0x0D,0x0A,0x1A,0x0A]),
+    mkChunk('IHDR', ihdr),
+    mkChunk('IDAT', zlib.deflateSync(raw)),
+    mkChunk('IEND', Buffer.alloc(0))
+  ]);
+}
+let _oaiIcon = null;
+function getOaiIcon(size) {
+  try {
+    const { nativeImage } = require('electron');
+    const png = createOaiIconPNG(size || 32);
+    return nativeImage.createFromBuffer(png);
+  } catch(e) { return require('electron').nativeImage.createEmpty(); }
+}
+
 function createTray() {
-  const { nativeImage } = require('electron');
-  tray = new Tray(nativeImage.createEmpty());
+  const icon = getOaiIcon(32);
+  tray = new Tray(icon);
   tray.setToolTip('O-AI');
   tray.setContextMenu(Menu.buildFromTemplate([
     { label:'O-AI v5.0', enabled:false }, { type:'separator' },
@@ -1120,6 +1189,66 @@ ipcMain.handle('search-and-click', async(_, { query='', target='', incognito=tru
   }
 
   return { ok:true, url:chosen };
+});
+
+// ── AI Teaching: proxy all AI API calls through Node to avoid renderer CORS ──
+// Supports: claude, openai, gemini, grok
+function aiPostJson(hostname, path_, headers, body) {
+  return new Promise((resolve, reject) => {
+    const bodyStr = JSON.stringify(body);
+    const req = https.request({
+      hostname, path: path_, method: 'POST',
+      headers: { 'Content-Type':'application/json', 'Content-Length':Buffer.byteLength(bodyStr), ...headers }
+    }, res => {
+      const chunks = [];
+      res.on('data', c => chunks.push(c));
+      res.on('end', () => {
+        try { resolve({ status: res.statusCode, json: JSON.parse(Buffer.concat(chunks).toString()) }); }
+        catch(e) { reject(new Error('JSON parse fail: ' + e.message)); }
+      });
+    });
+    req.on('error', reject);
+    req.write(bodyStr); req.end();
+  });
+}
+ipcMain.handle('ai-teach-call', async(_, { provider, apiKey, systemPrompt, userMsg, maxTokens }) => {
+  maxTokens = maxTokens || 8000;
+  try {
+    let text = '';
+    if (provider === 'claude') {
+      const r = await aiPostJson('api.anthropic.com', '/v1/messages',
+        { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
+        { model: 'claude-3-5-haiku-20241022', max_tokens: maxTokens,
+          system: systemPrompt, messages: [{ role:'user', content: userMsg }] });
+      if (r.status !== 200) return { ok:false, error: (r.json.error && r.json.error.message) || 'HTTP '+r.status };
+      text = (r.json.content && r.json.content[0] && r.json.content[0].text) || '';
+    } else if (provider === 'openai') {
+      const r = await aiPostJson('api.openai.com', '/v1/chat/completions',
+        { 'Authorization': 'Bearer ' + apiKey },
+        { model: 'gpt-4o-mini', max_tokens: maxTokens,
+          messages: [{ role:'system', content: systemPrompt }, { role:'user', content: userMsg }] });
+      if (r.status !== 200) return { ok:false, error: (r.json.error && r.json.error.message) || 'HTTP '+r.status };
+      text = (r.json.choices && r.json.choices[0] && r.json.choices[0].message && r.json.choices[0].message.content) || '';
+    } else if (provider === 'gemini') {
+      const r = await aiPostJson('generativelanguage.googleapis.com',
+        '/v1beta/models/gemini-1.5-flash:generateContent?key=' + encodeURIComponent(apiKey), {},
+        { contents: [{ parts: [{ text: systemPrompt + '\n\n' + userMsg }] }], generationConfig: { maxOutputTokens: maxTokens } });
+      if (r.status !== 200) return { ok:false, error: (r.json.error && r.json.error.message) || 'HTTP '+r.status };
+      text = (r.json.candidates && r.json.candidates[0] && r.json.candidates[0].content && r.json.candidates[0].content.parts && r.json.candidates[0].content.parts[0] && r.json.candidates[0].content.parts[0].text) || '';
+    } else if (provider === 'grok') {
+      const r = await aiPostJson('api.x.ai', '/v1/chat/completions',
+        { 'Authorization': 'Bearer ' + apiKey },
+        { model: 'grok-3-mini', max_tokens: maxTokens,
+          messages: [{ role:'system', content: systemPrompt }, { role:'user', content: userMsg }] });
+      if (r.status !== 200) return { ok:false, error: (r.json.error && r.json.error.message) || 'HTTP '+r.status };
+      text = (r.json.choices && r.json.choices[0] && r.json.choices[0].message && r.json.choices[0].message.content) || '';
+    } else {
+      return { ok:false, error: 'Unknown provider: ' + provider };
+    }
+    return { ok:true, text };
+  } catch(e) {
+    return { ok:false, error: e.message };
+  }
 });
 
 // Real-time web search: search engines + fetch top pages → return distilled text

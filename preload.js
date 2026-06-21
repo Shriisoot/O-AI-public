@@ -118,6 +118,7 @@ contextBridge.exposeInMainWorld('oai', {
   openChromeProfile:(folder,url)=>ipcRenderer.invoke('open-chrome-profile',{folder,url}),
   openUrl:       (url)=>ipcRenderer.invoke('open-url',url),
   searchAndClick:(o)  =>ipcRenderer.invoke('search-and-click',o),
+  aiTeachCall:   (o)  =>ipcRenderer.invoke('ai-teach-call',o),
   showNotification:(t,b)=>ipcRenderer.send('show-notification',{title:t,body:b}),
   openExternal:     url =>ipcRenderer.send('open-external',url),
   // Desktop pet (floating overlay window)

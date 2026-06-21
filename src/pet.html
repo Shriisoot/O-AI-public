@@ -5,15 +5,16 @@
 <title>O-AI Pet</title>
 <style>
 *{margin:0;padding:0;box-sizing:border-box;}
-html,body{background:transparent;overflow:hidden;width:130px;height:185px;}
-#pc{width:130px;height:185px;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:3px;position:relative;padding-bottom:4px;}
+html,body{background:transparent;overflow:hidden;width:150px;height:340px;}
+#pc{width:150px;height:340px;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:3px;position:relative;padding-bottom:4px;}
 #pet-svg{display:block;cursor:grab;}
 #pet-svg:active{cursor:grabbing;}
 #badge{font-size:9px;font-weight:700;letter-spacing:.5px;text-align:center;border-radius:6px;padding:2px 8px;border:1px solid;white-space:nowrap;}
-#bubble{display:none;background:rgba(8,5,24,.95);border-radius:10px 10px 4px 10px;padding:6px 10px;font-size:10px;line-height:1.4;max-width:150px;text-align:center;position:absolute;bottom:175px;right:0;box-shadow:0 4px 20px rgba(0,0,0,.7);white-space:pre-wrap;word-break:break-word;}
+/* bubble appears in the upper transparent zone above the pet character */
+#bubble{display:none;background:rgba(8,5,24,.97);border-radius:10px 10px 10px 4px;padding:7px 10px;font-size:10px;line-height:1.5;max-width:144px;text-align:center;position:absolute;bottom:162px;left:0;right:0;margin:0 auto;box-shadow:0 4px 24px rgba(0,0,0,.8);white-space:pre-wrap;word-break:break-word;border:1px solid rgba(167,139,250,.25);}
 #bubble.show{display:block;}
-/* type picker overlay */
-#type-menu{display:none;position:absolute;bottom:175px;right:0;background:rgba(15,8,35,.97);border:1px solid rgba(100,80,200,.4);border-radius:10px;padding:6px;z-index:99;min-width:130px;}
+/* type picker — also in upper zone, full width */
+#type-menu{display:none;position:absolute;bottom:162px;left:0;right:0;background:rgba(15,8,35,.97);border:1px solid rgba(100,80,200,.4);border-radius:10px;padding:6px;z-index:99;}
 #type-menu.show{display:block;}
 #type-menu div{padding:5px 10px;font-size:11px;cursor:pointer;border-radius:6px;color:#c4b5fd;}
 #type-menu div:hover{background:rgba(167,139,250,.15);}

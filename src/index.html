@@ -383,6 +383,10 @@ button, .ni, .ibtn, .sbtn, .btn, .pi, .tb-dot,
   -webkit-app-region: no-drag !important;
 }
 /* ── O-AI Pet: moved to floating desktop overlay window (src/pet.html) ── */
+/* ── Agent Sidebar — reliable cross-Electron scroll fix ─────────────── */
+#agent-sidebar { display:block !important; overflow-y:auto !important; overflow-x:hidden !important; }
+#agent-sidebar > * { margin-bottom:12px; flex-shrink:0; }
+#agent-sidebar > *:last-child { margin-bottom:0; }
 /* ── Agent Training Panel ─────────────────────────────────────────────── */
 .tr-tab{flex:1;padding:4px 2px;border-radius:5px;border:none;background:transparent;color:var(--text3);font-size:10px;font-weight:600;cursor:pointer;transition:background .15s,color .15s;}
 .tr-tab.act{background:var(--s2,#161b2a);color:var(--bright,#e2e8f0);}
@@ -588,15 +592,41 @@ button, .ni, .ibtn, .sbtn, .btn, .pi, .tb-dot,
   <!-- SIDEBAR -->
   <div id="sidebar">
     <div id="logo-area">
-      <svg width="32" height="32" viewBox="0 0 32 32" fill="none">
-        <circle cx="16" cy="16" r="14.5" stroke="#1E1E1E" stroke-width=".7"/>
-        <circle cx="16" cy="16" r="10" stroke="#2A2A2A" stroke-width=".6"/>
-        <circle cx="16" cy="16" r="6.5" fill="none" stroke="#A8A8A8" stroke-width="1.2"/>
-        <circle cx="16" cy="16" r="2" fill="#A8A8A8"/>
-        <line x1="16" y1="1.5" x2="16" y2="9.5" stroke="#1E1E1E" stroke-width=".6"/>
-        <line x1="16" y1="22.5" x2="16" y2="30.5" stroke="#1E1E1E" stroke-width=".6"/>
-        <line x1="1.5" y1="16" x2="9.5" y2="16" stroke="#1E1E1E" stroke-width=".6"/>
-        <line x1="22.5" y1="16" x2="30.5" y2="16" stroke="#1E1E1E" stroke-width=".6"/>
+      <!-- O-AI Logo: neural orb with circuit accent -->
+      <svg width="34" height="34" viewBox="0 0 34 34" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <radialGradient id="lg1" cx="38%" cy="35%" r="65%">
+            <stop offset="0%" stop-color="#c4b5fd"/>
+            <stop offset="100%" stop-color="#4f1d96"/>
+          </radialGradient>
+          <radialGradient id="lg2" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stop-color="#7c3aed" stop-opacity=".5"/>
+            <stop offset="100%" stop-color="#4f1d96" stop-opacity="0"/>
+          </radialGradient>
+        </defs>
+        <!-- Outer glow ring -->
+        <circle cx="17" cy="17" r="16" fill="url(#lg2)"/>
+        <!-- Main orb -->
+        <circle cx="17" cy="17" r="13" fill="url(#lg1)"/>
+        <!-- Inner dark core -->
+        <circle cx="17" cy="17" r="8.5" fill="#1e0a3c" opacity=".75"/>
+        <!-- Circuit lines -->
+        <line x1="17" y1="3.5" x2="17" y2="8.5" stroke="#c4b5fd" stroke-width="1.2" stroke-linecap="round"/>
+        <line x1="17" y1="25.5" x2="17" y2="30.5" stroke="#c4b5fd" stroke-width="1.2" stroke-linecap="round"/>
+        <line x1="3.5" y1="17" x2="8.5" y2="17" stroke="#c4b5fd" stroke-width="1.2" stroke-linecap="round"/>
+        <line x1="25.5" y1="17" x2="30.5" y2="17" stroke="#c4b5fd" stroke-width="1.2" stroke-linecap="round"/>
+        <!-- Diagonal accents -->
+        <line x1="6.8" y1="6.8" x2="10.2" y2="10.2" stroke="#a78bfa" stroke-width=".8" stroke-linecap="round" opacity=".7"/>
+        <line x1="23.8" y1="23.8" x2="27.2" y2="27.2" stroke="#a78bfa" stroke-width=".8" stroke-linecap="round" opacity=".7"/>
+        <!-- "O" arc cutout -->
+        <circle cx="17" cy="17" r="5.5" stroke="#c4b5fd" stroke-width="1.5" fill="none" stroke-dasharray="2.5 5.5" stroke-linecap="round"/>
+        <!-- Center dot -->
+        <circle cx="17" cy="17" r="2" fill="#e9d5ff"/>
+        <!-- Tiny node dots on ring -->
+        <circle cx="17" cy="4" r="1.4" fill="#7c3aed"/>
+        <circle cx="17" cy="30" r="1.4" fill="#7c3aed"/>
+        <circle cx="4" cy="17" r="1.4" fill="#7c3aed"/>
+        <circle cx="30" cy="17" r="1.4" fill="#7c3aed"/>
       </svg>
       <div><div class="lt1">O&#8209;AI</div><div class="lt2">Intelligence</div></div>
     </div>
@@ -856,7 +886,7 @@ button, .ni, .ibtn, .sbtn, .btn, .pi, .tb-dot,
         <button id="agent-toggle-btn" style="padding:6px 16px;border-radius:8px;border:1px solid var(--border2);background:var(--s2);color:var(--text);font-size:12px;font-weight:600;cursor:pointer">Activate Agent</button>
       </div>
       <div style="display:flex;flex:1;overflow:hidden;min-height:0;">
-        <div id="agent-sidebar" style="width:310px;min-width:180px;max-width:520px;flex-shrink:0;border-right:1px solid var(--border);display:flex;flex-direction:column;overflow-y:auto;overflow-x:hidden;padding:16px;gap:12px;min-height:0;height:100%;box-sizing:border-box;">
+        <div id="agent-sidebar" style="width:310px;min-width:180px;max-width:520px;flex-shrink:0;border-right:1px solid var(--border);padding:16px;height:100%;box-sizing:border-box;">
           <div style="display:flex;flex-direction:column;gap:4px;">
             <div style="font-size:11px;font-weight:600;color:var(--text2)">Agent Model</div>
             <select class="sselect" id="agent-model-sel" style="width:100%;"><option value="">Use whatever's currently loaded</option></select>
@@ -978,6 +1008,7 @@ button, .ni, .ibtn, .sbtn, .btn, .pi, .tb-dot,
                   <option value="claude">Claude (Anthropic)</option>
                   <option value="openai">ChatGPT (OpenAI)</option>
                   <option value="gemini">Gemini (Google)</option>
+                  <option value="grok">Grok (xAI)</option>
                 </select>
                 <input id="ait-key" class="tr-inp" type="password" placeholder="Paste API key here…" style="font-size:11px;">
                 <div style="display:flex;gap:6px;align-items:center;">
@@ -2065,9 +2096,11 @@ PERSONALITY:
 
 LANGUAGE:
 - You understand English, Hindi (हिंदी), and Marathi (मराठी) fluently
-- If the user speaks Hindi or Marathi, reply in the SAME language (Devanagari script)
-- If they switch to English, switch back. Match their language every time
-- Never mix scripts unless the user does it first`;
+- If the user writes in pure Hindi, reply in Hindi. If pure Marathi, reply in Marathi. If English, reply in English.
+- If the user writes in Hinglish (English+Hindi mix) like "aap kya kar rahe ho", "kya hua bhai", "kuch batao" — reply in Hinglish too. Example: "Main abhi task complete kar raha hun! Aur kuch chahiye?"
+- If the user writes in Marathi-English mix like "tu kay karto ahes", "kasa ahes", "kiti vel lagel" — reply in Marathi-English mix too. Example: "Mi ata [task] kartoy! Kahi aur help karu ka?"
+- NEVER switch to English if they write in their language — mirror their exact style
+- Do not mix Devanagari script unless they did first`;
 
     let sys = mod?.prompt || BASE_PERSONALITY;
 
@@ -5513,6 +5546,21 @@ async function runAgentTask(){
         '{"type":"wait","seconds":2,"description":"Wait for page to load"}'+
       ']}\n\n'+
 
+      // Example 48: Hinglish task
+      'TASK: "bhai ek file bana desktop pe notes.txt aur usme likho hello world"\n'+
+      '{"plan_summary":"Desktop pe notes.txt file banao aur content likho","steps":['+
+        '{"type":"create_file","path":"C:\\\\Users\\\\' + (typeof require!=='undefined'?'%USERNAME%':'User') + '\\\\Desktop\\\\notes.txt","content":"Hello World","description":"Desktop pe notes.txt create karo"},'+
+        '{"type":"complete","message":"Ho gaya! notes.txt desktop pe ban gaya ✓","description":"Done"}'+
+      ']}\n\n'+
+
+      // Example 49: Marathi-English task
+      'TASK: "tu mazya boss la email pathav aani sang ki project complete zala"\n'+
+      '{"plan_summary":"Boss la project complete zala mhanun email pathavto","steps":['+
+        '{"type":"gmail_send","to":"boss@example.com","from":"user-ae93dded@example.com","subject":"Project Complete Zala!","autoSend":true,'+
+        '"body":"Hi,\\n\\nProject successfully complete zala ahe. Sagale milestones achieve kele. Review karayla sangava.\\n\\nDhanyawad!","description":"Boss la email pathav"},'+
+        '{"type":"complete","message":"Email pathavla! Boss la kalel ki project done ahe ✓","description":"Done"}'+
+      ']}\n\n'+
+
       'Output ONLY the JSON object. No explanation.'+personaExtra;
     var userContext=(typeof getActivityContext==='function')?getActivityContext():'';
     var userInfo='';
@@ -6868,45 +6916,19 @@ function initAgentTraining(){
         '• Output ONLY the examples. No explanation, no intro, no headers.',
       ].join('\n');
 
-      // ── Call the API ─────────────────────────────────────────────
+      // ── Call the API via main-process IPC (no CORS, all providers work) ──
+      var providerNames={claude:'Claude (claude-3-5-haiku)',openai:'ChatGPT (gpt-4o-mini)',gemini:'Gemini (gemini-1.5-flash)',grok:'Grok (grok-3-mini)'};
+      aitLog('Calling '+( providerNames[provider]||provider)+'…');
       var generated='';
-      try{
-        if(provider==='claude'){
-          aitLog('Calling Claude API (claude-3-5-haiku-20241022)…');
-          var resp=await fetch('https://api.anthropic.com/v1/messages',{
-            method:'POST',
-            headers:{'x-api-key':apiKey,'anthropic-version':'2023-06-01','content-type':'application/json'},
-            body:JSON.stringify({model:'claude-3-5-haiku-20241022',max_tokens:8000,system:systemPrompt,messages:[{role:'user',content:'Generate the '+count+' training examples now. Output ONLY the TASK/JSON pairs, nothing else.'}]})
-          });
-          if(!resp.ok){ var e=await resp.json(); throw new Error(e.error&&e.error.message||'HTTP '+resp.status); }
-          var d=await resp.json();
-          generated=(d.content&&d.content[0]&&d.content[0].text)||'';
-        } else if(provider==='openai'){
-          aitLog('Calling OpenAI API (gpt-4o-mini)…');
-          var resp=await fetch('https://api.openai.com/v1/chat/completions',{
-            method:'POST',
-            headers:{'Authorization':'Bearer '+apiKey,'Content-Type':'application/json'},
-            body:JSON.stringify({model:'gpt-4o-mini',max_tokens:8000,messages:[{role:'system',content:systemPrompt},{role:'user',content:'Generate the '+count+' training examples now. Output ONLY the TASK/JSON pairs, nothing else.'}]})
-          });
-          if(!resp.ok){ var e=await resp.json(); throw new Error((e.error&&e.error.message)||'HTTP '+resp.status); }
-          var d=await resp.json();
-          generated=(d.choices&&d.choices[0]&&d.choices[0].message&&d.choices[0].message.content)||'';
-        } else if(provider==='gemini'){
-          aitLog('Calling Gemini API (gemini-1.5-flash)…');
-          var resp=await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key='+encodeURIComponent(apiKey),{
-            method:'POST',
-            headers:{'Content-Type':'application/json'},
-            body:JSON.stringify({contents:[{parts:[{text:systemPrompt+'\n\nGenerate the '+count+' training examples now. Output ONLY the TASK/JSON pairs, nothing else.'}]}],generationConfig:{maxOutputTokens:8000}})
-          });
-          if(!resp.ok){ var e=await resp.json(); throw new Error((e.error&&e.error.message)||'HTTP '+resp.status); }
-          var d=await resp.json();
-          generated=((d.candidates&&d.candidates[0]&&d.candidates[0].content&&d.candidates[0].content.parts&&d.candidates[0].content.parts[0]&&d.candidates[0].content.parts[0].text)||'');
-        }
-      } catch(err){
-        aitLog('ERROR: '+err.message);
-        startBtn.disabled=false; startBtn.textContent='🤖 Start AI Teaching Session';
-        return;
-      }
+      if(!OAI.aiTeachCall){ aitLog('ERROR: Please restart the app to activate AI Teaching.'); startBtn.disabled=false; startBtn.textContent='🤖 Start AI Teaching Session'; return; }
+      var _r=await OAI.aiTeachCall({
+        provider:provider, apiKey:apiKey,
+        systemPrompt:systemPrompt,
+        userMsg:'Generate the '+count+' training examples now. Output ONLY the TASK/JSON pairs, nothing else.',
+        maxTokens:8000
+      });
+      if(!_r.ok){ aitLog('ERROR: '+(_r.error||'Unknown error')); startBtn.disabled=false; startBtn.textContent='🤖 Start AI Teaching Session'; return; }
+      generated=_r.text||'';
 
       if(!generated){ aitLog('No output received from API.'); startBtn.disabled=false; startBtn.textContent='🤖 Start AI Teaching Session'; return; }
       aitLog('Got response ('+generated.length+' chars). Parsing examples…');
