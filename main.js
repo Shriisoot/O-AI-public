@@ -1236,11 +1236,23 @@ ipcMain.handle('ai-teach-call', async(_, { provider, apiKey, systemPrompt, userM
       if (r.status !== 200) return { ok:false, error: (r.json.error && r.json.error.message) || 'HTTP '+r.status };
       text = (r.json.candidates && r.json.candidates[0] && r.json.candidates[0].content && r.json.candidates[0].content.parts && r.json.candidates[0].content.parts[0] && r.json.candidates[0].content.parts[0].text) || '';
     } else if (provider === 'grok') {
-      const r = await aiPostJson('api.x.ai', '/v1/chat/completions',
+      // Try grok-2-1212 first (stable), fall back to grok-beta if 404/400
+      let grokModel = 'grok-2-1212';
+      let r = await aiPostJson('api.x.ai', '/v1/chat/completions',
         { 'Authorization': 'Bearer ' + apiKey },
-        { model: 'grok-3-mini', max_tokens: maxTokens,
+        { model: grokModel, max_tokens: Math.min(maxTokens, 4096),
           messages: [{ role:'system', content: systemPrompt }, { role:'user', content: userMsg }] });
-      if (r.status !== 200) return { ok:false, error: (r.json.error && r.json.error.message) || 'HTTP '+r.status };
+      if ((r.status === 404 || r.status === 400) && r.json && r.json.error && String(r.json.error.message||'').includes('model')) {
+        grokModel = 'grok-beta';
+        r = await aiPostJson('api.x.ai', '/v1/chat/completions',
+          { 'Authorization': 'Bearer ' + apiKey },
+          { model: grokModel, max_tokens: Math.min(maxTokens, 4096),
+            messages: [{ role:'system', content: systemPrompt }, { role:'user', content: userMsg }] });
+      }
+      if (r.status !== 200) {
+        const errMsg = (r.json && r.json.error && r.json.error.message) || JSON.stringify(r.json).substring(0,200);
+        return { ok:false, error: 'Grok HTTP '+r.status+': '+errMsg };
+      }
       text = (r.json.choices && r.json.choices[0] && r.json.choices[0].message && r.json.choices[0].message.content) || '';
     } else {
       return { ok:false, error: 'Unknown provider: ' + provider };
