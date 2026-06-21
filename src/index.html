@@ -171,9 +171,11 @@ nav{padding:12px 9px;flex:1;overflow-y:auto;}
 .msg.usr{align-self:flex-end;flex-direction:row-reverse;}
 .av{width:27px;height:27px;border-radius:50%;border:1px solid var(--border);display:flex;align-items:center;justify-content:center;flex-shrink:0;background:var(--s2);font-family:'Cormorant Garamond',serif;font-size:13px;color:var(--text2);}
 .msg.usr .av{background:var(--s3);}
-.bubble{background:var(--s1);border:1px solid var(--border);border-radius:12px;padding:10px 14px;line-height:1.65;font-size:13px;color:var(--text);white-space:pre-wrap;word-break:break-word;}
-.msg.usr .bubble{background:var(--s2);border-color:var(--border2);color:var(--bright);}
-.msg-time{font-size:10px;color:var(--text3);margin-top:3px;}
+.bubble{background:var(--s1);border:1px solid var(--border);border-radius:14px 14px 14px 4px;padding:11px 15px;line-height:1.68;font-size:13px;color:var(--text);white-space:pre-wrap;word-break:break-word;box-shadow:0 1px 4px rgba(0,0,0,.18);}
+.msg.usr .bubble{background:linear-gradient(135deg,var(--s3) 0%,var(--s2) 100%);border-color:var(--border2);color:var(--bright);border-radius:14px 14px 4px 14px;}
+.msg{animation:msgIn .2s ease both;}
+@keyframes msgIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:translateY(0)}}
+.msg-time{font-size:10px;color:var(--text3);margin-top:4px;}
 .tdots{display:flex;align-items:center;gap:4px;padding:10px 14px;}
 .tdots span{width:5px;height:5px;border-radius:50%;background:var(--text3);animation:blink 1.4s infinite;}
 .tdots span:nth-child(2){animation-delay:.22s;}
@@ -1000,9 +1002,10 @@ button, .ni, .ibtn, .sbtn, .btn, .pi, .tb-dot,
               </div>
 
               <!-- ── AI Teach ── -->
-              <div id="tr-aiteach" class="tr-pane" style="overflow-y:auto;max-height:440px;padding-right:2px;">
+              <div id="tr-aiteach" class="tr-pane" style="overflow-y:auto;max-height:480px;padding-right:2px;">
                 <div style="font-size:10px;color:#a78bfa;font-weight:700;letter-spacing:.4px;">LET AN EXTERNAL AI TRAIN O-AI</div>
-                <div style="font-size:10px;color:var(--text3);line-height:1.5;">Connect Claude, ChatGPT, or Gemini — it will generate training examples for O-AI's exact weaknesses and inject them directly into the planning prompt.</div>
+                <div style="font-size:10px;color:var(--text3);line-height:1.5;margin-bottom:4px;">Connect Claude, ChatGPT, Gemini or Grok — it generates training examples for O-AI's exact weaknesses and injects them into the planning prompt.</div>
+
                 <select id="ait-provider" style="padding:6px 8px;border-radius:6px;border:1px solid var(--border2);background:var(--bg);color:var(--text);font-size:11px;width:100%;">
                   <option value="">Choose AI provider…</option>
                   <option value="claude">Claude (Anthropic)</option>
@@ -1010,8 +1013,16 @@ button, .ni, .ibtn, .sbtn, .btn, .pi, .tb-dot,
                   <option value="gemini">Gemini (Google)</option>
                   <option value="grok">Grok (xAI)</option>
                 </select>
-                <input id="ait-key" class="tr-inp" type="password" placeholder="Paste API key here…" style="font-size:11px;">
-                <div style="display:flex;gap:6px;align-items:center;">
+
+                <div id="ait-key-hint" style="font-size:9px;color:var(--text3);margin-top:1px;display:none;"></div>
+
+                <div style="display:flex;gap:5px;align-items:stretch;margin-top:4px;">
+                  <input id="ait-key" class="tr-inp" type="password" placeholder="Paste API key here…" style="font-size:11px;flex:1;margin:0;">
+                  <button id="ait-test-btn" title="Test if key is valid" style="padding:0 10px;border-radius:6px;border:1px solid var(--border2);background:var(--bg2,#1e2130);color:var(--text2);font-size:11px;cursor:pointer;white-space:nowrap;flex-shrink:0;">🔗 Test</button>
+                </div>
+                <div id="ait-test-result" style="display:none;font-size:10px;padding:5px 8px;border-radius:5px;margin-top:3px;line-height:1.5;"></div>
+
+                <div style="display:flex;gap:6px;align-items:center;margin-top:4px;">
                   <div style="font-size:10px;color:var(--text3);white-space:nowrap;">Generate:</div>
                   <select id="ait-count" style="flex:1;padding:5px 7px;border-radius:6px;border:1px solid var(--border2);background:var(--bg);color:var(--text);font-size:11px;">
                     <option value="10">10 examples</option>
@@ -1020,7 +1031,8 @@ button, .ni, .ibtn, .sbtn, .btn, .pi, .tb-dot,
                     <option value="60">60 examples</option>
                   </select>
                 </div>
-                <div style="font-size:10px;color:var(--text3);margin-top:2px;">Focus areas:</div>
+
+                <div style="font-size:10px;color:var(--text3);margin-top:4px;">Focus areas:</div>
                 <div style="display:grid;grid-template-columns:1fr 1fr;gap:3px 6px;" id="ait-focus-wrap">
                   <label style="font-size:10px;display:flex;align-items:center;gap:3px;cursor:pointer;"><input type="checkbox" value="incognito" checked> Incognito search</label>
                   <label style="font-size:10px;display:flex;align-items:center;gap:3px;cursor:pointer;"><input type="checkbox" value="repeat" checked> Repeat loops</label>
@@ -1031,9 +1043,11 @@ button, .ni, .ibtn, .sbtn, .btn, .pi, .tb-dot,
                   <label style="font-size:10px;display:flex;align-items:center;gap:3px;cursor:pointer;"><input type="checkbox" value="casual" checked> Casual language</label>
                   <label style="font-size:10px;display:flex;align-items:center;gap:3px;cursor:pointer;"><input type="checkbox" value="pc"> PC control</label>
                 </div>
-                <button class="tr-btn" id="ait-start-btn" style="background:#7c3aed;color:#fff;margin-top:4px;font-size:12px;padding:9px;">🤖 Start AI Teaching Session</button>
-                <div id="ait-log" style="display:none;background:var(--dim,#1a1f2e);border-radius:6px;padding:8px;font-size:10px;font-family:monospace;color:var(--text2);max-height:140px;overflow-y:auto;line-height:1.7;white-space:pre-wrap;"></div>
-                <div id="ait-result" style="display:none;font-size:10px;color:#10b981;font-weight:700;text-align:center;padding:6px 0;border-radius:6px;background:rgba(16,185,129,.1);margin-top:2px;"></div>
+
+                <button class="tr-btn" id="ait-start-btn" style="background:#7c3aed;color:#fff;margin-top:6px;font-size:12px;padding:9px;border-radius:7px;border:none;width:100%;cursor:pointer;font-weight:600;transition:opacity .2s;">🤖 Start AI Teaching Session</button>
+
+                <div id="ait-log" style="display:none;background:#0f111a;border:1px solid rgba(124,58,237,.25);border-radius:7px;padding:8px 10px;font-size:10px;font-family:monospace;color:#c4b5fd;max-height:160px;overflow-y:auto;line-height:1.8;white-space:pre-wrap;margin-top:4px;"></div>
+                <div id="ait-result" style="display:none;font-size:11px;color:#10b981;font-weight:700;text-align:center;padding:7px 0;border-radius:7px;background:rgba(16,185,129,.12);margin-top:4px;border:1px solid rgba(16,185,129,.2);"></div>
               </div>
 
               <!-- ── AI Enhancement (optional) ── -->
@@ -6856,15 +6870,83 @@ function initAgentTraining(){
     function aitLog(msg){ if(logEl){ logEl.style.display=''; logEl.textContent+=msg+'\n'; logEl.scrollTop=logEl.scrollHeight; } }
     function aitClear(){ if(logEl){ logEl.textContent=''; logEl.style.display='none'; } if(resultEl){ resultEl.style.display='none'; resultEl.textContent=''; } }
 
+    var testBtn=document.getElementById('ait-test-btn');
+    var testResultEl=document.getElementById('ait-test-result');
+    var keyHintEl=document.getElementById('ait-key-hint');
+
+    var KEY_HINTS={
+      claude:'Starts with sk-ant-api03-… — get it at console.anthropic.com',
+      openai:'Starts with sk-… — get it at platform.openai.com/api-keys',
+      gemini:'Long alphanumeric string — get it at aistudio.google.com/app/apikey',
+      grok:'Starts with xai-… — get it at console.x.ai'
+    };
+
+    function updateKeyHint(){
+      if(!keyHintEl||!provSel) return;
+      var h=KEY_HINTS[provSel.value];
+      if(h){ keyHintEl.textContent='💡 '+h; keyHintEl.style.display=''; }
+      else  keyHintEl.style.display='none';
+      if(testResultEl){ testResultEl.style.display='none'; testResultEl.textContent=''; }
+    }
+
+    // Strip all hidden Unicode chars (zero-width spaces, non-breaking spaces, etc.)
+    function cleanKey(k){ return (k||'').replace(/[^\x21-\x7E]/g,'').trim(); }
+
+    function showTestResult(ok, msg){
+      if(!testResultEl) return;
+      testResultEl.style.display='';
+      testResultEl.style.background=ok?'rgba(16,185,129,.12)':'rgba(239,68,68,.1)';
+      testResultEl.style.border=ok?'1px solid rgba(16,185,129,.3)':'1px solid rgba(239,68,68,.3)';
+      testResultEl.style.color=ok?'#10b981':'#f87171';
+      testResultEl.style.borderRadius='5px';
+      testResultEl.style.padding='5px 8px';
+      testResultEl.textContent=(ok?'✅ ':'❌ ')+msg;
+    }
+
     // Load saved provider/key
     if(DATA.aitProvider && provSel) provSel.value=DATA.aitProvider;
     if(DATA.aitKey && keyInp2) keyInp2.value=DATA.aitKey;
-    if(provSel) provSel.addEventListener('change',function(){ DATA.aitProvider=provSel.value; if(OAI) OAI.writeStore(DATA).catch(function(){}); });
-    if(keyInp2) keyInp2.addEventListener('change',function(){ DATA.aitKey=keyInp2.value; if(OAI) OAI.writeStore(DATA).catch(function(){}); });
+    updateKeyHint();
+    if(provSel) provSel.addEventListener('change',function(){
+      DATA.aitProvider=provSel.value;
+      if(OAI) OAI.writeStore(DATA).catch(function(){});
+      updateKeyHint();
+    });
+    if(keyInp2) keyInp2.addEventListener('input',function(){
+      // Real-time hidden char warning
+      var raw=keyInp2.value; var cleaned=cleanKey(raw);
+      if(cleaned.length!==raw.length && raw.length>0){
+        showTestResult(false,'Your key contains hidden characters (copied from a web page). We\'ll clean them automatically when you start.');
+      } else if(testResultEl){ testResultEl.style.display='none'; }
+      DATA.aitKey=raw; if(OAI) OAI.writeStore(DATA).catch(function(){});
+    });
+
+    // Test Key button
+    if(testBtn) testBtn.addEventListener('click',async function(){
+      var provider=provSel&&provSel.value;
+      var raw=keyInp2&&keyInp2.value;
+      var apiKey=cleanKey(raw);
+      if(!provider){ showTestResult(false,'Choose a provider first.'); return; }
+      if(!apiKey){ showTestResult(false,'Paste an API key first.'); return; }
+      testBtn.disabled=true; testBtn.textContent='Testing…';
+      if(testResultEl){ testResultEl.style.display='none'; }
+      try {
+        var r=await OAI.aiTeachTest({provider:provider,apiKey:apiKey});
+        if(r.ok) showTestResult(true,r.info||'Key works!');
+        else {
+          var guide='';
+          if(/incorrect.*key|invalid.*key|api key/i.test(r.error)) guide=' → Re-copy the key directly from your provider\'s dashboard.';
+          else if(/quota|billing|rate/i.test(r.error)) guide=' → Check your account credits/billing.';
+          else if(/network|timeout|ECONNREFUSED/i.test(r.error)) guide=' → Check your internet connection.';
+          showTestResult(false,r.error+guide);
+        }
+      } catch(e){ showTestResult(false,'Test failed: '+e.message); }
+      testBtn.disabled=false; testBtn.textContent='🔗 Test';
+    });
 
     startBtn.addEventListener('click',async function(){
       var provider=provSel&&provSel.value;
-      var apiKey=keyInp2&&keyInp2.value.trim();
+      var apiKey=cleanKey(keyInp2&&keyInp2.value);
       var count=parseInt((countSel&&countSel.value)||'20');
       // Collect focus areas
       var focuses=[];
@@ -6942,8 +7024,9 @@ function initAgentTraining(){
       ].join('\n');
 
       // ── Call the API via main-process IPC (no CORS, all providers work) ──
-      var providerNames={claude:'Claude (claude-3-5-haiku)',openai:'ChatGPT (gpt-4o-mini)',gemini:'Gemini (gemini-1.5-flash)',grok:'Grok (grok-3-mini)'};
-      aitLog('Calling '+( providerNames[provider]||provider)+'…');
+      var providerNames={claude:'Claude (claude-haiku-4-5)',openai:'ChatGPT (gpt-4o-mini)',gemini:'Gemini (gemini-2.0-flash)',grok:'Grok (grok-3-fast — auto-selected)'};
+      aitLog('🚀 Calling '+(providerNames[provider]||provider)+'…');
+      aitLog('📤 Key length after cleaning: '+(apiKey.length)+' chars (first 8: '+apiKey.substring(0,8)+'…)');
       var generated='';
       if(!OAI.aiTeachCall){ aitLog('ERROR: Please restart the app to activate AI Teaching.'); startBtn.disabled=false; startBtn.textContent='🤖 Start AI Teaching Session'; return; }
       var _r=await OAI.aiTeachCall({
@@ -6952,7 +7035,26 @@ function initAgentTraining(){
         userMsg:'Generate the '+count+' training examples now. Output ONLY the TASK/JSON pairs, nothing else.',
         maxTokens:8000
       });
-      if(!_r.ok){ aitLog('ERROR: '+(_r.error||'Unknown error')); startBtn.disabled=false; startBtn.textContent='🤖 Start AI Teaching Session'; return; }
+      if(!_r.ok){
+        var errTxt=_r.error||'Unknown error';
+        aitLog('❌ ERROR: '+errTxt);
+        if(/incorrect.*key|invalid.*key|api key/i.test(errTxt)){
+          aitLog('');
+          aitLog('🔑 FIX: Your API key was rejected. Try these steps:');
+          aitLog('  1. Click the "🔗 Test" button to diagnose the exact issue.');
+          aitLog('  2. Re-copy the key directly from your provider\'s dashboard (do not copy from email).');
+          aitLog('  3. Make sure you have credits/billing set up in your account.');
+          if(provider==='grok') aitLog('  4. Grok: go to console.x.ai → API Keys → Create a new key.');
+          if(provider==='claude') aitLog('  4. Claude: go to console.anthropic.com → API Keys.');
+          if(provider==='openai') aitLog('  4. OpenAI: go to platform.openai.com/api-keys.');
+          if(provider==='gemini') aitLog('  4. Gemini: go to aistudio.google.com/app/apikey.');
+        } else if(/quota|billing|rate limit/i.test(errTxt)){
+          aitLog('💳 FIX: Check your account credits/billing at the provider\'s dashboard.');
+        } else if(/model.*not found|404/i.test(errTxt)){
+          aitLog('🤖 FIX: The model name is outdated. Update the app to fix this automatically.');
+        }
+        startBtn.disabled=false; startBtn.textContent='🤖 Start AI Teaching Session'; return;
+      }
       generated=_r.text||'';
 
       if(!generated){ aitLog('No output received from API.'); startBtn.disabled=false; startBtn.textContent='🤖 Start AI Teaching Session'; return; }

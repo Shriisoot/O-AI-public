@@ -119,6 +119,7 @@ contextBridge.exposeInMainWorld('oai', {
   openUrl:       (url)=>ipcRenderer.invoke('open-url',url),
   searchAndClick:(o)  =>ipcRenderer.invoke('search-and-click',o),
   aiTeachCall:   (o)  =>ipcRenderer.invoke('ai-teach-call',o),
+  aiTeachTest:   (o)  =>ipcRenderer.invoke('ai-teach-test',o),
   showNotification:(t,b)=>ipcRenderer.send('show-notification',{title:t,body:b}),
   openExternal:     url =>ipcRenderer.send('open-external',url),
   // Desktop pet (floating overlay window)

@@ -1230,8 +1230,50 @@ function aiGetJson(hostname, path_, headers) {
     req.end();
   });
 }
+// Strip all non-printable / non-ASCII chars that paste in invisibly from web pages
+function cleanApiKey(raw) {
+  return (raw || '').replace(/[^\x21-\x7E]/g, '').trim();
+}
+
+ipcMain.handle('ai-teach-test', async(_, { provider, apiKey }) => {
+  apiKey = cleanApiKey(apiKey);
+  if (!apiKey) return { ok:false, error:'No API key provided' };
+  try {
+    if (provider === 'grok') {
+      const r = await aiGetJson('api.x.ai', '/v1/models', { 'Authorization': 'Bearer ' + apiKey });
+      if (r.status === 200 && r.json && r.json.data) {
+        const models = r.json.data.map(m => m.id).join(', ');
+        return { ok:true, info:'Key valid. Models available: ' + models };
+      }
+      const errMsg = (r.json && (r.json.error || JSON.stringify(r.json))) || r.raw || 'Unknown';
+      return { ok:false, error:'HTTP '+r.status+': '+String(errMsg).substring(0,200) };
+    }
+    if (provider === 'claude') {
+      const r = await aiPostJson('api.anthropic.com', '/v1/messages',
+        { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
+        { model:'claude-haiku-4-5-20251001', max_tokens:16, system:'You are a test.', messages:[{role:'user',content:'Say OK'}] });
+      if (r.status === 200) return { ok:true, info:'Claude key is valid.' };
+      const e = r.json && r.json.error; return { ok:false, error:'HTTP '+r.status+': '+((e&&e.message)||r.raw.substring(0,150)) };
+    }
+    if (provider === 'openai') {
+      const r = await aiGetJson('api.openai.com', '/v1/models', { 'Authorization': 'Bearer ' + apiKey });
+      if (r.status === 200) return { ok:true, info:'OpenAI key is valid.' };
+      const e = r.json && r.json.error; return { ok:false, error:'HTTP '+r.status+': '+((e&&e.message)||r.raw.substring(0,150)) };
+    }
+    if (provider === 'gemini') {
+      const r = await aiGetJson('generativelanguage.googleapis.com',
+        '/v1beta/models?key=' + encodeURIComponent(apiKey), {});
+      if (r.status === 200) return { ok:true, info:'Gemini key is valid.' };
+      const e = r.json && r.json.error; return { ok:false, error:'HTTP '+r.status+': '+((e&&e.message)||r.raw.substring(0,150)) };
+    }
+    return { ok:false, error:'Unknown provider' };
+  } catch(e) { return { ok:false, error:e.message }; }
+});
+
 ipcMain.handle('ai-teach-call', async(_, { provider, apiKey, systemPrompt, userMsg, maxTokens }) => {
+  apiKey = cleanApiKey(apiKey);
   maxTokens = maxTokens || 8000;
+  if (!apiKey) return { ok:false, error:'API key is empty after cleaning. Please re-paste it directly from your provider dashboard.' };
   try {
     let text = '';
     if (provider === 'claude') {
@@ -2218,13 +2260,15 @@ ipcMain.handle('load-model', async(_,{modelPath,opts}) => {
       { gpuLayers: 0,  contextSize: 2048,    label: 'CPU only (2k ctx)' },
     ];
   } else {
-    // Large model (> 3 GB): partial GPU offload + CPU for the rest (true hybrid),
-    // stepping down if VRAM is tight, then CPU-only as the safe floor.
+    // Large model (> 3 GB): partial GPU offload + CPU for the rest (true hybrid).
+    // Start aggressively at 32 layers — the binding clamps to available VRAM.
     tries = [
+      { gpuLayers: 99, contextSize: ctxPref, label: 'Full GPU offload (all layers)' },
+      { gpuLayers: 32, contextSize: ctxPref, label: 'Hybrid: 32 GPU layers + CPU' },
       { gpuLayers: 24, contextSize: ctxPref, label: 'Hybrid: 24 GPU layers + CPU' },
       { gpuLayers: 16, contextSize: ctxPref, label: 'Hybrid: 16 GPU layers + CPU' },
       { gpuLayers: 8,  contextSize: ctxPref, label: 'Hybrid: 8 GPU layers + CPU'  },
-      { gpuLayers: 0,  contextSize: ctxPref, label: 'CPU only (4k ctx)' },
+      { gpuLayers: 0,  contextSize: ctxPref, label: 'CPU only (full ctx)' },
       { gpuLayers: 0,  contextSize: 2048,    label: 'CPU only (2k ctx)' },
     ];
   }
@@ -2239,7 +2283,7 @@ ipcMain.handle('load-model', async(_,{modelPath,opts}) => {
     mainWindow?.webContents.send('model-loading', { status:'loading', path:modelPath, hint:`Trying ${cfg.label}…` });
     try {
       const r = await Promise.race([
-        e.loadModel(modelPath, { threads, gpuLayers: cfg.gpuLayers, contextSize: cfg.contextSize }),
+        e.loadModel(modelPath, { threads, gpuLayers: cfg.gpuLayers, contextSize: cfg.contextSize, flashAttn: true, useMmap: true }),
         new Promise((_,rj) => setTimeout(()=>rj(new Error('Timeout 180s')), 180000))
       ]);
       if (r.ok) {
