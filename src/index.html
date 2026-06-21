@@ -3560,6 +3560,49 @@ async function executeAgentStep(step,num,total){
       agentLog('Opened incognito: '+_icUrl,'ok');
       await new Promise(r=>setTimeout(r,2000)); return{ok:true,url:_icUrl};
 
+    } else if(step.type==='search_and_click'||step.type==='incognito_search'||step.type==='search_visit'||step.type==='search_and_visit'){
+      // Search DuckDuckGo for keywords, pick the best result for the target site, open in incognito Chrome
+      var _sacQ=step.query||step.keywords||step.search||step.q||'';
+      var _sacTarget=(step.target||step.site||step.website||step.domain||'').toLowerCase().trim();
+      var _sacIncog=step.incognito!==false; // default incognito=true
+      if(!_sacQ){ agentLog('search_and_click: no query given','err'); return{ok:false,error:'no query'}; }
+      agentLog('Searching: "'+_sacQ+'"…','info');
+      var _sacSearchUrl='https://html.duckduckgo.com/html/?q='+encodeURIComponent(_sacQ);
+      var _sacHtml='';
+      try{
+        var _sacFr=await OAI.fetchUrl({url:_sacSearchUrl,maxBytes:300000});
+        _sacHtml=(_sacFr&&(_sacFr.text||_sacFr.html||''))||'';
+      }catch(e){ agentLog('Search fetch failed: '+e.message,'err'); return{ok:false,error:e.message}; }
+      // Extract real result URLs — DuckDuckGo HTML encodes them as uddg= param
+      var _sacLinks=[];
+      var _uddgRx=/uddg=([^"&\s<>]+)/g,_uddgM;
+      while((_uddgM=_uddgRx.exec(_sacHtml))!==null){
+        try{ var _dec=decodeURIComponent(_uddgM[1]); if(_dec.startsWith('http')&&!_dec.includes('duckduckgo.')&&!_dec.includes('ads.')&&_sacLinks.indexOf(_dec)<0) _sacLinks.push(_dec); }catch(_){}
+      }
+      // Fallback: direct http links in HTML
+      var _dlRx=/href="(https?:\/\/(?!(?:[a-z0-9-]+\.)?duckduckgo\.)[^"]+)"/g,_dlM;
+      while((_dlM=_dlRx.exec(_sacHtml))!==null){ if(_sacLinks.indexOf(_dlM[1])<0) _sacLinks.push(_dlM[1]); }
+      if(!_sacLinks.length){ agentLog('No results found for "'+_sacQ+'"','warn'); return{ok:false,error:'no results'}; }
+      // Find best match for target
+      var _sacChosen=_sacLinks[0];
+      if(_sacTarget){
+        var _sacDom=_sacTarget.replace(/^https?:\/\//,'').replace(/^www\./,'').split('/')[0];
+        var _sacBest=_sacLinks.find(function(u){return u.toLowerCase().includes(_sacDom);})||
+          _sacLinks.find(function(u){return u.toLowerCase().includes(_sacTarget);});
+        if(_sacBest) _sacChosen=_sacBest;
+      }
+      agentLog('Found: '+_sacChosen,'ok');
+      // Locate Chrome executable
+      var _sacExe=null;
+      try{if(OAI.shell){var _sacSh=await OAI.shell('where chrome 2>nul');if(_sacSh&&_sacSh.stdout&&_sacSh.stdout.trim())_sacExe=_sacSh.stdout.trim().split('\n')[0].trim();}}catch(_){}
+      if(!_sacExe){var _sacPaths=['C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe','C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe'];for(var _scp=0;_scp<_sacPaths.length;_scp++){try{var _scpR=await OAI.fsExists(_sacPaths[_scp]);if(_scpR&&_scpR.ok&&_scpR.exists){_sacExe=_sacPaths[_scp];break;}}catch(_){}}}
+      if(!_sacExe)_sacExe='chrome';
+      var _sacCmd='start "" "'+_sacExe+'" '+(_sacIncog?'--incognito ':'')+ '"'+_sacChosen+'"';
+      await OAI.shell(_sacCmd);
+      agentLog((_sacIncog?'Opened incognito: ':'Opened: ')+_sacChosen,'ok');
+      await new Promise(r=>setTimeout(r,1200));
+      return{ok:true,url:_sacChosen};
+
     } else if(step.type==='open_profile'||step.type==='chrome_profile'||step.type==='open_chrome_profile'){
       // Open a specific Chrome profile: {profile} = name/color/email keyword, {url?} = optional page to open
       var _opKey=(step.profile||step.name||step.account||'').toLowerCase().trim();
@@ -4945,6 +4988,7 @@ async function runAgentTask(){
       '• mouse_drag: {x1, y1, x2, y2} — click and drag from (x1,y1) to (x2,y2); used for drawing shapes, resizing windows, sliders\n\n'+
       'BROWSER EXTRAS:\n'+
       '• open_incognito: {url} — open a URL in a new Chrome Incognito (private) window\n'+
+      '• search_and_click: {query, target?, incognito?} — search DuckDuckGo/Google for the query, find the best result matching the target site/domain, and open it in Chrome (incognito by default). Use whenever user says "search for X on google and click the result" or "find X site via search in private window". Do NOT use open_url for this — search_and_click actually searches and picks the right result.\n'+
       '• save_website: {url} — save the user\'s own website URL so O-AI remembers it forever. Use when user tells you their website.\n'+
       '• play_youtube: {query} — search YouTube for a song/video AND automatically click the first result to start playing it. Use whenever the user says "play [song/video] on YouTube", "play [song] by [artist]", or "open YouTube and play X". DO NOT use open_url for YouTube playback.\n\n'+
       'RESEARCH:\n'+
@@ -5028,7 +5072,9 @@ async function runAgentTask(){
       '35. PC KNOWLEDGE: [INSTALLED APPS ON THIS PC] lists what is installed. ALWAYS use this to verify an app exists before planning to open it. If Apple Music is listed, use open: {app:"Apple Music"} — never open Microsoft Store for something already installed.\n'+
       '36. READING WEBSITES: If the user names a website/domain/URL and wants info FROM it ("read my website X.com", "what does X.com say about me", "get info from this site") — use read_website: {url:"X.com", goal:"what the user wants to know"}. NEVER respond by opening YouTube, searching, or playing a video. If you cannot map the task to a real action, use read_website or deep_research or ask_user — NEVER invent an unrelated YouTube/video step.\n'+
       '37. NEVER HALLUCINATE ACTIONS: Every step must directly serve the user\'s actual request. If the task is about a website, files, email, or info — do NOT add play_youtube, open_url to youtube, or "watch a fun video" steps. Those are only for explicit video/music requests.\n'+
-      '38. REAL URLs ONLY: When using open_url or type_url, the url MUST be a real address — either a full https URL or a known site name. "visit X" → resolve X to its real site (e.g. youtube → https://www.youtube.com, "my college site" → search for it). NEVER put a placeholder like "something", "the website", "<url>", or the user\'s literal words as the url. If you don\'t know the exact URL, use web_search with the words instead, or read_website once you have a real domain.\n\n'
+      '38. REAL URLs ONLY: When using open_url or type_url, the url MUST be a real address — either a full https URL or a known site name. "visit X" → resolve X to its real site (e.g. youtube → https://www.youtube.com, "my college site" → search for it). NEVER put a placeholder like "something", "the website", "<url>", or the user\'s literal words as the url. If you don\'t know the exact URL, use web_search with the words instead, or read_website once you have a real domain.\n'+
+      '39. INCOGNITO SEARCH+CLICK: When user says "search for X on Google incognito and click the result", "open incognito and find X website", or "visit X via search in private mode" — use search_and_click: {query:"search terms", target:"site name or domain", incognito:true}. This step fetches real search results, picks the best matching URL, and opens it in incognito Chrome. Use search_and_click whenever the user wants to FIND a site via search (not just navigate to a known URL) and land on it.\n'+
+      '40. REPEAT TASKS: When user says "do X 100 times", "visit this site 50 times", "repeat this task 20 times" — add "repeat": N to the plan JSON (alongside steps). Also add "delay_ms": 1200 for a short pause between iterations. Cap at 500. Example: {"plan_summary":"...", "repeat":100, "delay_ms":1200, "steps":[...]}. The agent will run the step list N times automatically. NEVER create 100 separate steps for this — just use repeat.\n\n'
       '━━ EXAMPLES ━━\n\n'+
 
       // Example 1: Email with full body and specific from address
@@ -5387,6 +5433,27 @@ async function runAgentTask(){
         '{"type":"complete","message":"The capital of Japan is Tokyo.","description":"Answer"}'+
       ']}\n\n'+
 
+      // Example 45: Search + click in incognito (find site via real search, open it)
+      'TASK: "open incognito mode in chrome search for example.com on google and click on it"\n'+
+      '{"plan_summary":"Search Google for example.com in incognito and open the result","steps":['+
+        '{"type":"search_and_click","query":"example.com","target":"example.com","incognito":true,"description":"Search for example.com and open the result in incognito Chrome"},'+
+        '{"type":"complete","message":"Opened example.com via Google search in incognito!","description":"Done"}'+
+      ']}\n\n'+
+
+      // Example 46: Repeat a task N times — use repeat field, NOT N separate steps
+      'TASK: "open incognito mode search for my website example.com by keyword portfolio developer sankalp then click on it do this 50 times"\n'+
+      '{"plan_summary":"Search for portfolio developer sankalp in incognito and click through 50 times","repeat":50,"delay_ms":1500,"steps":['+
+        '{"type":"search_and_click","query":"portfolio developer sankalp","target":"example.com","incognito":true,"description":"Search and open site in incognito"},'+
+        '{"type":"wait","seconds":2,"description":"Wait for page to load"}'+
+      ']}\n\n'+
+
+      // Example 47: Repeat with different keywords
+      'TASK: "in incognito chrome search for best gaming laptops 2025 on google find the gsmarena or rtings result and click on it do this 30 times"\n'+
+      '{"plan_summary":"Search gaming laptops 2025 in incognito and click rtings/gsmarena result 30 times","repeat":30,"delay_ms":1200,"steps":['+
+        '{"type":"search_and_click","query":"best gaming laptops 2025","target":"rtings","incognito":true,"description":"Search and click best matching result in incognito"},'+
+        '{"type":"wait","seconds":2,"description":"Wait for page to load"}'+
+      ']}\n\n'+
+
       'Output ONLY the JSON object. No explanation.'+personaExtra;
     var userContext=(typeof getActivityContext==='function')?getActivityContext():'';
     var userInfo='';
@@ -5627,22 +5694,30 @@ async function runAgentTask(){
     }
     var steps=plan.steps||[];
     var _stepResults=[];
-    for(var i=0;i<steps.length&&!agentStopReq;i++){
-      var el=document.getElementById('ps'+i);
-      if(el){el.style.background='rgba(245,158,11,.12)';el.style.color='#f59e0b';el.style.borderColor='rgba(245,158,11,.4)';}
-      var res;
-      try{
-        res=await Promise.race([
-          executeAgentStep(steps[i],i+1,steps.length),
-          new Promise(function(_,rej){setTimeout(function(){rej(new Error('Step timed out (20s)'));},20000);})
-        ]);
-      }catch(e){
-        agentLog('Step '+(i+1)+' error: '+e.message+' — skipping','warn');
-        res={ok:false,error:e.message};
+    // repeat: how many times to run the full step list (default 1, max 500)
+    var _repeatCount=Math.max(1,Math.min(parseInt(plan.repeat)||1,500));
+    var _repeatDelay=Math.max(500,parseInt(plan.delay_ms)||1200); // ms between iterations
+    for(var _iter=0;_iter<_repeatCount&&!agentStopReq;_iter++){
+      if(_repeatCount>1) agentLog('Iteration '+(_iter+1)+' of '+_repeatCount,'info');
+      for(var i=0;i<steps.length&&!agentStopReq;i++){
+        var el=_iter===0?document.getElementById('ps'+i):null; // only highlight chips on first pass
+        if(el){el.style.background='rgba(245,158,11,.12)';el.style.color='#f59e0b';el.style.borderColor='rgba(245,158,11,.4)';}
+        var res;
+        try{
+          res=await Promise.race([
+            executeAgentStep(steps[i],i+1,steps.length),
+            new Promise(function(_,rej){setTimeout(function(){rej(new Error('Step timed out (20s)'));},20000);})
+          ]);
+        }catch(e){
+          agentLog('Step '+(i+1)+' error: '+e.message+' — skipping','warn');
+          res={ok:false,error:e.message};
+        }
+        _stepResults.push({ok:!!(res&&res.ok), type:(steps[i]&&steps[i].type)||'?', desc:(steps[i]&&steps[i].description)||(steps[i]&&steps[i].type)||'step', error:(res&&res.error)||''});
+        if(el){el.style.background=(res&&res.ok)?'rgba(16,185,129,.08)':'rgba(248,113,113,.08)';el.style.color=(res&&res.ok)?'#10b981':'#f87171';el.style.borderColor=(res&&res.ok)?'rgba(16,185,129,.3)':'rgba(248,113,113,.3)';}
+        if(res&&res.stopped)break;
       }
-      _stepResults.push({ok:!!(res&&res.ok), type:(steps[i]&&steps[i].type)||'?', desc:(steps[i]&&steps[i].description)||(steps[i]&&steps[i].type)||'step', error:(res&&res.error)||''});
-      if(el){el.style.background=(res&&res.ok)?'rgba(16,185,129,.08)':'rgba(248,113,113,.08)';el.style.color=(res&&res.ok)?'#10b981':'#f87171';el.style.borderColor=(res&&res.ok)?'rgba(16,185,129,.3)':'rgba(248,113,113,.3)';}
-      if(res&&res.stopped)break;
+      // Pause between iterations (skip delay after the last one)
+      if(_iter<_repeatCount-1&&!agentStopReq) await new Promise(r=>setTimeout(r,_repeatDelay));
     }
     if(agentStopReq){agentLog('Stopped','warn');agentProgress(0,'Stopped');}
     else{
