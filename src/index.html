@@ -1647,7 +1647,7 @@ function launchUI(){
         const sl=$('status-line');if(sl)sl.textContent='Restoring '+DATA.loadedModelPath.split(/[/\\]/).pop().replace('.gguf','')+'…';
         let store=DATA;try{store=await OAI.readStore();}catch{}
         try{
-          const r=await OAI.loadModel({modelPath:DATA.loadedModelPath,opts:{threads:store.resourceLimits?.cpuThreads||4,gpuLayers:store.resourceLimits?.gpuEnabled!==false?32:0,contextSize:4096}});
+          const r=await OAI.loadModel({modelPath:DATA.loadedModelPath,opts:{threads:store.resourceLimits?.cpuThreads||4,gpuLayers:store.resourceLimits?.gpuEnabled!==false?32:0,contextSize:6144}});
           if(r&&r.ok){modelLoaded=true;updateModelStat();renderModels();}
           else { DATA.loadedModelPath='';modelLoaded=false;try{await OAI.writeStore(DATA);}catch{} updateModelStat();renderModels();
             notify('Could not restore your last model automatically: '+(r&&r.error||'unknown')+'. Load it again in Model Manager.','var(--red-c)'); }
@@ -2391,7 +2391,7 @@ function renderModels(){
     b.textContent='Loading\u2026';b.disabled=true;notify('Loading '+fn.replace('.gguf','')+'\u2026 may take up to 60 seconds.');
     if(!OAI){notify('OAI bridge unavailable');b.textContent='Load';b.disabled=false;return;}
     let store=DATA;try{store=await OAI.readStore();}catch{}
-    try{const r=await OAI.loadModel({modelPath:inst.path,opts:{threads:store.resourceLimits?.cpuThreads||4,gpuLayers:store.resourceLimits?.gpuEnabled!==false?32:0,contextSize:4096}});
+    try{const r=await OAI.loadModel({modelPath:inst.path,opts:{threads:store.resourceLimits?.cpuThreads||4,gpuLayers:store.resourceLimits?.gpuEnabled!==false?32:0,contextSize:6144}});
       if(r?.ok){modelLoaded=true;DATA.loadedModelPath=inst.path;try{await OAI.writeStore(DATA);}catch{}updateModelStat();notify(fn.replace('.gguf','')+' ready!','var(--green)');}
       else if(r&&/not enough free memory/i.test(r.error||'')){
         notify(r.error,'var(--red-c)');
@@ -4623,6 +4623,49 @@ async function runAgentTask(){
       return;
     }
 
+    // 1b) Deterministic incognito-search fast-path — bypasses LLM entirely.
+    // Handles: "open incognito search for X click Y [N times]"
+    // No LLM needed → no context overflow risk → always works.
+    var _isIncogTask=/\b(incognito|private\s*(?:window|mode|browsing|tab)?)\b/i.test(task)&&/\b(search|find|look|google|visit)\b/i.test(task);
+    if(_isIncogTask){
+      // Parse repeat count ("50 times", "x100", "100 visits", etc.)
+      var _icRep=1;
+      var _icRepM=task.match(/\b(\d+)\s*(?:times?|visits?|clicks?)\b/i)||task.match(/\bx\s*(\d+)\b/i);
+      if(_icRepM) _icRep=Math.max(1,Math.min(parseInt(_icRepM[1])||1,500));
+      // Parse search query — text after "search for|search|google for|look for|find"
+      var _icQ='';
+      var _icQM=task.match(/(?:search\s+for|google\s+for|search|look\s+for|find)\s+([a-zA-Z0-9\s\-_\.]+?)(?=\s+(?:and|then|in\s+incognito|in\s+private|on\s+google|click|visit|open|\d+\s+times?)|$)/i);
+      if(_icQM) _icQ=_icQM[1].trim();
+      if(!_icQ){ var _icQM2=task.match(/(?:search|google|visit)\s+([^,]+?)(?=\s+(?:incognito|private|times?|and\s+click)|$)/i); if(_icQM2) _icQ=_icQM2[1].trim(); }
+      // Parse target site (explicit domain or keyword)
+      var _icTgt='';
+      var _icTM=task.match(/(?:click|visit|open|find)\s+(?:on\s+)?(?:the\s+|my\s+)?([a-z0-9][a-z0-9-]*\.[a-z]{2,}(?:\.[a-z]{2,})?)\b/i);
+      if(_icTM) _icTgt=_icTM[1];
+      if(!_icTgt){ var _icDm=task.match(/\b([a-z0-9][a-z0-9-]*\.(?:com|net|org|io|dev|me|co|in|app|xyz|tech))\b/i); if(_icDm) _icTgt=_icDm[1]; }
+      if(!_icQ&&_icTgt) _icQ=_icTgt;
+      if(_icQ){
+        agentLog('Incognito search: "'+_icQ+'"'+(_icTgt?' → '+_icTgt:'')+(_icRep>1?' × '+_icRep+' times':''),'info');
+        var _icOk=0, _icFail=0;
+        for(var _icI=0;_icI<_icRep&&!agentStopReq;_icI++){
+          if(_icRep>1) agentLog('Visit '+(_icI+1)+' of '+_icRep,'info');
+          agentProgress(Math.round(5+90*(_icI/_icRep)),'Visit '+(_icI+1)+'/'+_icRep+'…');
+          var _icR=null;
+          try{ _icR=await executeAgentStep({type:'search_and_click',query:_icQ,target:_icTgt,incognito:true,description:'Incognito search visit '+(_icI+1)},_icI+1,_icRep); }catch(e){ _icR={ok:false,error:e.message}; }
+          if(_icR&&_icR.ok) _icOk++; else _icFail++;
+          if(_icI<_icRep-1&&!agentStopReq) await new Promise(r=>setTimeout(r,1300));
+        }
+        var _icElapsed=((Date.now()-_taskStart)/1000).toFixed(1);
+        var _icMsg=_icRep===1
+          ?(_icOk>0?'Opened "'+_icQ+'" in incognito.':'Could not open the site — check Chrome is installed.')
+          :(_icOk+' of '+_icRep+' visits completed in '+_icElapsed+'s'+(_icFail>0?' ('+_icFail+' failed)':'')+'.');
+        agentLog(_icMsg,_icOk>0?'ok':'err');
+        agentProgress(_icOk>0?100:0,_icOk>0?'Complete!':'Failed');
+        if(typeof speak==='function') try{speak(_icMsg);}catch(_){}
+        if(window.setPetMood) setPetMood(_icOk>0?'happy':'sad',3000);
+        return;
+      }
+    }
+
     // 2) Otherwise, ask the LLM to plan multi-step / file / shell tasks.
     if(!OAI||!OAI.chat){agentLog('Load a model first','err');return;}
 
@@ -4632,7 +4675,7 @@ async function runAgentTask(){
       prevModelPath=mstore.loadedModelPath||'';
       if(prevModelPath!==DATA.agentModelPath){
         agentLog('Switching to agent model: '+DATA.agentModelPath.split(/[\\/]/).pop(),'info');
-        var lr=await OAI.loadModel({modelPath:DATA.agentModelPath,opts:{threads:mstore.resourceLimits?.cpuThreads||4,gpuLayers:mstore.resourceLimits?.gpuEnabled!==false?32:0,contextSize:4096}});
+        var lr=await OAI.loadModel({modelPath:DATA.agentModelPath,opts:{threads:mstore.resourceLimits?.cpuThreads||4,gpuLayers:mstore.resourceLimits?.gpuEnabled!==false?32:0,contextSize:6144}});
         if(lr&&lr.ok){ switchedModel=true; DATA.loadedModelPath=DATA.agentModelPath; try{await OAI.writeStore(DATA);}catch(_){} }
         else agentLog('Could not load the agent model — continuing with whatever is currently loaded ('+(lr&&lr.error||'?')+')','warn');
       }
@@ -5554,8 +5597,28 @@ async function runAgentTask(){
     var planChat=async function(extraSys){
       // Coding tasks get 3000 tokens so a full script fits in the plan.
       // Regular tasks get 1400 — enough for a 4-5 step JSON plan with email body.
+      var _fullSys=sysPrompt+(extraSys?('\n\n'+extraSys):'');
+      // Safety guard: if sys prompt is too long for the model context (~6144 tok ≈ 22000 chars),
+      // trim the EXAMPLES block — keep the RULES and HOW TO THINK (most important) and the
+      // last few examples (closest to what the model just saw) so it still has guidance.
+      // 1 token ≈ 4 chars for English text.
+      var _maxSysChars=18000; // ~4500 tokens — leaves room for user message + response
+      if(_fullSys.length>_maxSysChars){
+        var _exIdx=_fullSys.indexOf('━━ EXAMPLES ━━');
+        if(_exIdx>-1){
+          var _rulesBlock=_fullSys.substring(0,_exIdx);
+          var _exBlock=_fullSys.substring(_exIdx);
+          // Keep first 2 examples + last 4 examples + the closing instruction
+          var _exParts=_exBlock.split(/(?=TASK: ")/);
+          var _closingInstr='\n\nOutput ONLY the JSON object. No explanation.'+(extraSys?('\n\n'+extraSys):'');
+          if(_exParts.length>7){
+            var _keptEx=_exParts.slice(0,3).concat(_exParts.slice(-4));
+            _fullSys=_rulesBlock+'━━ EXAMPLES ━━\n\n'+_keptEx.join('')+_closingInstr;
+          }
+        }
+      }
       return OAI.chat({messages:[
-        {role:'system',content:sysPrompt+(extraSys?('\n\n'+extraSys):'')},
+        {role:'system',content:_fullSys},
         {role:'user',content:userMsg}
       ],maxTokens:_planTokens});
     };
@@ -5753,7 +5816,7 @@ async function runAgentTask(){
       try{
         agentLog('Restoring previous model…','info');
         var rstore=DATA; try{rstore=await OAI.readStore();}catch(_){}
-        await OAI.loadModel({modelPath:prevModelPath,opts:{threads:rstore.resourceLimits?.cpuThreads||4,gpuLayers:rstore.resourceLimits?.gpuEnabled!==false?32:0,contextSize:4096}});
+        await OAI.loadModel({modelPath:prevModelPath,opts:{threads:rstore.resourceLimits?.cpuThreads||4,gpuLayers:rstore.resourceLimits?.gpuEnabled!==false?32:0,contextSize:6144}});
         DATA.loadedModelPath=prevModelPath; try{await OAI.writeStore(DATA);}catch(_){}
       }catch(_){}
     }

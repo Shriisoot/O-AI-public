@@ -1941,7 +1941,7 @@ ipcMain.handle('load-model', async(_,{modelPath,opts}) => {
   // to what VRAM allows, and the CPU handles the remaining layers — that's the "mix").
   const gpuOn = store.resourceLimits?.gpuEnabled !== false;
   const userGpuLayers = store.resourceLimits?.gpuLayers; // 0 = auto
-  const ctxPref = (opts && opts.contextSize) || store.resourceLimits?.contextSize || 4096;
+  const ctxPref = (opts && opts.contextSize) || store.resourceLimits?.contextSize || 6144;
   log(`[load-model] Hybrid compute: ${threads} CPU threads (of ${cores} cores), GPU ${gpuOn?'on':'off'}${userGpuLayers?(', '+userGpuLayers+' layers pinned'):''}`);
 
   const { statSync } = require('fs');
