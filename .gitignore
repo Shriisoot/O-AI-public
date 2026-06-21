@@ -1,0 +1,46 @@
+# Dependencies
+node_modules/
+
+# Electron binaries (large, platform-specific — users run npm install)
+electron-bin/
+
+# Model files (large GGUF files — users download inside the app)
+*.gguf
+*.bin
+*.ggml
+oai-models/
+
+# User data
+oai-data/
+*.oai
+*.oai-module
+
+# Logs
+*.log
+oai-debug.log
+npm-debug.log*
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editor
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Build output
+dist/
+out/
+build/
+
+# Environment / secrets
+.env
+.env.local
+auth-token.json
+credentials.json
+
+# Claude Code private settings
+.claude/

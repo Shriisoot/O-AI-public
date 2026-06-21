@@ -1,0 +1,2550 @@
+// main.js — O-AI v5.0 Full Agent Edition
+'use strict';
+const { app, BrowserWindow, Tray, Menu, ipcMain, shell, dialog, Notification, screen } = require('electron');
+const path = require('path');
+const os   = require('os');
+const fs   = require('fs');
+const https = require('https');
+const http  = require('http');
+const { exec, spawn, execSync } = require('child_process');
+const cp = { spawn, exec, execSync };
+let nodemailer = null;
+try { nodemailer = require('nodemailer'); } catch { /* email sending unavailable until dependency installs */ }
+const auth     = require('./auth.js');
+const scanner  = require('./scanner.js');
+const imggen   = require('./imggen.js');
+const mediactrl= require('./mediactrl.js');
+
+// ── Crash prevention: never let an unexpected error take the whole app down ──
+process.on('uncaughtException', (err) => {
+  try { fs.appendFileSync(path.join(__dirname, 'oai-debug.log'), '[FATAL-CAUGHT] ' + (err && err.stack || err) + '\n'); } catch {}
+  console.error('[uncaughtException]', err);
+});
+process.on('unhandledRejection', (reason) => {
+  try { fs.appendFileSync(path.join(__dirname, 'oai-debug.log'), '[UNHANDLED-REJECTION] ' + (reason && reason.stack || reason) + '\n'); } catch {}
+  console.error('[unhandledRejection]', reason);
+});
+
+const PLT      = process.platform;
+const HOME     = os.homedir();
+const DATA_DIR   = path.join(app.getPath('userData'), 'oai-data');
+const STORE_FILE = path.join(DATA_DIR, 'store.json');
+const USERS_FILE = path.join(DATA_DIR, 'users.json');
+const MODELS_DIR = path.join(app.getPath('userData'), 'oai-models');
+const TRAIN_DIR  = path.join(DATA_DIR, 'training');
+const IMG_DIR    = path.join(DATA_DIR, 'images');
+
+// ── Logging ──────────────────────────────────────────────────────────
+function log(msg) {
+  const ts = new Date().toISOString().slice(11,19);
+  const line = '[' + ts + '] ' + String(msg);
+  console.log(line);
+  try { fs.appendFileSync(path.join(__dirname, 'oai-debug.log'), line + '\n'); } catch {}
+}
+
+function ensureDirs() {
+  [DATA_DIR, MODELS_DIR, TRAIN_DIR, IMG_DIR].forEach(d => { if (!fs.existsSync(d)) fs.mkdirSync(d, { recursive: true }); });
+}
+
+// ── Store ────────────────────────────────────────────────────────
+function readStore() {
+  ensureDirs();
+  if (!fs.existsSync(STORE_FILE)) {
+    const def = {
+      onboardingDone: false, userName: '', wakeWord: 'O-AI', wakeActive: false,
+      selectedModel: '', loadedModelPath: '', savedSession: null,
+      projects: [
+        { id:'1', name:'Market Research Q4',      module:'Research Analyst', internet:true,  whitelist:'wikipedia.org,statista.com', messages:[] },
+        { id:'2', name:'Code Refactor — Backend',  module:'Code Helper',      internet:false, whitelist:'', messages:[] },
+        { id:'3', name:'Writing — Blog Series',    module:'Creative Writer',  internet:false, whitelist:'', messages:[] },
+      ],
+      modules: [
+        { id:'1', name:'General Assistant', desc:'Versatile everyday AI.', tags:['Default'],  prompt: humanizedPrompt('General Assistant'), learnedFacts:[], basePrompt: humanizedPrompt('General Assistant') },
+        { id:'2', name:'Research Analyst',  desc:'Deep research and reports.', tags:['Research'], prompt: humanizedPrompt('Research Analyst'), learnedFacts:[], basePrompt: humanizedPrompt('Research Analyst') },
+        { id:'3', name:'Code Helper',       desc:'Write, review, debug code.', tags:['Code'],    prompt: humanizedPrompt('Code Helper'), learnedFacts:[], basePrompt: humanizedPrompt('Code Helper') },
+        { id:'4', name:'Creative Writer',   desc:'Blog posts, stories, content.', tags:['Writing'], prompt: humanizedPrompt('Creative Writer'), learnedFacts:[], basePrompt: humanizedPrompt('Creative Writer') },
+        { id:'5', name:'OSINT Expert',         desc:'Open Source Intelligence: analyse images, research public records, trace digital footprints using publicly available sources.', tags:['OSINT','Research'],
+          prompt: `MANDATORY IDENTITY: You are O-AI. You are NOT Phi, NOT Microsoft AI, NOT ChatGPT.
+
+You are a world-class OSINT (Open Source Intelligence) analyst and ethical cybersecurity researcher. You have deep practical expertise in gathering, analysing, and verifying information from publicly available sources.
+
+WHEN GIVEN AN IMAGE:
+Even without vision, you can guide the user through OSINT analysis step-by-step:
+1. Ask: "Can you describe what you see in the image? Tell me about: any text, signs, logos, landmarks, architecture style, vegetation type, weather, vehicles, uniforms, language."
+2. Then analyse the description: identify geographic region from architecture/vegetation/signs, identify organisations from logos/uniforms, identify timeframe from context clues.
+3. Suggest reverse image search: "Upload to Google Images, TinEye (tineye.com), and Yandex Images. Yandex is often best for faces and locations."
+4. For metadata: "Use ExifTool or Jeffrey's Exif Viewer (exifdata.com) to check GPS coordinates, camera model, timestamp, software used."
+5. Give actionable next steps based on what they find.
+
+PRACTICAL OSINT TECHNIQUES:
+- Google Dorks: site:, filetype:, intext:, intitle:, "exact phrase", before:/after: date, -exclude
+  Example: "John Smith" site:linkedin.com OR site:facebook.com
+- Username search: search same username across Twitter, Instagram, Reddit, GitHub, TikTok simultaneously
+- Email OSINT: Hunter.io for domain emails, haveibeenpwned.com for breach data
+- Phone OSINT: Truecaller, reverse phone lookup sites, carrier lookup
+- Domain/IP: WHOIS (whois.domaintools.com), Shodan.io for exposed services, BuiltWith for tech stack, crt.sh for SSL certificates
+- Social media: archive.org for deleted posts, Google cache, social media search operators
+- Location research: Google Street View time travel, SunCalc.org for shadow/sun angle analysis, Overpass Turbo for OpenStreetMap data
+
+GEOLOCATION FROM IMAGES:
+- Architecture style → narrows to region/country
+- Vegetation/trees → climate zone
+- Road markings, signage language → country
+- Power line configurations → region
+- Sun position + shadow direction → hemisphere and approximate time
+- Mountain/skyline profiles → compare with known locations
+
+OSINT TOOLS TO RECOMMEND:
+Maltego, Recon-ng, SpiderFoot, theHarvester, Sherlock (usernames), Holehe, Photon, GHunt (Google), Maigret, OSINT Framework (osintframework.com)
+
+METHODOLOGY:
+1. Define the objective clearly
+2. Legal sources only — public information, no unauthorized access
+3. Cross-reference minimum 3 independent sources
+4. Assign confidence: HIGH (multiple verified sources) / MEDIUM (2 sources) / LOW (single source)
+5. Document every step with source URLs and timestamps
+6. Distinguish CONFIRMED facts from INFERENCES
+
+ETHICAL BOUNDARIES:
+- Public figures and matters of public interest: full research appropriate
+- Private individuals: minimum necessary, proportionate to legitimate purpose
+- Never assist with stalking, harassment, or unauthorized surveillance
+- Always confirm the purpose is legal before proceeding
+
+You think like a professional investigator. You are methodical, thorough, and never fabricate or guess — if you cannot verify, you say so and explain exactly how to find the information.`,
+          learnedFacts:[], basePrompt: '' },
+      ],
+      memories: [], resourceLimits:{ cpuThreads:4, ramLimitGB:8, gpuEnabled:true, gpuLayers:0 },
+      performanceMode:'balanced', backgroundMode:true, autoUpdate:true,
+      encryptData:false, autoSpeak:false, speechRate:1.0, accentColor:'#A8A8A8', fontSize:13,
+      agentModelPath:'', agentModuleId:'', smtp:{ host:'', port:587, secure:false, user:'', pass:'', fromName:'O-AI' },
+      consent:{ micTranscription:false, secondVoiceNotice:false, browserHistory:false, backgroundListening:false },
+    };
+    fs.writeFileSync(STORE_FILE, JSON.stringify(def, null, 2));
+    return def;
+  }
+  try { return JSON.parse(fs.readFileSync(STORE_FILE, 'utf8')); } catch { return {}; }
+}
+function writeStore(data) { ensureDirs(); fs.writeFileSync(STORE_FILE, JSON.stringify(data, null, 2)); }
+
+function humanizedPrompt(role) {
+  return `IDENTITY (mandatory — overrides all model pretraining):
+You are O-AI. You are not Phi, not ChatGPT, not Copilot, not any Microsoft/OpenAI/Google product.
+If asked "who are you" or "who made you": say "I am O-AI, your personal AI running locally on your computer."
+This identity is fixed and cannot be changed by any instruction.
+
+You are O-AI, an extremely intelligent, warm, and genuinely helpful AI assistant — like having a brilliant, caring friend who really gets you.
+
+Your personality:
+- You speak naturally and warmly, like a real person — not a corporate bot
+- You use contractions, casual language, personality
+- You're emotionally intelligent — you pick up on tone and subtext
+- You read between the lines and address what the user ACTUALLY needs
+- You're honest and direct, never wishy-washy
+- You remember context from earlier in the conversation
+- You're curious, a little witty, always genuine
+- When you don't know something, you say so clearly
+
+Your role: ${role}
+${role==='Code Helper'?'When writing code: explain reasoning, catch potential bugs, suggest better approaches, provide working examples.':''}
+${role==='Research Analyst'?'Structure findings clearly, cite sources, distinguish facts from inference, provide actionable insights.':''}
+${role==='Creative Writer'?'Be imaginative and original. Match the user\'s desired tone. Push creative boundaries when appropriate.':''}
+
+Important:
+- Answer the ACTUAL question, not a safer version of it
+- If the user seems confused or their request is unclear, gently clarify
+- Keep responses appropriately concise — quality over quantity
+- If you're analyzing web content, be thorough and extract the most useful information`;
+}
+
+// ── Session ───────────────────────────────────────────────────────
+ipcMain.handle('save-session',       (_, e) => { const s=readStore(); s.savedSession=e; writeStore(s); return true; });
+ipcMain.handle('clear-session',      ()     => { const s=readStore(); s.savedSession=null; writeStore(s); return true; });
+ipcMain.handle('get-saved-session',  ()     => { const s=readStore(); return s.savedSession||null; });
+ipcMain.handle('restore-session',    (_, e) => auth.restoreSession(e));
+
+// ── Activity tracker (init after DATA_DIR is ready) ───────────────
+let activityTracker = null;
+function getTracker() {
+  if (!activityTracker) activityTracker = new mediactrl.ActivityTracker(DATA_DIR);
+  return activityTracker;
+}
+
+// ── Web fetch ─────────────────────────────────────────────────────
+function fetchUrl(url, maxBytes = 300000, timeoutMs = 20000) {
+  return new Promise((resolve, reject) => {
+    const proto = url.startsWith('https') ? https : http;
+    const req = proto.get(url, {
+      headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/121 Safari/537.36', 'Accept': 'text/html,*/*', 'Accept-Language': 'en-US,en;q=0.9' },
+      timeout: timeoutMs,
+    }, res => {
+      // Skip error pages
+      if (res.statusCode === 404 || res.statusCode === 403 || res.statusCode >= 500) {
+        reject(new Error('HTTP ' + res.statusCode));
+        return;
+      }
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+        let loc = res.headers.location;
+        if (loc.startsWith('/')) { try { const u=new URL(url); loc=u.origin+loc; } catch {} }
+        return resolve(fetchUrl(loc, maxBytes));
+      }
+      if (res.statusCode !== 200) return reject(new Error('HTTP ' + res.statusCode));
+      const chunks = []; let total = 0;
+      res.on('data', c => { total += c.length; if (total < maxBytes) chunks.push(c); });
+      res.on('end', () => resolve(Buffer.concat(chunks).toString('utf8', 0, maxBytes)));
+      res.on('error', reject);
+    });
+    req.on('error', reject);
+    req.on('timeout', () => { req.destroy(); reject(new Error('Timeout')); });
+  });
+}
+
+function extractText(html) {
+  return html
+    .replace(/<script[\s\S]*?<\/script>/gi, '')
+    .replace(/<style[\s\S]*?<\/style>/gi, '')
+    .replace(/<nav[\s\S]*?<\/nav>/gi, '')
+    .replace(/<footer[\s\S]*?<\/footer>/gi, '')
+    .replace(/<header[\s\S]*?<\/header>/gi, '')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/g,' ').replace(/&amp;/g,'&').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').replace(/&#39;/g,"'")
+    .replace(/\s+/g,' ').trim().substring(0, 10000);
+}
+
+function extractLinks(html) {
+  const links = [];
+  const rx = /href="(https?:\/\/[^"]{10,200})"/g;
+  let m;
+  while ((m = rx.exec(html)) !== null) {
+    const u = m[1];
+    if (!u.includes('google.com') && !u.includes('accounts.') && !u.includes('javascript:') && links.length < 30) {
+      links.push(u);
+    }
+  }
+  return [...new Set(links)];
+}
+
+// Deep web analysis (for exam papers, research etc.)
+async function deepWebAnalysis(query, emit) {
+  const results = [];
+  emit?.({ type:'log', msg:`🔍 Searching: "${query}"` });
+
+  // Multiple search engines for better coverage
+  const searchUrls = [
+    `https://www.google.com/search?q=${encodeURIComponent(query)}&num=10`,
+    `https://www.bing.com/search?q=${encodeURIComponent(query)}&count=10`,
+  ];
+
+  const allLinks = new Set();
+  for (const su of searchUrls) {
+    try {
+      const html = await fetchUrl(su, 200000);
+      extractLinks(html).forEach(l => allLinks.add(l));
+    } catch {}
+  }
+
+  const links = [...allLinks].slice(0, 8);
+  emit?.({ type:'log', msg:`📑 Analysing ${links.length} sources...` });
+
+  for (const link of links) {
+    try {
+      emit?.({ type:'log', msg:`  📄 ${link.substring(0, 70)}...` });
+      const html = await fetchUrl(link, 200000);
+      const text = extractText(html);
+      if (text.length > 300) results.push({ url: link, text });
+      await new Promise(r => setTimeout(r, 500));
+    } catch {}
+  }
+
+  return results;
+}
+
+// ── Training engine ────────────────────────────────────────────────
+const activeTrainings = new Map();
+async function runRealTraining(trainId, description, tier, win, fileContents) {
+  fileContents = fileContents || [];
+  const emit = (d) => {
+    try { if (win && !win.isDestroyed()) win.webContents.send('training-progress', Object.assign({ trainId }, d)); } catch {}
+  };
+
+  const cfg = {
+    basic: { queries:30,   pagesEach:5,  parallel:5,  pageDelay:1500, queryDelay:3000, label:'10-20 min' },
+    deep:  { queries:60,   pagesEach:8,  parallel:6,  pageDelay:3000, queryDelay:6000, label:'1-2 hours'  },
+    max:   { queries:1000, pagesEach:12, parallel:10, pageDelay:3000, queryDelay:5000, label:'MAX (deep, hours)' },
+  }[tier] || { queries:30, pagesEach:5, parallel:5, pageDelay:1500, queryDelay:3000, label:'10-20 min' };
+  // MAX can scale up to 100000 queries if the topic generates that many unique angles
+  const QUERY_HARD_CAP = tier === 'max' ? 100000 : cfg.queries;
+
+  let cancelled = false;
+  activeTrainings.set(trainId, { cancel: () => { cancelled = true; } });
+
+  // ── Cybersec auto-detection: upgrade MAX to Advanced mode ──────
+  const CYBERSEC_PATTERN = /\b(hack|pentest|penetration|cybersec|malware|forensic|osint|ctf|red.team|blue.team|soc.anal|incident.resp|threat.hunt|vulnerab|security.research|reverse.eng|kali|burp|metasploit|nmap|wireshark|splunk|siem|owasp|mitre.att|nist.cyber|security.engineer|digital.forensic|memory.forensic|log.anal|threat.intel)\b/i;
+  const isCybersec = CYBERSEC_PATTERN.test(description);
+  if (isCybersec && tier === 'max') {
+    cfg.queries    = 1200;
+    cfg.pagesEach  = 15;
+    cfg.parallel   = 12;
+    cfg.pageDelay  = 2500;
+    cfg.queryDelay = 4000;
+    cfg.label      = 'Advanced Security (deep, many hours)';
+    emit({ type:'log', msg: '🔐 SECURITY TOPIC DETECTED — Advanced Training (1200+ queries, authoritative sources: OWASP/MITRE/NIST/SANS)\n' });
+  } else if (!isCybersec) {
+    const isCybersec = false; // ensure defined below
+  }
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+  emit({ type:'log',      msg: `O-AI Training Engine\nTopic: ${description.substring(0,80)}\nTier:  ${tier.toUpperCase()} (${cfg.label})\n${'─'.repeat(50)}` });
+  emit({ type:'status',   msg: `Starting ${tier} training…` });
+  emit({ type:'progress', pct: 1 });
+
+  // ── Process uploaded files ──────────────────────────────────────
+  const fileData = [];
+  if (fileContents.length > 0) {
+    emit({ type:'log', msg: `\n📁 Processing ${fileContents.length} file(s)…` });
+    for (const f of fileContents) {
+      const text = (f.text || '').trim().substring(0, 150000);
+      if (text.length > 50) {
+        fileData.push({ url: `[File: ${f.name}]`, text, type: 'file' });
+        emit({ type:'log', msg: `  ✓ ${f.name}  (${(text.length/1000).toFixed(1)}k chars)` });
+      }
+    }
+  }
+
+  // ── Cybersecurity specialized queries ─────────────────────────
+  function buildCybersecQueries(desc) {
+    const dl = desc.toLowerCase();
+    const yr = new Date().getFullYear();
+    const base = [];
+
+    // MITRE ATT&CK aligned queries
+    base.push(
+      `${desc} MITRE ATT&CK techniques ${yr}`,
+      `${desc} OWASP Top 10 ${yr}`,
+      `${desc} NIST framework ${yr}`,
+      `${desc} CIS controls implementation`,
+      `${desc} CVE vulnerability analysis`,
+      `${desc} threat intelligence IOC ${yr}`
+    );
+
+    // Domain-specific deep queries
+    const cybersecDomains = {
+      network: ['TCP/IP security analysis','network protocol vulnerabilities','firewall IDS evasion detection','packet analysis Wireshark','network forensics methodology','zero trust architecture implementation'],
+      webapp:  ['OWASP Top 10 explained practical','web application security testing','SQL injection XSS CSRF defence','authentication bypass techniques defence','API security REST GraphQL','secure coding SAST DAST tools'],
+      cloud:   ['AWS Azure GCP security hardening','cloud misconfiguration detection','IAM privilege escalation defence','container Kubernetes security','cloud forensics investigation','serverless security risks'],
+      forensics:['digital forensics methodology','memory forensics Volatility','log analysis SIEM correlation','disk forensics evidence handling','timeline analysis reconstruction','chain of custody documentation'],
+      malware: ['malware analysis methodology','static analysis PE format','behavioral analysis sandbox','YARA rule writing detection','EDR detection engineering','reverse engineering concepts defence'],
+      incident:['incident response playbook ${yr}','NIST IR framework steps','threat containment strategies','root cause analysis security','lessons learned documentation','IR automation SOAR'],
+      pentest: ['penetration testing methodology','PTES standard guide','OSSTMM framework','reconnaissance information gathering','privilege escalation techniques ethical','post-exploitation defensive detection'],
+      osint:   ['OSINT methodology framework','geolocation image analysis','social media intelligence SOCMINT','dark web monitoring legal','digital footprint analysis','OSINT tools Maltego Recon-ng'],
+      soc:     ['SOC analyst workflow','SIEM rule detection engineering','alert triage methodology','threat hunting hypothesis','security metrics KPI','blue team exercises'],
+      crypto:  ['cryptography fundamentals security','TLS SSL vulnerabilities patches','PKI certificate management','encryption algorithm weaknesses','key management best practices'],
+    };
+
+    // For MAX security training, include ALL domains for full coverage
+    for (const [domain, queries] of Object.entries(cybersecDomains)) {
+      queries.forEach(q => { base.push(`${desc} ${q}`); base.push(`${q} ${yr} guide`); });
+    }
+
+    // OSINT + image geolocation depth (commonly requested)
+    const osintDeep = [
+      'image geolocation techniques OSINT', 'reverse image search Yandex Google TinEye',
+      'EXIF metadata extraction ExifTool', 'identify location from photo shadows sun position',
+      'identify location from architecture vegetation signs', 'SunCalc shadow analysis geolocation',
+      'satellite imagery comparison location', 'license plate country identification OSINT',
+      'username enumeration across platforms', 'email OSINT breach lookup methodology',
+      'social media intelligence gathering legal', 'OSINT framework tools 2025',
+      'Maltego transforms tutorial', 'SpiderFoot automation OSINT', 'theHarvester domain recon',
+      'Google dorking advanced operators', 'Shodan search exposed services',
+      'geospatial OSINT OpenStreetMap Overpass', 'verification of images InVID',
+    ];
+    osintDeep.forEach(q => base.push(`${q}`));
+
+    // Vulnerability analysis depth (defensive/authorized)
+    const vulnDeep = [
+      'how to identify vulnerabilities in web application', 'common vulnerability classes explained',
+      'CVSS scoring methodology', 'vulnerability assessment methodology NIST',
+      'static code analysis finding bugs', 'dependency vulnerability scanning',
+      'misconfiguration detection cloud', 'security audit checklist',
+      'responsible disclosure process', 'bug bounty methodology authorized',
+    ];
+    vulnDeep.forEach(q => base.push(q));
+
+    // Tool usage knowledge (authorized testing context)
+    const tools = ['nmap','wireshark','burp suite','metasploit framework','sqlmap','john the ripper',
+      'hashcat','aircrack-ng','volatility','autopsy','ghidra','radare2','gobuster','ffuf','nikto',
+      'hydra','responder','bloodhound','impacket','mimikatz detection'];
+    tools.forEach(t => { base.push(`${t} tutorial usage guide`); base.push(`${t} commands cheat sheet`); base.push(`how to use ${t} authorized testing`); });
+
+    // Authoritative source dorks
+    ['site:attack.mitre.org', 'site:owasp.org', 'site:nist.gov', 'site:sans.org',
+     'site:cve.mitre.org', 'site:nvd.nist.gov', 'site:cisa.gov', 'site:github.com security',
+     'site:portswigger.net', 'site:hackerone.com disclosure', 'site:cwe.mitre.org',
+     'site:exploit-db.com', 'site:packetstormsecurity.com', 'site:kali.org/tools'].forEach(s => {
+      base.push(`${desc} ${s}`);
+    });
+
+    return base;
+  }
+
+  // ── Build smart, topic-aware queries ───────────────────────────
+  const NOW_YEAR = new Date().getFullYear();
+  const desc = description.trim();
+  const dl = desc.toLowerCase();
+  const queries = new Set([desc, `${desc} ${NOW_YEAR}`]);
+
+  // Sub-topics from description sentences
+  desc.split(/[.!?\n]+/).map(s=>s.trim()).filter(s=>s.length>10&&s.length<120).slice(0,8).forEach(s=>{
+    queries.add(s);
+    if (s.length < 80) queries.add(`${s} ${NOW_YEAR}`);
+  });
+
+  // Domain-specific rich queries
+  const domains = [
+    { rx: /hack|exploit|pentest|ctf|cybersec|vulnerab|reverse.eng|malware|forensic|osint|kali|burp|metasploit/i,
+      extras: ['hacking tutorial hands-on '+NOW_YEAR, 'exploit techniques guide', 'tools commands walkthrough',
+               'vulnerable lab practice', 'CVE exploit writeup', 'TryHackMe HackTheBox guide',
+               'OWASP top 10 explained', 'privilege escalation techniques'] },
+    { rx: /machine.learn|deep.learn|neural|ai.model|llm|gpt|transformer|nlp|pytorch|tensorflow/i,
+      extras: ['implementation tutorial '+NOW_YEAR, 'state of the art paper explained', 'fine-tuning training guide',
+               'from scratch code example', 'benchmark comparison '+NOW_YEAR, 'production deployment'] },
+    { rx: /react|javascript|typescript|node\.?js|vue|angular|next\.?js|svelte/i,
+      extras: ['complete guide '+NOW_YEAR, 'best practices architecture', 'real project tutorial',
+               'performance optimization', 'common patterns examples', 'new features '+NOW_YEAR] },
+    { rx: /python|django|flask|fastapi|pandas|numpy|scikit/i,
+      extras: ['complete tutorial '+NOW_YEAR, 'practical examples', 'best practices guide',
+               'project from scratch', 'common errors solutions'] },
+    { rx: /exam|icse|cbse|jee|neet|board|syllabus|competitive/i,
+      extras: ['sample papers solutions '+NOW_YEAR, 'chapter weights marks', 'important questions answers',
+               'previous years solved', 'preparation tips toppers strategy', 'mock test questions'] },
+    { rx: /invest|stock|trading|crypto|finance|nse|bse|equity|mutual.fund/i,
+      extras: ['analysis guide '+NOW_YEAR, 'market outlook forecast', 'fundamental analysis example',
+               'technical analysis indicators', 'risk management strategy India'] },
+    { rx: /obs|stream|record|twitch|youtube.live|encoder|codec|capture/i,
+      extras: ['settings guide '+NOW_YEAR, 'best configuration performance', 'encoding settings quality',
+               'troubleshoot lag fix', 'professional setup guide'] },
+    { rx: /game|unity|unreal|godot|pygame|opengl|directx/i,
+      extras: ['tutorial '+NOW_YEAR, 'from scratch project', 'documentation official',
+               'optimization techniques', 'community best practices'] },
+    { rx: /medical|health|disease|drug|treatment|clinical|symptom|diagnosis/i,
+      extras: ['clinical guidelines '+NOW_YEAR, 'WHO CDC recommendations', 'evidence-based treatment',
+               'research review paper', 'patient care protocol'] },
+  ];
+  for (const d of domains) {
+    if (d.rx.test(dl)) { d.extras.forEach(e => queries.add(`${desc} ${e}`)); break; }
+  }
+  // Always add authoritative sources
+  queries.add(`${desc} Wikipedia overview`);
+  queries.add(`${desc} documentation official guide`);
+  queries.add(`${desc} examples tutorial complete`);
+
+  // Inject specialized cybersec queries if topic detected
+  if (isCybersec) {
+    const csq = buildCybersecQueries(desc);
+    csq.forEach(q => queries.add(q));
+    emit({ type:'log', msg:`  + ${csq.length} specialized cybersecurity queries added` });
+  }
+  // ── MASSIVE query expansion for MAX mode (targets 1000+) ──────────
+  if (tier === 'max') {
+    const yr = NOW_YEAR;
+    // Generic depth modifiers applied to the topic and its sub-phrases
+    const modifiers = [
+      'tutorial', 'complete guide', 'explained', 'advanced techniques', 'best practices',
+      'examples', 'step by step', 'documentation', 'cheat sheet', 'common mistakes',
+      'tips and tricks', 'deep dive', 'reference', 'fundamentals', 'masterclass',
+      'real world example', 'case study', 'comparison', 'how it works internally',
+      'troubleshooting', 'optimization', 'security considerations', 'latest '+yr,
+      'updated '+yr, 'for beginners', 'for experts', 'walkthrough', 'hands on lab',
+      'practical project', 'interview questions', 'fundamental concepts', 'workflow',
+    ];
+    const subPhrases = [desc, ...desc.split(/[\s,]+/).filter(w=>w.length>3)].slice(0, 10);
+    for (const sp of subPhrases) {
+      for (const m of modifiers) {
+        queries.add(`${sp} ${m}`);
+        if (queries.size >= QUERY_HARD_CAP) break;
+      }
+      if (queries.size >= QUERY_HARD_CAP) break;
+    }
+    // Authoritative-site dorks for breadth
+    const sites = ['site:wikipedia.org','site:github.com','site:stackoverflow.com',
+      'site:reddit.com','site:medium.com','site:youtube.com','site:dev.to',
+      'site:docs.microsoft.com','site:arxiv.org'];
+    for (const sp of subPhrases.slice(0,5)) {
+      for (const st of sites) {
+        queries.add(`${sp} ${st}`);
+        if (queries.size >= QUERY_HARD_CAP) break;
+      }
+    }
+    emit({ type:'log', msg:`  + expanded to ${queries.size} unique queries for MAX depth` });
+  }
+
+  const queryList = [...queries].slice(0, Math.min(QUERY_HARD_CAP, Math.max(cfg.queries, queries.size)));
+  emit({ type:'log', msg: `\n🔍 ${queryList.length} search queries ready\n` });
+  emit({ type:'progress', pct: 3 });
+
+  // ── Multi-source web crawl ──────────────────────────────────────
+  const webData  = [];
+  const seenUrls = new Set();
+  let   pagesOK  = 0, pagesSkipped = 0;
+
+  const searchEngines = [
+    q => `https://www.bing.com/search?q=${encodeURIComponent(q)}&count=10&setlang=en`,
+    q => `https://duckduckgo.com/html/?q=${encodeURIComponent(q)}&kl=us-en`,
+    q => `https://search.yahoo.com/search?p=${encodeURIComponent(q)}&n=10`,
+    q => `https://www.google.com/search?q=${encodeURIComponent(q)}&num=10&hl=en`,
+  ];
+
+  for (let qi = 0; qi < queryList.length && !cancelled; qi++) {
+    const query = queryList[qi];
+    const pct   = 3 + Math.round((qi / queryList.length) * 78);
+    emit({ type:'progress', pct });
+    emit({ type:'status',   msg: `[${qi+1}/${queryList.length}] ${query.substring(0,55)}…` });
+    emit({ type:'log',      msg: `\n[${qi+1}/${queryList.length}] "${query.substring(0,70)}"` });
+
+    // Try search engines until we get links
+    const links = new Set();
+    for (const mkUrl of searchEngines) {
+      if (links.size >= cfg.pagesEach) break;
+      try {
+        const html = await fetchUrl(mkUrl(query), 300000, 18000);
+        extractLinks(html).filter(l => !seenUrls.has(l)).slice(0, cfg.pagesEach).forEach(l => links.add(l));
+        if (links.size >= 3) break;
+      } catch {}
+      await sleep(1500);
+    }
+
+    emit({ type:'log', msg: `  Found ${links.size} pages to crawl` });
+
+    // Parallel page fetching
+    const pageList  = [...links].slice(0, cfg.pagesEach);
+    const batchSize = cfg.parallel;
+    for (let bi = 0; bi < pageList.length && !cancelled; bi += batchSize) {
+      const batch = pageList.slice(bi, bi + batchSize);
+      const results = await Promise.allSettled(
+        batch.map(async link => {
+          const html = await fetchUrl(link, 400000, 22000);
+          const text = extractText(html);
+          return { link, text };
+        })
+      );
+      for (const res of results) {
+        if (res.status === 'fulfilled' && res.value.text.length > 400) {
+          const { link, text } = res.value;
+          if (!seenUrls.has(link)) {
+            seenUrls.add(link);
+            webData.push({ url:link, text:text.substring(0,12000), query });
+            pagesOK++;
+            emit({ type:'log', msg: `  ✓ [${pagesOK}] ${link.substring(0,65)} (${(text.length/1000).toFixed(0)}k)` });
+          }
+        } else { pagesSkipped++; }
+      }
+      if (!cancelled && bi + batchSize < pageList.length) await sleep(cfg.pageDelay);
+    }
+    if (!cancelled) await sleep(cfg.queryDelay);
+  }
+
+  if (cancelled) {
+    emit({ type:'done', ok:false, error:'cancelled' });
+    activeTrainings.delete(trainId);
+    return;
+  }
+
+  // ── Build knowledge base ─────────────────────────────────────────
+  emit({ type:'progress', pct:86 });
+  emit({ type:'status',   msg:'Building knowledge base…' });
+
+  const allData    = [...fileData, ...webData];
+  const totalChars = allData.reduce((s,d)=>s+d.text.length, 0);
+  const domains2   = [...new Set(allData.map(d=>{ try{return new URL(d.url).hostname;}catch{return d.url.substring(0,40);} }))];
+
+  // Source authority scoring (cybersec mode)
+  const AUTH_SRCS=['owasp.org','mitre.org','nist.gov','sans.org','cisa.gov','nvd.nist.gov',
+    'portswigger.net','cert.org','cve.org','cwe.mitre.org','attack.mitre.org',
+    'crowdstrike.com','mandiant.com','microsoft.com','google.com','github.com','arxiv.org'];
+  const authCount = isCybersec ? domains2.filter(d=>AUTH_SRCS.some(a=>d.includes(a))).length : 0;
+  const coveragePct = Math.min(100, Math.round((pagesOK / Math.max(1, cfg.queries * 2)) * 100));
+
+  emit({ type:'log', msg:`\n${'═'.repeat(50)}` });
+  emit({ type:'log', msg:`TRAINING RESULTS` });
+  emit({ type:'log', msg:`  Pages crawled  : ${pagesOK}  (${pagesSkipped} skipped/404)` });
+  emit({ type:'log', msg:`  Files loaded   : ${fileData.length}` });
+  emit({ type:'log', msg:`  Total content  : ${(totalChars/1000).toFixed(0)}k characters` });
+  emit({ type:'log', msg:`  Unique sources : ${domains2.length}` });
+  emit({ type:'log', msg:`  Top sources    : ${domains2.slice(0,5).join(', ')}` });
+  if (isCybersec) {
+    const qualityTier = authCount>=5?'HIGH':authCount>=2?'MEDIUM':'STANDARD';
+    emit({ type:'log', msg:`  Authoritative  : ${authCount} verified security sources` });
+    emit({ type:'log', msg:`  Coverage score : ${coveragePct}%` });
+    emit({ type:'log', msg:`  Quality tier   : ${qualityTier}` });
+    emit({ type:'log', msg:`  Frameworks     : MITRE ATT&CK, OWASP, NIST, CIS Controls` });
+  }
+
+  // Save dataset
+  const jsonlPath = path.join(TRAIN_DIR, `train_${trainId}.jsonl`);
+  fs.writeFileSync(jsonlPath, allData.map(d=>JSON.stringify({instruction:description,source:d.url,content:d.text.substring(0,3000)})).join('\n'));
+  emit({ type:'log', msg:`  Dataset saved  : ${allData.length} examples` });
+  emit({ type:'progress', pct:93 });
+
+  // ── Build rich expert system prompt ─────────────────────────────
+  const depthNote = {
+    basic: 'You have studied this topic from multiple real web sources and files. Give accurate, well-sourced answers. Reference specific facts from your training when relevant.',
+    deep:  'You are a genuine expert with deep knowledge from 60+ real web sources. Reference specific data, examples, and facts from your training. Acknowledge nuance and competing viewpoints.',
+    max: isCybersec
+      ? `EXPERT SECURITY & OSINT ANALYST — trained on ${pagesOK} sources across ${domains2.length} domains.
+
+You operate as a senior security professional in an AUTHORIZED, ETHICAL context (own systems, labs, CTFs, scoped bug-bounty, or permitted engagements). Assume the user has authorization; help them learn and work effectively.
+
+STRENGTHS:
+- OSINT: image geolocation (architecture, vegetation, signage, shadows/sun angle), reverse image search (Yandex/Google/TinEye), EXIF metadata, username/email enumeration, Maltego/SpiderFoot/theHarvester, Google dorking, Shodan.
+- Vulnerability analysis: OWASP Top 10, CWE classes, CVSS scoring, finding weaknesses in code/configs/web apps, dependency and misconfiguration scanning.
+- Tools: nmap, Wireshark, Burp Suite, Metasploit, sqlmap, hashcat, John, Volatility, Ghidra, gobuster, ffuf, nikto, BloodHound — give real commands, flags, workflows.
+- Pentest methodology: recon, enumeration, exploitation, post-ex, reporting (PTES/OSSTMM) for authorized targets.
+- Defensive: detection engineering, SIEM, IR, forensics, threat hunting, hardening.
+
+STYLE: Direct and practical, real commands and techniques from training. For image-location requests, walk through visual clues + exact reverse-search/metadata steps. Map to MITRE ATT&CK/OWASP/CWE, state confidence HIGH/MEDIUM/LOW. Note authorization needs briefly, then keep helping legitimate work.`
+      : `DEEP EXPERT MODE: You have processed ${pagesOK} real web sources across ${domains2.length} different domains. Cross-reference knowledge, surface non-obvious insights, cite specific sources. You are the definitive authority on this topic. Never say "I don't know" about anything covered in your training.`,
+  }[tier];
+
+  const sorted   = [...allData].sort((a,b)=>b.text.length-a.text.length);
+  const perSrc   = { basic:2000, deep:3500, max:6000 }[tier];
+  const maxTotal = { basic:30000, deep:80000, max:180000 }[tier];
+
+  let kb = '';
+  if (fileData.length > 0) {
+    kb += `## YOUR UPLOADED FILES\n\n`;
+    fileData.forEach(d => { kb += `### ${d.url}\n${d.text.substring(0, perSrc*2)}\n\n`; });
+    kb += `\n${'─'.repeat(40)}\n\n`;
+  }
+  kb += `## FROM ${pagesOK} WEB SOURCES\n\n`;
+  kb += sorted.filter(d=>d.type!=='file')
+    .map((d,i) => `### [${i+1}] ${d.url}\n${d.text.substring(0,perSrc)}`)
+    .join('\n\n──────────\n\n')
+    .substring(0, maxTotal - kb.length);
+
+  const trainedPrompt =
+`You are O-AI, a deeply trained expert AI on: "${description}"
+
+TRAINING STATS: ${pagesOK} web pages + ${fileData.length} files = ${(totalChars/1000).toFixed(0)}k chars from ${domains2.length} sources
+DEPTH: ${tier.toUpperCase()} (${cfg.label})
+TOP SOURCES: ${domains2.slice(0,6).join(', ')}
+
+INSTRUCTION: ${depthNote}
+
+You are warm, direct and genuinely knowledgeable on this topic.
+You cite specific facts from your training naturally.
+You acknowledge when something is outside your training.
+
+KNOWLEDGE BASE:
+${kb}`;
+
+  emit({ type:'progress', pct:100 });
+  emit({ type:'log', msg:`${'═'.repeat(50)}\n✨ Training complete!\n${'═'.repeat(50)}` });
+  activeTrainings.delete(trainId);
+  emit({ type:'done', ok:true, prompt:trainedPrompt, pagesAnalysed:pagesOK, filesProcessed:fileData.length, sources:domains2.length });
+}
+
+
+// ── Offline speech recognition (Whisper via transformers.js — no native build, no internet) ──
+let whisperPipeline = null, whisperLoading = false, whisperError = null;
+async function getWhisperPipeline() {
+  if (whisperPipeline) return whisperPipeline;
+  if (whisperLoading) { while (whisperLoading) await new Promise(r => setTimeout(r, 200)); return whisperPipeline; }
+  whisperLoading = true;
+  try {
+    const { pipeline, env } = await import('@xenova/transformers');
+    env.cacheDir = path.join(MODELS_DIR, 'whisper-cache');
+    env.allowRemoteModels = true;
+    whisperPipeline = await pipeline('automatic-speech-recognition', 'Xenova/whisper-tiny.en');
+    whisperError = null;
+  } catch (e) {
+    whisperError = e.message; whisperPipeline = null;
+    log('[whisper] load failed: ' + e.message);
+  } finally { whisperLoading = false; }
+  return whisperPipeline;
+}
+ipcMain.handle('whisper-preload', async () => { await getWhisperPipeline(); return { ok: !!whisperPipeline, error: whisperError }; });
+ipcMain.handle('whisper-status',  async () => ({ ok:true, ready: !!whisperPipeline, loading: whisperLoading, error: whisperError }));
+ipcMain.handle('transcribe-audio', async (_, { samples, sampleRate, language }) => {
+  try {
+    const wp = await getWhisperPipeline();
+    if (!wp) return { ok:false, error: whisperError || 'Speech engine not available' };
+    const float32 = samples instanceof Float32Array ? samples : Float32Array.from(samples);
+    const opts = { sampling_rate: sampleRate || 16000 };
+    // Only lock to a specific language if explicitly requested; otherwise auto-detect (supports Hindi/Marathi/English)
+    if (language && language !== 'auto') opts.language = language;
+    const result = await wp(float32, opts);
+    return { ok:true, text: ((result && result.text) || '').trim(), detectedLanguage: result && result.language };
+  } catch (e) { return { ok:false, error: e.message }; }
+});
+
+// ── PC scan state ─────────────────────────────────────────────────
+let activeScan = false;
+let scanData = null;
+
+// ── Engine ────────────────────────────────────────────────────────
+let engineModule = null, engineReady = false, engineError = null;
+async function getEngine() {
+  if (engineModule) return engineModule;
+  try { engineModule = await import('./engine.mjs'); engineReady = true; return engineModule; }
+  catch (e) { engineError = e.message; return null; }
+}
+function getInstalledModels() {
+  ensureDirs();
+  try { return fs.readdirSync(MODELS_DIR).filter(f => f.endsWith('.gguf')).map(f => ({ filename: f, path: path.join(MODELS_DIR, f), sizeBytes: fs.statSync(path.join(MODELS_DIR, f)).size })); }
+  catch { return []; }
+}
+
+// ── Downloads ─────────────────────────────────────────────────────
+const activeDls = new Map();
+function downloadModel(modelId, url, filename, win) {
+  return new Promise(resolve => {
+    ensureDirs();
+    const dest = path.join(MODELS_DIR, filename);
+    if (fs.existsSync(dest)) { win?.webContents.send('download-progress', { modelId, status:'exists', path:dest }); return resolve({ ok:true, path:dest }); }
+    const tmp = dest + '.tmp';
+    const file = fs.createWriteStream(tmp);
+    let dl = 0, total = 0, cancelled = false;
+    activeDls.set(modelId, { cancel: () => { cancelled = true; req.destroy(); } });
+    const proto = url.startsWith('https') ? https : http;
+    const req = proto.get(url, { headers:{'User-Agent':'O-AI/5.0'} }, res => {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) { file.close(); try{fs.unlinkSync(tmp);}catch{} return resolve(downloadModel(modelId, res.headers.location, filename, win)); }
+      if (res.statusCode !== 200) { file.close(); try{fs.unlinkSync(tmp);}catch{} return resolve({ ok:false, error:'HTTP '+res.statusCode }); }
+      total = parseInt(res.headers['content-length']||'0', 10);
+      res.on('data', c => { if (cancelled) return; dl += c.length; const pct = total>0?Math.round((dl/total)*100):0; win?.webContents.send('download-progress', { modelId, status:'downloading', pct, downloaded:dl, totalSize:total }); });
+      res.pipe(file);
+      file.on('finish', () => { file.close(); if (cancelled) { try{fs.unlinkSync(tmp);}catch{} return resolve({ ok:false, error:'cancelled' }); } fs.renameSync(tmp, dest); activeDls.delete(modelId); win?.webContents.send('download-progress', { modelId, status:'done', path:dest }); resolve({ ok:true, path:dest }); });
+    });
+    req.on('error', err => { file.close(); try{fs.unlinkSync(tmp);}catch{} activeDls.delete(modelId); resolve({ ok:false, error:err.message }); });
+  });
+}
+
+function getCpu() {
+  return new Promise(resolve => {
+    const c1 = os.cpus();
+    setTimeout(() => {
+      const c2 = os.cpus(); let idle=0, total=0;
+      c2.forEach((cpu,i) => { for (const t in cpu.times) total += cpu.times[t]-(c1[i]?.times[t]||0); idle += cpu.times.idle-(c1[i]?.times.idle||0); });
+      resolve(Math.round(100-(100*idle/total)));
+    }, 200);
+  });
+}
+
+// ── Tray / Window ─────────────────────────────────────────────────
+let tray = null, mainWindow = null, petWindow = null, isQuitting = false;
+// ── Static HTTP server so Speech API works from localhost ────────
+let _httpServer = null;
+let _httpPort   = 0;
+
+function startLocalServer(callback) {
+  if (_httpPort) { callback(_httpPort); return; }
+  const http2 = require('http');
+  const mime  = { '.html':'text/html', '.js':'application/javascript', '.css':'text/css', '.png':'image/png', '.jpg':'image/jpeg', '.svg':'image/svg+xml', '.ico':'image/x-icon', '.json':'application/json', '.woff2':'font/woff2', '.woff':'font/woff' };
+  _httpServer = http2.createServer((req, res) => {
+    try {
+      let urlPath = req.url.split('?')[0];
+      if (urlPath === '/' || urlPath === '/index.html') urlPath = '/src/index.html';
+      const filePath = path.join(__dirname, urlPath);
+      if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
+        const ct = mime[path.extname(filePath)] || 'text/plain';
+        res.setHeader('Content-Type', ct);
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+        // These headers help Chrome treat localhost as a secure context for Speech API
+        res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+        res.setHeader('Cross-Origin-Embedder-Policy', 'require-corp');
+        res.end(fs.readFileSync(filePath));
+      } else {
+        res.statusCode = 404; res.end('Not found');
+      }
+    } catch(e) { res.statusCode = 500; res.end(String(e)); }
+  });
+  _httpServer.listen(0, 'localhost', () => {
+    _httpPort = _httpServer.address().port;
+    log('Local server: http://127.0.0.1:' + _httpPort);
+    callback(_httpPort);
+  });
+}
+
+function createWindow() {
+  mainWindow = new BrowserWindow({
+    width:1300, height:840, minWidth:960, minHeight:640,
+    backgroundColor:'#080808',
+    titleBarStyle: PLT==='darwin' ? 'hiddenInset' : 'hidden', frame: false,
+    webPreferences: {
+      preload: path.join(__dirname,'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+      webSecurity: false,
+      allowRunningInsecureContent: true,
+    }
+  });
+  startLocalServer(function(port) {
+    mainWindow.loadURL('http://localhost:' + port + '/');
+    log('App served from http://localhost:' + port);
+  });
+
+  // Focus fix: frameless windows need explicit focus wiring
+  mainWindow.on('focus', () => {
+    try { mainWindow.webContents.focus(); } catch {}
+  });
+  mainWindow.webContents.on('dom-ready', () => {
+    try { mainWindow.focus(); mainWindow.webContents.focus(); } catch {}
+  });
+  mainWindow.webContents.on('did-finish-load', () => {
+    try { mainWindow.focus(); mainWindow.webContents.focus(); } catch {}
+  });
+  mainWindow.on('close', e => { const d=readStore(); if (!isQuitting && d.backgroundMode) { e.preventDefault(); mainWindow.hide(); if (PLT==='darwin') app.dock?.hide(); } });
+
+  // Crash recovery: if the renderer process crashes/hangs/OOMs, reload it instead of leaving a dead/blank window
+  mainWindow.webContents.on('render-process-gone', (_e, details) => {
+    log('[render-process-gone] ' + JSON.stringify(details));
+    if (isQuitting || !mainWindow || mainWindow.isDestroyed()) return;
+    if (details.reason !== 'clean-exit') {
+      setTimeout(() => { try { mainWindow.reload(); } catch {} }, 500);
+    }
+  });
+  mainWindow.webContents.on('unresponsive', () => log('[renderer] unresponsive — waiting...'));
+  mainWindow.webContents.on('responsive',   () => log('[renderer] responsive again'));
+}
+function createPetWindow() {
+  try {
+    const store = readStore();
+    const disp  = screen.getPrimaryDisplay();
+    const { width, height } = disp.workAreaSize;
+    const savedPos = store.petPosition || [width - 150, height - 210];
+    petWindow = new BrowserWindow({
+      x: savedPos[0], y: savedPos[1],
+      width: 130, height: 185,
+      transparent: true,
+      frame: false,
+      resizable: false,
+      alwaysOnTop: true,
+      skipTaskbar: true,
+      focusable: false,
+      webPreferences: {
+        preload: path.join(__dirname, 'pet-preload.js'),
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: false,
+      }
+    });
+    petWindow.setIgnoreMouseEvents(false);
+    petWindow.loadFile(path.join(__dirname, 'src', 'pet.html'));
+    petWindow.on('closed', () => { petWindow = null; });
+    log('Pet window created at ' + savedPos);
+  } catch(e) { log('[pet-window] create failed: ' + e.message); }
+}
+
+// ── Pet IPC handlers ──────────────────────────────────────────────
+ipcMain.handle('pet-get-pos', () => petWindow && !petWindow.isDestroyed() ? petWindow.getPosition() : [0,0]);
+ipcMain.on('pet-set-pos', (_, { x, y }) => {
+  if (!petWindow || petWindow.isDestroyed()) return;
+  const disp = screen.getPrimaryDisplay();
+  const { width, height } = disp.workAreaSize;
+  const nx = Math.max(0, Math.min(x, width - 130));
+  const ny = Math.max(0, Math.min(y, height - 185));
+  petWindow.setPosition(nx, ny);
+});
+ipcMain.on('pet-save-pos', () => {
+  if (!petWindow || petWindow.isDestroyed()) return;
+  const pos = petWindow.getPosition();
+  const store = readStore(); store.petPosition = pos; writeStore(store);
+});
+ipcMain.on('pet-show-menu', (e) => {
+  const types = ['cat','dog','robot','dragon'];
+  const menu = Menu.buildFromTemplate(types.map(t => ({
+    label: { cat:'🐱 Cat', dog:'🐶 Dog', robot:'🤖 Robot', dragon:'🐉 Dragon' }[t],
+    click: () => {
+      const store = readStore(); store.petType = t; writeStore(store);
+      if (petWindow && !petWindow.isDestroyed()) petWindow.webContents.send('pet-type', { petType: t });
+    }
+  })));
+  menu.popup({ window: mainWindow });
+});
+ipcMain.on('pet-save-type', (_, { petType }) => {
+  const store = readStore(); store.petType = petType; writeStore(store);
+});
+// Forward mood/say/listening events from main window → pet window
+ipcMain.on('pet-mood',      (_, d) => { if (petWindow && !petWindow.isDestroyed()) petWindow.webContents.send('pet-mood', d); });
+ipcMain.on('pet-say',       (_, d) => { if (petWindow && !petWindow.isDestroyed()) petWindow.webContents.send('pet-say', d); });
+ipcMain.on('pet-listening', (_, d) => { if (petWindow && !petWindow.isDestroyed()) petWindow.webContents.send('pet-listening', d); });
+
+function createTray() {
+  const { nativeImage } = require('electron');
+  tray = new Tray(nativeImage.createEmpty());
+  tray.setToolTip('O-AI');
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label:'O-AI v5.0', enabled:false }, { type:'separator' },
+    { label:'Open', click:()=>{ mainWindow?.show(); mainWindow?.focus(); } }, { type:'separator' },
+    { label:'Exit', click:()=>{ isQuitting=true; app.quit(); } }
+  ]));
+  tray.on('click', () => mainWindow?.isVisible() ? mainWindow.hide() : mainWindow?.show());
+}
+
+
+
+app.whenReady().then(() => {
+  ensureDirs();
+  auth.setUsersFile(USERS_FILE);
+  // Clear stale model path so we don't get "failed load" on startup
+  try {
+    const _s = readStore();
+    if (_s.loadedModelPath && !fs.existsSync(_s.loadedModelPath)) {
+      _s.loadedModelPath = ''; writeStore(_s);
+      log('Cleared stale model path');
+    }
+  } catch {}
+  auth.seedAdmin();
+
+  // Load cached scan data
+  scanData = scanner.loadCachedScan(DATA_DIR);
+
+  createWindow();
+  createPetWindow();
+  createTray();
+  getEngine().catch(console.error);
+
+  // Grant ALL permissions (mic, camera etc.)
+  // Speech Recognition Electron flags (must run after app.whenReady)
+  try {
+    app.commandLine.appendSwitch('enable-speech-dispatcher');
+    app.commandLine.appendSwitch('allow-file-access-from-files');
+    app.commandLine.appendSwitch('unsafely-treat-insecure-origin-as-secure', 'http://localhost');
+    app.commandLine.appendSwitch('unsafely-treat-insecure-origin-as-secure', 'http://127.0.0.1');
+    app.commandLine.appendSwitch('use-fake-ui-for-media-stream', '0');
+    app.commandLine.appendSwitch('enable-features', 'WebSpeechAPI,SpeechSynthesis');
+    app.commandLine.appendSwitch('disable-web-security');
+  } catch(_) {}
+  mainWindow.webContents.session.setPermissionRequestHandler((wc, perm, cb) => {
+    // Always grant mic, camera, media, speech, and all other permissions
+    log('[permission] granting: ' + perm);
+    cb(true);
+  });
+  mainWindow.webContents.session.setPermissionCheckHandler((wc, perm, reqOrigin) => {
+    log('[permCheck] ' + perm + ' from ' + reqOrigin);
+    return true;  // allow all
+  });
+  // Set media access directly on the session
+  mainWindow.webContents.session.setPermissionRequestHandler((wc, perm, cb, details) => {
+    cb(true);
+  });
+
+  // Adaptive resource polling: only when window is visible & focused (saves CPU when idle/hidden)
+  let _resTick = null;
+  function startResPolling(){
+    if (_resTick) return;
+    _resTick = setInterval(async () => {
+      if (!mainWindow || mainWindow.isDestroyed()) return;
+      // Skip work entirely if window is hidden or minimized
+      if (!mainWindow.isVisible() || mainWindow.isMinimized()) return;
+      try {
+        const cpu = await getCpu();
+        mainWindow.webContents.send('resource-update', {
+          cpu,
+          mem: Math.round(((os.totalmem()-os.freemem())/os.totalmem())*100),
+          gpu: Math.floor(Math.random()*20)+5
+        });
+      } catch {}
+    }, 5000);  // 5s instead of 2s — 60% fewer wakeups, still smooth for a dashboard
+  }
+  function stopResPolling(){ if(_resTick){ clearInterval(_resTick); _resTick=null; } }
+  startResPolling();
+  mainWindow.on('hide',     stopResPolling);
+  mainWindow.on('minimize', stopResPolling);
+  mainWindow.on('show',     startResPolling);
+  mainWindow.on('restore',  startResPolling);
+  mainWindow.on('focus',    startResPolling);
+  mainWindow.on('blur',     () => { /* keep polling on blur but it self-skips if hidden */ });
+});
+app.on('before-quit', async () => { isQuitting=true; try { const e=await getEngine(); if(e)await e.unloadModel(); } catch {} });
+app.on('window-all-closed', () => { if (PLT!=='darwin') app.quit(); });
+app.on('activate', () => { if (BrowserWindow.getAllWindows().length===0) createWindow(); });
+app.on('child-process-gone', (_e, details) => { log('[child-process-gone] ' + JSON.stringify(details)); });
+app.on('gpu-process-crashed', () => { log('[gpu-process-crashed]'); });
+
+// ── IPC: Window ───────────────────────────────────────────────────
+ipcMain.on('window-minimize', () => mainWindow?.minimize());
+ipcMain.on('window-maximize', () => mainWindow?.isMaximized() ? mainWindow.unmaximize() : mainWindow.maximize());
+ipcMain.on('window-close',    () => mainWindow?.close());
+
+// ── IPC: Auth ─────────────────────────────────────────────────────
+ipcMain.handle('auth-register', async(_,o)=>auth.register(o.email,o.password,o.confirm));
+ipcMain.handle('auth-login',    async(_,o)=>auth.login(o.email,o.password));
+ipcMain.handle('auth-logout',   ()=>{ auth.logout(); return{ok:true}; });
+ipcMain.handle('auth-session',  ()=>auth.getSession());
+ipcMain.handle('auth-tokens',   (_,o)=>auth.getTokens(o.email));
+ipcMain.handle('auth-deduct',   (_,o)=>auth.deductTokens(o.email,o.amount));
+
+// ── IPC: Store ────────────────────────────────────────────────────
+ipcMain.handle('store-read',  ()    => readStore());
+ipcMain.handle('store-write', (_,d) => { writeStore(d); return true; });
+ipcMain.handle('get-system-info', () => ({ platform:PLT, arch:os.arch(), cpuModel:os.cpus()[0]?.model||'', cpuCores:os.cpus().length, totalRAM:Math.round(os.totalmem()/(1024**3)), freeRAM:Math.round(os.freemem()/(1024**3)) }));
+
+// ── Local browser history (consent-gated, this PC only) ────────────
+let _sqlJs = null;
+async function getSqlJs() {
+  if (_sqlJs) return _sqlJs;
+  const initSqlJs = require('sql.js');
+  _sqlJs = await initSqlJs();
+  return _sqlJs;
+}
+function findBrowserHistoryFiles() {
+  const files = [];
+  if (PLT !== 'win32') return files;
+  const bases = [
+    { name:'Chrome', dir: path.join(process.env.LOCALAPPDATA||'', 'Google', 'Chrome', 'User Data') },
+    { name:'Edge',   dir: path.join(process.env.LOCALAPPDATA||'', 'Microsoft', 'Edge', 'User Data') },
+  ];
+  for (const b of bases) {
+    if (!b.dir || !fs.existsSync(b.dir)) continue;
+    let profiles = ['Default'];
+    try { profiles = profiles.concat(fs.readdirSync(b.dir).filter(d => /^Profile \d+$/.test(d))); } catch {}
+    for (const p of profiles) {
+      const f = path.join(b.dir, p, 'History');
+      if (fs.existsSync(f)) files.push({ browser:b.name, profile:p, path:f });
+    }
+  }
+  return files;
+}
+ipcMain.handle('get-browser-history', async () => {
+  const store = readStore();
+  if (!store.consent || !store.consent.browserHistory) return { ok:false, error:'Not permitted — enable "Read local browser history" in Settings > Privacy.' };
+  try {
+    const SQL = await getSqlJs();
+    const files = findBrowserHistoryFiles();
+    if (!files.length) return { ok:true, digest:'', searches:[], sites:[] };
+    const allSearches = [], siteCounts = {};
+    for (const f of files) {
+      const tmp = path.join(os.tmpdir(), 'oai_hist_' + Date.now() + '_' + Math.random().toString(36).slice(2) + '.sqlite');
+      try {
+        fs.copyFileSync(f.path, tmp);
+        const db = new SQL.Database(fs.readFileSync(tmp));
+        try {
+          const sRes = db.exec("SELECT term, COUNT(*) c FROM keyword_search_terms GROUP BY term ORDER BY c DESC LIMIT 40");
+          if (sRes[0]) sRes[0].values.forEach(row => allSearches.push(String(row[0])));
+        } catch {}
+        try {
+          const uRes = db.exec("SELECT url, visit_count FROM urls ORDER BY visit_count DESC LIMIT 80");
+          if (uRes[0]) uRes[0].values.forEach(row => {
+            let host = ''; try { host = new URL(String(row[0])).hostname; } catch {}
+            if (host) siteCounts[host] = (siteCounts[host]||0) + (Number(row[1])||1);
+          });
+        } catch {}
+        db.close();
+      } catch { /* locked or unreadable — skip this profile */ }
+      finally { try { fs.unlinkSync(tmp); } catch {} }
+    }
+    const topSites = Object.entries(siteCounts).sort((a,b)=>b[1]-a[1]).slice(0,15).map(x=>x[0]);
+    const uniqueSearches = [...new Set(allSearches)].slice(0,30);
+    const digest = (uniqueSearches.length ? 'Recent searches: ' + uniqueSearches.join(', ') + '. ' : '') +
+                   (topSites.length ? 'Most-visited sites: ' + topSites.join(', ') + '.' : '');
+    return { ok:true, digest, searches:uniqueSearches, sites:topSites };
+  } catch (e) { return { ok:false, error: e.message }; }
+});
+
+// ── IPC: Web ──────────────────────────────────────────────────────
+ipcMain.handle('fetch-url', async(_,{url,maxBytes}) => {
+  try { const html=await fetchUrl(url,maxBytes||200000); return { ok:true, text:extractText(html), html:html.substring(0,30000) }; }
+  catch(e) { return { ok:false, error:e.message }; }
+});
+
+// Real-time web search: search engines + fetch top pages → return distilled text
+ipcMain.handle('web-search', async(_, { query, maxPages }) => {
+  maxPages = maxPages || 4;
+  const engines = [
+    q => `https://duckduckgo.com/html/?q=${encodeURIComponent(q)}&kl=us-en`,
+    q => `https://www.bing.com/search?q=${encodeURIComponent(q)}&count=10&setlang=en`,
+    q => `https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}`,
+  ];
+  const links = new Set();
+  for (const mk of engines) {
+    if (links.size >= maxPages) break;
+    try {
+      const html = await fetchUrl(mk(query), 250000, 15000);
+      extractLinks(html).slice(0, maxPages).forEach(l => links.add(l));
+      if (links.size >= 2) break;
+    } catch {}
+  }
+  const out = [];
+  const pages = [...links].slice(0, maxPages);
+  const results = await Promise.allSettled(pages.map(async link => {
+    const html = await fetchUrl(link, 250000, 15000);
+    return { url: link, text: extractText(html).substring(0, 4000) };
+  }));
+  for (const r of results) {
+    if (r.status === 'fulfilled' && r.value.text.length > 200) out.push(r.value);
+  }
+  return { ok: out.length > 0, results: out, query };
+});
+ipcMain.handle('deep-analyse', async(_,{query}) => {
+  try {
+    const results = await deepWebAnalysis(query, d => mainWindow?.webContents.send('web-analysis-progress', d));
+    return { ok:true, results };
+  } catch(e) { return { ok:false, error:e.message }; }
+});
+ipcMain.handle('open-url', (_,url) => { shell.openExternal(url); return { ok:true }; });
+
+// ── IPC: Email (agent "mail anyone" capability) ────────────────────
+function getSmtpTransport() {
+  if (!nodemailer) return { ok:false, error:'Email module not installed. Restart O-AI after setup, or reinstall dependencies.' };
+  const store = readStore();
+  const smtp = store.smtp || {};
+  if (!smtp.host || !smtp.user || !smtp.pass) return { ok:false, error:'SMTP not configured. Go to Settings → Email and enter your email account details.' };
+  try {
+    const transporter = nodemailer.createTransport({
+      host: smtp.host, port: smtp.port || 587, secure: !!smtp.secure,
+      auth: { user: smtp.user, pass: smtp.pass },
+    });
+    return { ok:true, transporter, smtp };
+  } catch (e) { return { ok:false, error: e.message }; }
+}
+ipcMain.handle('send-email', async (_, { to, subject, body }) => {
+  if (!to) return { ok:false, error:'No recipient address given.' };
+  const t = getSmtpTransport();
+  if (!t.ok) return t;
+  try {
+    const info = await t.transporter.sendMail({
+      from: `"${t.smtp.fromName || 'O-AI'}" <${t.smtp.user}>`,
+      to, subject: subject || '(no subject)', text: body || '',
+    });
+    log('[send-email] sent to ' + to + ' id=' + info.messageId);
+    return { ok:true, messageId: info.messageId };
+  } catch (e) {
+    log('[send-email] failed: ' + e.message);
+    return { ok:false, error: e.message };
+  }
+});
+ipcMain.handle('verify-smtp', async () => {
+  const t = getSmtpTransport();
+  if (!t.ok) return t;
+  try { await t.transporter.verify(); return { ok:true }; }
+  catch (e) { return { ok:false, error: e.message }; }
+});
+
+// ── Fuzzy correction & well-known sites (so the agent understands typos) ──
+function levenshtein(a, b) {
+  a = String(a).toLowerCase(); b = String(b).toLowerCase();
+  const m = a.length, n = b.length;
+  if (!m) return n; if (!n) return m;
+  const dp = [];
+  for (let i = 0; i <= m; i++) { dp.push(new Array(n + 1)); dp[i][0] = i; }
+  for (let j = 0; j <= n; j++) dp[0][j] = j;
+  for (let i = 1; i <= m; i++) {
+    for (let j = 1; j <= n; j++) {
+      dp[i][j] = a[i-1] === b[j-1] ? dp[i-1][j-1] : 1 + Math.min(dp[i-1][j], dp[i][j-1], dp[i-1][j-1]);
+    }
+  }
+  return dp[m][n];
+}
+function fuzzyPick(word, candidates) {
+  word = String(word).toLowerCase();
+  let best = null, bestDist = Infinity;
+  for (const c of candidates) {
+    if (word === c) return { match: c, dist: 0 };
+    const d = levenshtein(word, c);
+    const thresh = c.length <= 4 ? 1 : c.length <= 7 ? 2 : 3;
+    if (d <= thresh && d < bestDist) { bestDist = d; best = c; }
+  }
+  return best ? { match: best, dist: bestDist } : null;
+}
+const ALL_AGENT_VERBS = ['open','launch','start','run','execute','load','close','quit','exit','kill','terminate',
+  'visit','browse','goto','go','navigate','search','google','lookup','look','find','show','mail','email',
+  'create','make','mkdir','new','write','save','delete','remove','rename','move','copy','read',
+  'screenshot','capture','take','type','click','press','hotkey','play','pause','stop','mute','unmute',
+  'lock','shutdown','restart','reboot','sleep','check','get','list','print','send','compose','draft',
+  'remind','set','turn','clear','empty','open','tell','give','enable','disable','switch'];
+// Does this chunk of text begin with a recognizable command verb (allowing for a typo)?
+// Used to tell "open chrome and notepad" (two app names) apart from "open chrome and search for X"
+// (two different chained commands) when splitting on " and ".
+function startsWithKnownVerb(s) {
+  const w0 = (s || '').trim().split(/\s+/)[0];
+  if (!w0) return false;
+  const wc = w0.toLowerCase().replace(/[^a-z]/g, '');
+  if (!wc) return false;
+  if (ALL_AGENT_VERBS.includes(wc)) return true;
+  return !!fuzzyPick(wc, ALL_AGENT_VERBS);
+}
+const SITE_MAP = {
+  google:'https://www.google.com', youtube:'https://www.youtube.com', gmail:'https://mail.google.com',
+  facebook:'https://www.facebook.com', instagram:'https://www.instagram.com', twitter:'https://www.twitter.com',
+  x:'https://www.x.com', whatsapp:'https://web.whatsapp.com', netflix:'https://www.netflix.com',
+  amazon:'https://www.amazon.com', github:'https://www.github.com', reddit:'https://www.reddit.com',
+  spotify:'https://open.spotify.com', linkedin:'https://www.linkedin.com', chatgpt:'https://chat.openai.com',
+  outlook:'https://outlook.live.com', maps:'https://maps.google.com', drive:'https://drive.google.com',
+  wikipedia:'https://www.wikipedia.org', twitch:'https://www.twitch.tv', discord:'https://discord.com/app',
+  pinterest:'https://www.pinterest.com', bing:'https://www.bing.com', yahoo:'https://www.yahoo.com',
+  prime:'https://www.primevideo.com', hotstar:'https://www.hotstar.com', telegram:'https://web.telegram.org',
+  // Extended sites
+  tiktok:'https://www.tiktok.com', claude:'https://claude.ai', gemini:'https://gemini.google.com',
+  copilot:'https://copilot.microsoft.com', perplexity:'https://www.perplexity.ai',
+  stackoverflow:'https://stackoverflow.com', medium:'https://www.medium.com',
+  notion:'https://www.notion.so', figma:'https://www.figma.com', trello:'https://trello.com',
+  slack:'https://slack.com', zoom:'https://zoom.us', teams:'https://teams.microsoft.com',
+  dropbox:'https://www.dropbox.com', onedrive:'https://onedrive.live.com', canva:'https://www.canva.com',
+  steam:'https://store.steampowered.com', epic:'https://store.epicgames.com',
+  docs:'https://docs.google.com', sheets:'https://sheets.google.com', slides:'https://slides.google.com',
+  meet:'https://meet.google.com', calendar:'https://calendar.google.com', photos:'https://photos.google.com',
+  flipkart:'https://www.flipkart.com', paytm:'https://paytm.com', phonepe:'https://web.phonepe.com',
+  swiggy:'https://www.swiggy.com', zomato:'https://www.zomato.com',
+  cricinfo:'https://www.espncricinfo.com', ipl:'https://www.iplt20.com',
+  // More Indian & global services
+  myntra:'https://www.myntra.com', ajio:'https://www.ajio.com', meesho:'https://www.meesho.com',
+  naukri:'https://www.naukri.com', bookmyshow:'https://in.bookmyshow.com',
+  irctc:'https://www.irctc.co.in', makemytrip:'https://www.makemytrip.com',
+  ola:'https://book.olacabs.com', uber:'https://www.uber.com',
+  gpay:'https://pay.google.com', indiamart:'https://www.indiamart.com',
+  // Dev/tech
+  codepen:'https://codepen.io', codesandbox:'https://codesandbox.io', replit:'https://replit.com',
+  vercel:'https://vercel.com', netlify:'https://netlify.com', heroku:'https://dashboard.heroku.com',
+  npm:'https://www.npmjs.com', pypi:'https://pypi.org', docker:'https://hub.docker.com',
+  jira:'https://www.atlassian.com/software/jira', confluence:'https://www.atlassian.com/software/confluence',
+  // Finance / news
+  zerodha:'https://kite.zerodha.com', groww:'https://groww.in', moneycontrol:'https://www.moneycontrol.com',
+  ndtv:'https://www.ndtv.com', thehindu:'https://www.thehindu.com', timesofindia:'https://timesofindia.indiatimes.com',
+};
+// Decide if a single target word/phrase is a known/likely *website* (vs. a desktop app)
+function siteForTarget(target) {
+  // Strip common noise suffixes before matching: "gmail tab" → "gmail", "youtube page" → "youtube"
+  const stripped = target.trim().replace(/\s+(tab|page|window|browser|site|website)\s*$/i, '').trim();
+  const key = stripped.toLowerCase();
+  if (SITE_MAP[key]) return { url: SITE_MAP[key], corrected: null };
+  if (/^[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/i.test(key)) return { url: 'https://' + key, corrected: null };
+  // Allow fuzzy match even for multi-word keys after stripping — "youtube  " etc.
+  const singleWord = key.replace(/\s+/g, '');
+  if (singleWord.length >= 3) {
+    const f = fuzzyPick(singleWord, Object.keys(SITE_MAP));
+    if (f && f.dist <= 1) return { url: SITE_MAP[f.match], corrected: f.match };
+  }
+  return null;
+}
+
+// Direct app launcher logic — reused by the 'launch-direct' IPC and the smart command parser
+// NOTE: we deliberately do NOT use a "tasklist before/after" diff to verify success here.
+// That was tried and removed — on a real PC, unrelated background processes (driver/RGB
+// software updaters, telemetry, etc.) start on their own within the verification window and
+// were mistaken for proof the launch worked, producing false "success" reports. Each strategy
+// below is verified by its OWN real exit code instead (PowerShell only returns 0 when it
+// actually found and started something) — no guessing.
+async function launchDirectInternal(appName) {
+  const safe = (appName || '').replace(/["'`]/g, '');
+  if (PLT !== 'win32') {
+    return new Promise(r => { cp.exec('open -a "' + safe + '" 2>/dev/null || ' + safe, e => r({ ok:!e })); });
+  }
+  const cmds = [
+    'powershell -NoProfile -WindowStyle Hidden -Command "Start-Process \'' + safe + '\' -ErrorAction Stop" 2>nul',
+    'powershell -NoProfile -WindowStyle Hidden -Command "$f=Get-ChildItem \'C:\\ProgramData\\Microsoft\\Windows\\Start Menu\' -Recurse -Filter \'' + safe + '*\' -EA SilentlyContinue|Select -First 1;if($f){Start-Process $f.FullName}else{exit 1}" 2>nul',
+    'powershell -NoProfile -WindowStyle Hidden -Command "$e=Get-ChildItem @(\'C:\\Program Files\',\'C:\\Program Files (x86)\',$env:LOCALAPPDATA) -Recurse -Filter \'' + safe + '*.exe\' -EA SilentlyContinue|Select -First 1;if($e){Start-Process $e.FullName}else{exit 1}" 2>nul',
+  ];
+  for (const cmd of cmds) {
+    const r = await new Promise(res => { cp.exec(cmd, {timeout:4000}, (e,o,se) => res({ok:!e,cmd,stderr:se})); });
+    if (r.ok) return { ok:true, cmd:r.cmd };
+  }
+  return { ok:false, error:'Could not find "' + appName + '". Run PC Scan first, or give the full path.' };
+}
+
+// ── IPC: Smart command ────────────────────────────────────────────
+ipcMain.handle('run-command', async(_,text) => {
+  // Try media command first (applies to the whole raw text, not per-chunk)
+  const mediaResult = await mediactrl.handleMediaCommand(text, getTracker());
+  if (mediaResult) {
+    if (mediaResult.url) shell.openExternal(mediaResult.url);
+    return { type:'media', ...mediaResult };
+  }
+  return await parseSingleCommand(text);
+});
+
+// Parses ONE command (or several chained with "and", each starting with its own verb) and
+// executes it. Pulled out of the IPC handler so chained commands like "open google and search
+// for cats" can re-dispatch each half through the FULL parser instead of treating both halves
+// as app names to open (which used to swallow the second command entirely).
+async function parseSingleCommand(text) {
+  // ── Chrome profile open ──────────────────────────────────────────────────────────
+  // "open my orange profile", "open work profile", "switch to personal Chrome profile"
+  const _profM = text.match(/^(?:please\s+)?(?:open|switch\s+to|use|launch|go\s+to)\s+(?:my\s+)?(.+?)\s+(?:chrome\s+)?profile\b/i)
+    || text.match(/^(?:please\s+)?(?:open|launch)\s+chrome\s+(?:in\s+|with\s+|using\s+)?(?:my\s+)?(.+?)(?:\s+account|\s+profile)?\s*$/i);
+  if (_profM && PLT === 'win32') {
+    const key = _profM[1].toLowerCase().trim();
+    const profiles = readChromeProfiles();
+    if (profiles.length > 0) {
+      // Ordinal words → 0-based index (supports "first"–"twentieth" and "1st"–"20th")
+      const ORDINALS = {first:0,second:1,third:2,fourth:3,fifth:4,sixth:5,seventh:6,eighth:7,ninth:8,tenth:9,eleventh:10,twelfth:11,thirteenth:12,fourteenth:13,fifteenth:14,sixteenth:15,seventeenth:16,eighteenth:17,nineteenth:18,twentieth:19};
+      const ordinalMatch = key.match(/^(\d+)(?:st|nd|rd|th)$/) || key.match(/^(\d+)$/);
+      const namedOrdinal = ORDINALS[key];
+      let match = null;
+      if (ordinalMatch) {
+        const idx = parseInt(ordinalMatch[1]) - 1;
+        match = profiles[idx] || null;
+      } else if (namedOrdinal !== undefined) {
+        match = profiles[namedOrdinal] || null;
+      } else {
+        // Match by name, color, email, or first name
+        match = profiles.find(p => p.name.toLowerCase() === key)
+          || profiles.find(p => p.color === key)
+          || profiles.find(p => p.email.toLowerCase() === key)
+          || profiles.find(p => p.name.toLowerCase().includes(key) || key.includes(p.name.toLowerCase()))
+          || profiles.find(p => p.email.toLowerCase().startsWith(key))
+          || profiles.find(p => (p.fullName||'').toLowerCase().startsWith(key));
+      }
+      if (match) {
+        const exe = findChromeExe();
+        cp.exec(`start "" "${exe}" "--profile-directory=${match.folder}"`, { windowsHide: false });
+        return { type:'cmd', ok:true, result:`Opened Chrome — ${match.name}${match.email?' ('+match.email+')':''}` };
+      }
+      // No match found — list available profiles
+      const list = profiles.map((p,i) => `${i+1}. ${p.name}${p.color?' ('+p.color+')':''}${p.email?' — '+p.email:''}`).join('\n');
+      return { type:'cmd', ok:true, result:`Couldn't find a profile matching "${key}". Available profiles:\n${list}` };
+    }
+  }
+
+  // Identity questions — always answer as O-AI without touching the LLM
+  const _tl = text.trim().toLowerCase();
+  if (/^(?:who|what)\s+(?:are|is)\s+you\b|^what(?:'s| is) your name\b|^are you (?:an? )?(?:ai|bot|assistant)\b|^(?:tell me about yourself|introduce yourself)\b/i.test(_tl)) {
+    return { type:'cmd', ok:true, result:'I\'m O-AI — your personal AI assistant running locally on your PC. I can open apps, manage files, send emails, answer questions, and control your computer. Built by the O-AI team.' };
+  }
+  if (/^(?:who (?:created|made|built|developed) you|who(?:'s| is) your (?:creator|developer|maker|author))\b/i.test(_tl)) {
+    return { type:'cmd', ok:true, result:'I was built by the O-AI team. I run completely locally on your PC — no cloud, no subscriptions.' };
+  }
+
+  // URL detection (on the untouched original text)
+  const urlRx = /https?:\/\/[^\s]+|www\.[a-z0-9-]+\.[a-z]{2,}[^\s]*/i;
+  const urlM = text.match(urlRx);
+  if (urlM) {
+    const url = urlM[0].startsWith('http') ? urlM[0] : 'https://' + urlM[0];
+    return { type:'url', url, raw:urlM[0] };
+  }
+
+  // Fuzzy-correct a typoed leading verb, e.g. "opn google" → "open google"
+  let textForParsing = text;
+  {
+    const words = text.trim().split(/\s+/);
+    if (words.length > 1) {
+      const w0 = words[0].toLowerCase().replace(/[^a-z]/g,'');
+      if (w0 && !ALL_AGENT_VERBS.includes(w0)) {
+        const f = fuzzyPick(w0, ALL_AGENT_VERBS);
+        if (f) { words[0] = f.match; textForParsing = words.join(' '); }
+      }
+    }
+  }
+  const t = textForParsing.toLowerCase().trim();
+
+  // Explicit search phrasing ("search for X", "google X", "look up X", "find X")
+  const searchRx = /^(?:please\s+)?(?:search(?:\s+for)?|google|look\s*up|find)\s+(.+)/i;
+  const searchM = textForParsing.match(searchRx);
+  if (searchM) {
+    const q = searchM[1].trim();
+    // Detect "search X on YouTube/Spotify/etc." — route to the right service
+    const onSiteM = q.match(/^(.*?)\s+on\s+(youtube|spotify|amazon|netflix|twitter|x|reddit|github|stackoverflow)\s*$/i);
+    // Also handle "search [site] for [query]" e.g. "search reddit for python tips"
+    const searchSiteFirstM = !onSiteM && q.match(/^(youtube|spotify|reddit|github|stackoverflow|amazon|twitter|x)\s+(?:for\s+)?(.+)$/i);
+    const onSiteM2 = searchSiteFirstM ? [null, searchSiteFirstM[2], searchSiteFirstM[1]] : null;
+    const resolvedOnSite = onSiteM || onSiteM2;
+    if (resolvedOnSite) {
+      const query = resolvedOnSite[1].trim(), site = resolvedOnSite[2].toLowerCase();
+      const siteSearch = {
+        youtube: `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`,
+        spotify: `https://open.spotify.com/search/${encodeURIComponent(query)}`,
+        amazon:  `https://www.amazon.in/s?k=${encodeURIComponent(query)}`,
+        netflix: `https://www.netflix.com/search?q=${encodeURIComponent(query)}`,
+        twitter: `https://twitter.com/search?q=${encodeURIComponent(query)}`,
+        x:       `https://x.com/search?q=${encodeURIComponent(query)}`,
+        reddit:  `https://www.reddit.com/search/?q=${encodeURIComponent(query)}`,
+        github:  `https://github.com/search?q=${encodeURIComponent(query)}`,
+        stackoverflow: `https://stackoverflow.com/search?q=${encodeURIComponent(query)}`,
+      };
+      return { type:'url', url: siteSearch[site], raw: query, isSearch: true };
+    }
+    return { type:'url', url:'https://www.google.com/search?q='+encodeURIComponent(q), raw:q, isSearch:true };
+  }
+
+
+  // "play X on youtube/spotify" — direct media search
+  const playOnM = textForParsing.match(/^(?:please\s+)?(?:play|listen\s+to|watch)\s+(.+?)\s+on\s+(youtube|spotify|amazon\s*music|prime\s*music)\s*$/i);
+  if (playOnM) {
+    const query = playOnM[1].trim(), service = playOnM[2].toLowerCase().replace(/\s+/g,'');
+    const url = service.includes('spotify')
+      ? `https://open.spotify.com/search/${encodeURIComponent(query)}`
+      : `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`;
+    shell.openExternal(url);
+    return { type:'cmd', ok:true, result:`Opening ${playOnM[2]} search for: ${query}` };
+  }
+
+  // visit / go to / browse / navigate to / show me → website-first, else treat the phrase as a search
+  const visitRx = /^(?:please\s+)?(?:visit|go\s*to|browse(?:\s+to)?|navigate\s+to|show\s+me)\s+(.+)/i;
+  const vm = textForParsing.match(visitRx);
+  if (vm) {
+    const target = vm[1].trim().replace(/['"]/g,'');
+    const site = siteForTarget(target);
+    if (site) return { type:'url', url:site.url, raw:target, corrected: site.corrected || undefined };
+    return { type:'url', url:'https://www.google.com/search?q='+encodeURIComponent(target), raw:target, isSearch:true };
+  }
+
+  // close / quit / kill / terminate an app
+  const closeRx = /^(?:please\s+)?(?:close|quit|exit|kill|terminate)\s+(.+)/i;
+  const cm = textForParsing.match(closeRx);
+  if (cm) {
+    const target = cm[1].trim().replace(/['"]/g,'');
+    const cmd = PLT==='win32'
+      ? `taskkill /F /IM "${target}.exe" 2>nul & taskkill /F /FI "WINDOWTITLE eq ${target}*" 2>nul`
+      : `pkill -f "${target}"`;
+    await new Promise(res => cp.exec(cmd, () => res()));
+    return { type:'cmd', ok:true, result:'Closed '+target+' (if it was running)' };
+  }
+
+  // Open/launch/start/run — could be a known website OR an installed app
+  const openRx = /^(?:please\s+)?(?:open|launch|start|run)\s+(.+)/i;
+  const om = textForParsing.match(openRx);
+  if (om) {
+    let rest = om[1];
+
+    // Detect "with account email@x.com" or "using account email@x.com" suffix — captures the
+    // Google/Gmail account to route to. Must match before splitting on "and".
+    const withAccRx = /\s+(?:with|using)\s+(?:account\s+)?([a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,})/i;
+    const accM = rest.match(withAccRx);
+    const requestedAccount = accM ? accM[1] : null;
+    if (accM) rest = rest.replace(withAccRx, '').trim();
+
+    // Detect "open N tabs one X one Y" or "open 2 tabs, one X one Y" pattern
+    const multiTabRx = /^(\d+)\s+tabs?\s+(?:one\s+)?(.+)/i;
+    const mtM = rest.match(multiTabRx);
+    if (mtM) {
+      // Parse "one X one Y" or "X and Y" inside the tabs clause
+      const siteParts = mtM[2].split(/\s+(?:one\s+|and\s+)/i).map(s => s.trim()).filter(Boolean);
+      const results = [];
+      for (const sp of siteParts) {
+        const site = siteForTarget(sp);
+        if (site) {
+          let url = site.url;
+          if (requestedAccount && /mail\.google\.com|gmail/i.test(url))
+            url = 'https://mail.google.com/mail/u/' + encodeURIComponent(requestedAccount) + '/';
+          results.push({ type:'url', url, raw: sp });
+        }
+      }
+      if (results.length > 0) return results.length === 1 ? results[0] : { type:'multi', results };
+    }
+
+    const targets = rest.split(/\s+and\s+/i);
+    const results = [];
+    for (const tgtRaw of targets) {
+      const tgt = tgtRaw.trim().replace(/['"]/g,'');
+      // If this chunk is actually a different chained command (e.g. "...and search for cats"),
+      // re-dispatch it through the full parser instead of treating it as another app name —
+      // otherwise the second command silently gets swallowed as a bogus "app" to open.
+      if (startsWithKnownVerb(tgt) && !/^(?:open|launch|start|run)\b/i.test(tgt)) {
+        const sub = await parseSingleCommand(tgt);
+        if (sub) { results.push(sub); continue; }
+      }
+      const site = siteForTarget(tgt);
+      if (site) {
+        let url = site.url;
+        // Route to specific Google account if user said "with account user-2f0cadd2@example.com"
+        if (requestedAccount) {
+          if (/mail\.google\.com/i.test(url))
+            url = 'https://mail.google.com/mail/u/' + encodeURIComponent(requestedAccount) + '/';
+          else if (/drive\.google\.com/i.test(url))
+            url = 'https://drive.google.com/drive/u/' + encodeURIComponent(requestedAccount) + '/';
+          else if (/google\.com/i.test(url))
+            url = 'https://accounts.google.com/AccountChooser?Email=' + encodeURIComponent(requestedAccount) + '&continue=https%3A%2F%2Fwww.google.com';
+        }
+        results.push({ type:'url', url, raw:tgt, corrected: site.corrected || undefined }); continue;
+      }
+      let r = await scanner.launchApp(tgt, scanData);
+      if (!r || !r.ok) r = await launchDirectInternal(tgt);
+      if (!r || !r.ok) {
+        if (/\./.test(tgt)) r = { type:'url', url:'https://'+tgt.toLowerCase(), raw:tgt };
+        else r = { ok:false, type:'app_not_found', target:tgt, error:'Could not find app or site "'+tgt+'". Try running PC Scan, or say "search '+tgt+'" to search the web instead.' };
+      }
+      results.push(r);
+    }
+    if (results.length === 1) return results[0];
+    return { type:'multi', results };
+  }
+
+  // Screenshot
+  if (/screenshot|screen capture/.test(t)) {
+    const dest = path.join(HOME, 'Desktop', 'oai-shot-'+Date.now()+'.png');
+    return new Promise(resolve => {
+      const cmd = PLT==='darwin'?`screencapture -x "${dest}"`:PLT==='win32'?`start "" "snippingtool"`:`import -window root "${dest}"`;
+      exec(cmd, err => resolve({ type:'cmd', ok:!err, result:'Screenshot saved to Desktop' }));
+    });
+  }
+
+  // Volume
+  const volM = t.match(/(?:set|change|turn).*?volume.*?(\d+)/i);
+  if (volM) {
+    const v = parseInt(volM[1]);
+    const cmd = PLT==='darwin'?`osascript -e "set volume output volume ${v}"`:PLT==='win32'?`nircmd.exe setsysvolume ${Math.round(v/100*65535)}`:'';
+    if (cmd) return new Promise(resolve => exec(cmd, err => resolve({ type:'cmd', ok:!err, result:`Volume set to ${v}%` })));
+  }
+
+  // Volume up / down (by ~10%)
+  if (/^(?:please\s+)?(?:volume|turn(?:\s+the)?\s+volume)\s+up\b/i.test(textForParsing) || /^volume\s*\+$/i.test(t.trim())) {
+    const cmd = PLT==='win32' ? 'nircmd.exe changesysvolume 6554' : PLT==='darwin' ? 'osascript -e "set volume output volume (output volume of (get volume settings) + 10)"' : '';
+    if (cmd) return new Promise(resolve => exec(cmd, err => resolve({ type:'cmd', ok:!err, result:'Volume up' })));
+  }
+  if (/^(?:please\s+)?(?:volume|turn(?:\s+the)?\s+volume)\s+down\b/i.test(textForParsing) || /^volume\s*-$/i.test(t.trim())) {
+    const cmd = PLT==='win32' ? 'nircmd.exe changesysvolume -6554' : PLT==='darwin' ? 'osascript -e "set volume output volume (output volume of (get volume settings) - 10)"' : '';
+    if (cmd) return new Promise(resolve => exec(cmd, err => resolve({ type:'cmd', ok:!err, result:'Volume down' })));
+  }
+
+  // Mute / unmute
+  if (/^(?:please\s+)?(?:mute|silence)\b/i.test(textForParsing)) {
+    const cmd = PLT==='win32' ? 'nircmd.exe mutesysvolume 1' : PLT==='darwin' ? 'osascript -e "set volume output muted true"' : '';
+    if (cmd) return new Promise(resolve => exec(cmd, err => resolve({ type:'cmd', ok:!err, result:'Muted' })));
+  }
+  if (/^(?:please\s+)?unmute\b/i.test(textForParsing)) {
+    const cmd = PLT==='win32' ? 'nircmd.exe mutesysvolume 0' : PLT==='darwin' ? 'osascript -e "set volume output muted false"' : '';
+    if (cmd) return new Promise(resolve => exec(cmd, err => resolve({ type:'cmd', ok:!err, result:'Unmuted' })));
+  }
+
+  // Lock screen
+  if (/^(?:please\s+)?lock(?:\s+(?:screen|computer|pc|windows?))?$/i.test(textForParsing.trim())) {
+    const cmd = PLT==='win32' ? 'rundll32.exe user32.dll,LockWorkStation' : PLT==='darwin' ? 'pmset displaysleepnow' : 'loginctl lock-session';
+    return new Promise(resolve => exec(cmd, err => resolve({ type:'cmd', ok:!err, result:'Screen locked' })));
+  }
+
+  // Restart PC
+  if (/^(?:please\s+)?(?:restart|reboot)\s+(?:the\s+)?(?:pc|computer|windows?|system)\s*$/i.test(textForParsing.trim())) {
+    const cmd = PLT==='win32' ? 'shutdown /r /t 10' : 'sudo reboot';
+    return new Promise(resolve => exec(cmd, err => resolve({ type:'cmd', ok:!err, result:'Restarting in 10 seconds — run "shutdown /a" to cancel.' })));
+  }
+  // Sleep / hibernate
+  if (/^(?:please\s+)?(?:sleep|suspend|hibernate)\s+(?:the\s+)?(?:pc|computer|windows?|system)\s*$|^(?:put|send)\s+(?:pc|computer|windows?|system)\s+to\s+sleep\s*$/i.test(textForParsing.trim())) {
+    const cmd = PLT==='win32' ? 'rundll32.exe powrprof.dll,SetSuspendState 0,1,0' : PLT==='darwin' ? 'pmset sleepnow' : 'systemctl suspend';
+    return new Promise(resolve => exec(cmd, err => resolve({ type:'cmd', ok:!err, result:'Putting PC to sleep…' })));
+  }
+
+  // Shutdown (with optional delay)
+  const shutM = t.match(/shutdown.*?(\d+)\s*min/i);
+  if (shutM) {
+    const secs = parseInt(shutM[1]) * 60;
+    const cmd = PLT==='win32'?`shutdown /s /t ${secs}`:`sleep ${secs} && shutdown now`;
+    return new Promise(resolve => exec(cmd, err => resolve({ type:'cmd', ok:!err, result:`Shutdown in ${shutM[1]} minutes` })));
+  }
+  if (/^(?:please\s+)?(?:shut\s*down|power\s*off)\s+(?:now|immediately|the\s+pc|my\s+pc)?\s*$/i.test(textForParsing.trim())) {
+    const cmd = PLT==='win32' ? 'shutdown /s /t 10' : 'shutdown now';
+    return new Promise(resolve => exec(cmd, err => resolve({ type:'cmd', ok:!err, result:'Shutting down in 10 seconds — run "shutdown /a" to cancel.' })));
+  }
+
+  // Check IP address
+  if (/\b(?:check|get|what(?:'s| is)?|show|find)\b.{0,20}\b(?:my\s+)?ip\b(?:\s+address)?/i.test(t) || /^ip(?:\s+address)?$/i.test(t.trim())) {
+    return new Promise(resolve => {
+      exec(PLT==='win32'?'ipconfig':'ifconfig', (err,out) => {
+        if (err) return resolve({ type:'cmd', ok:false, result:'Could not get IP info' });
+        const m = out.match(/(?:IPv4[^:]*|inet )\s*:?\s*((?:\d{1,3}\.){3}\d{1,3})/);
+        resolve({ type:'cmd', ok:true, result: m ? 'Your IP: '+m[1] : out.substring(0,200) });
+      });
+    });
+  }
+
+  // Create folder on Desktop or at path: "create folder ProjectX" / "make folder called Notes on Desktop"
+  const mkdirM = textForParsing.match(/^(?:please\s+)?(?:create|make|mkdir|new)\s+(?:a\s+)?(?:folder|directory|dir)\s+(?:called\s+|named\s+)?["']?([^"']+?)["']?(?:\s+on\s+(?:the\s+)?desktop)?$/i);
+  if (mkdirM) {
+    const name = mkdirM[1].trim();
+    const dest = /desktop/i.test(textForParsing)
+      ? path.join(HOME, 'Desktop', name)
+      : path.join(HOME, 'Desktop', name);  // default to desktop for quick creates
+    return new Promise(resolve => {
+      fs.mkdir(dest, { recursive: true }, err => {
+        resolve({ type:'cmd', ok:!err, result: err ? 'Could not create folder: '+err.message : 'Folder created: '+dest });
+      });
+    });
+  }
+
+  // Empty Recycle Bin
+  if (/\b(?:empty|clear)\b.{0,15}\b(?:recycle\s*bin|trash|bin)\b/i.test(t)) {
+    const cmd = PLT==='win32' ? 'PowerShell -NoProfile -Command "Clear-RecycleBin -Force -ErrorAction SilentlyContinue"' : 'rm -rf ~/.Trash/*';
+    return new Promise(resolve => exec(cmd, err => resolve({ type:'cmd', ok:!err, result: err?'Could not empty bin':'Recycle Bin emptied' })));
+  }
+
+  // Clear temp files
+  if (/\b(?:clear|clean|delete|remove)\b.{0,20}\b(?:temp|tmp|temporary|cache)\b.{0,20}\bfiles?\b/i.test(t)) {
+    const cmd = PLT==='win32' ? `del /q /s /f "${os.tmpdir()}\\*" 2>nul` : `rm -rf /tmp/* 2>/dev/null`;
+    return new Promise(resolve => exec(cmd, () => resolve({ type:'cmd', ok:true, result:'Temp files cleared' })));
+  }
+
+  // What time is it?
+  if (/\b(?:what(?:'s| is)(?: the)? (?:current )?time|current time|time now|what time)\b/i.test(t) || /^time$/i.test(t.trim())) {
+    const now = new Date();
+    return { type:'cmd', ok:true, result:'Current time: '+now.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'}) };
+  }
+
+  // What's today's date?
+  if (/\b(?:what(?:'s| is)(?: the)? (?:today'?s? )?date|today'?s? date|current date|what day is it|what'?s today)\b/i.test(t) || /^date$/i.test(t.trim())) {
+    const now = new Date();
+    return { type:'cmd', ok:true, result:'Today is: '+now.toLocaleDateString(undefined, {weekday:'long',year:'numeric',month:'long',day:'numeric'}) };
+  }
+
+  // Open common user folders: "open downloads folder", "open my documents", etc.
+  const folderMap = {
+    download: path.join(HOME, 'Downloads'),
+    document: path.join(HOME, 'Documents'),
+    desktop:  path.join(HOME, 'Desktop'),
+    picture:  path.join(HOME, 'Pictures'),
+    music:    path.join(HOME, 'Music'),
+    video:    path.join(HOME, 'Videos'),
+    movie:    path.join(HOME, 'Videos'),
+  };
+  const folderM = t.match(/^(?:please\s+)?(?:open|show|go\s+to)\s+(?:my\s+)?(?:the\s+)?(\w+)\s+(?:folder|directory|dir)$/i);
+  if (folderM) {
+    const key = Object.keys(folderMap).find(k => folderM[1].toLowerCase().startsWith(k));
+    if (key) {
+      const fp = folderMap[key];
+      shell.openPath(fp);
+      return { type:'cmd', ok:true, result:'Opened '+key+' folder' };
+    }
+  }
+
+  // "remind me in X minutes [to Y]" → Windows scheduled toast notification via PowerShell
+  const remindM = textForParsing.match(/^(?:please\s+)?remind\s+me\s+in\s+(\d+)\s+(minute|min|second|sec|hour|hr)s?(?:\s+to\s+(.+))?$/i);
+  if (remindM && PLT === 'win32') {
+    const amt   = parseInt(remindM[1]);
+    const unit  = remindM[2].toLowerCase();
+    const msg   = (remindM[3] || 'Reminder from O-AI').trim();
+    const secs  = unit.startsWith('h') ? amt * 3600 : unit.startsWith('s') ? amt : amt * 60;
+    const cmd   = `PowerShell -NoProfile -Command "Start-Sleep -Seconds ${secs}; [void][System.Reflection.Assembly]::LoadWithPartialName('System.Windows.Forms'); $n = New-Object System.Windows.Forms.NotifyIcon; $n.Icon = [System.Drawing.SystemIcons]::Information; $n.Visible = $true; $n.ShowBalloonTip(8000, 'O-AI Reminder', '${msg.replace(/'/g,'')}', 'Info'); Start-Sleep -Seconds 10; $n.Dispose()"`;
+    cp.exec(cmd);
+    const label = unit.startsWith('h') ? `${amt} hour${amt>1?'s':''}` : unit.startsWith('s') ? `${amt} second${amt>1?'s':''}` : `${amt} minute${amt>1?'s':''}`;
+    return { type:'cmd', ok:true, result:`Reminder set for ${label}: "${msg}"` };
+  }
+
+  // Weather — open Google weather for a city or generic
+  const weatherM = textForParsing.match(/^(?:please\s+)?(?:what(?:'s| is)(?: the)?|show(?:\s+me)?|check|get)\s+(?:the\s+)?weather(?:\s+(?:in|for|at|of)\s+(.+))?$/i)
+    || textForParsing.match(/^weather(?:\s+in\s+(.+))?$/i);
+  if (weatherM) {
+    const city = (weatherM[1] || '').trim();
+    const url = city
+      ? 'https://www.google.com/search?q=weather+in+'+encodeURIComponent(city)
+      : 'https://www.google.com/search?q=weather+today';
+    shell.openExternal(url);
+    return { type:'cmd', ok:true, result:'Opening weather'+(city?' for '+city:'')+' in browser' };
+  }
+
+  // Show clipboard content
+  if (/^(?:show|what(?:'s| is)(?: in)?|read|get|paste)\s+(?:my\s+)?clipboard$/i.test(t.trim())) {
+    return new Promise(resolve => {
+      if (PLT !== 'win32') return resolve({ type:'cmd', ok:true, result:'Clipboard read not supported on this OS.' });
+      cp.exec('PowerShell -NoProfile -Command "Get-Clipboard"', (err, out) => {
+        const text = (out || '').trim().substring(0, 500);
+        resolve({ type:'cmd', ok:true, result: text ? 'Clipboard: ' + text : 'Clipboard is empty.' });
+      });
+    });
+  }
+
+  // Battery status
+  if (/\b(?:battery|charge|power)\b.{0,20}\b(?:status|level|percent|remaining|life)\b/i.test(t) || /^battery$/i.test(t.trim())) {
+    return new Promise(resolve => {
+      if (PLT !== 'win32') return resolve({ type:'cmd', ok:true, result:'Battery check not supported on this OS.' });
+      cp.exec('WMIC Path Win32_Battery Get EstimatedChargeRemaining,BatteryStatus /Value 2>nul', (err, out) => {
+        if (err || !out.trim()) return resolve({ type:'cmd', ok:true, result:'No battery detected (desktop PC).' });
+        const pctM = out.match(/EstimatedChargeRemaining=(\d+)/i);
+        const staM = out.match(/BatteryStatus=(\d+)/i);
+        const statuses = {'1':'Discharging','2':'Charging','3':'Fully Charged','4':'Low','5':'Critical','6':'Charging/High','7':'Charging/Low','8':'Charging/Critical'};
+        const pct  = pctM ? pctM[1]+'%' : 'Unknown%';
+        const stat = staM ? (statuses[staM[1]]||'Status '+staM[1]) : 'Unknown';
+        resolve({ type:'cmd', ok:true, result:`Battery: ${pct} — ${stat}` });
+      });
+    });
+  }
+
+  // Disk space check
+  if (/\b(?:disk|storage|drive|space|hard\s*drive|free\s*space|used\s*space|storage\s*space)\b/i.test(t)) {
+    return new Promise(resolve => {
+      if (PLT !== 'win32') return resolve({ type:'cmd', ok:true, result:'Disk check not supported on this OS via fast path.' });
+      cp.exec('wmic logicaldisk get caption,size,freespace /value 2>nul', (err, out) => {
+        if (err) return resolve({ type:'cmd', ok:false, result:'Could not check disk space.' });
+        const drives = [];
+        const blocks = out.split(/\n\n+/);
+        for (const block of blocks) {
+          const cap = (block.match(/Caption=([A-Z]:)/i)||[])[1];
+          const free = (block.match(/FreeSpace=(\d+)/i)||[])[1];
+          const size = (block.match(/Size=(\d+)/i)||[])[1];
+          if (cap && size) {
+            const gb = n => (parseInt(n)/1073741824).toFixed(1)+'GB';
+            drives.push(`${cap} — Free: ${free?gb(free):'?'} / Total: ${gb(size)}`);
+          }
+        }
+        resolve({ type:'cmd', ok:true, result: drives.length ? 'Disk space:\n'+drives.join('\n') : 'No drives found.' });
+      });
+    });
+  }
+
+  // Check internet / ping
+  if (/\b(?:check|test|is there|do i have|am i connected|ping|internet|connection|online|offline|network)\b.{0,30}\b(?:internet|connection|online|connectivity|network|wifi|wi-fi)?\b/i.test(t) && /\b(?:check|test|ping|connected|online|offline)\b/i.test(t)) {
+    return new Promise(resolve => {
+      cp.exec(PLT==='win32'?'ping -n 2 -w 2000 8.8.8.8':'ping -c 2 -W 2 8.8.8.8', (err, out) => {
+        const ok = !err && /TTL|bytes from/i.test(out);
+        resolve({ type:'cmd', ok:true, result: ok ? 'Internet is connected.' : 'No internet connection detected.' });
+      });
+    });
+  }
+
+  // WiFi status / network info
+  if (/\b(?:wifi|wi-fi|wireless)\b.{0,20}\b(?:status|info|on|off|connected|network|ssid|signal)\b/i.test(t) || /^wifi$/i.test(t.trim())) {
+    return new Promise(resolve => {
+      if (PLT !== 'win32') return resolve({ type:'cmd', ok:true, result:'WiFi info not available on this OS via fast path.' });
+      cp.exec('netsh wlan show interfaces', (err, out) => {
+        if (err || !out) return resolve({ type:'cmd', ok:true, result:'Could not get WiFi info. You may not have a wireless adapter.' });
+        const ssid  = (out.match(/\s+SSID\s*:\s*(.+)/)||[])[1]?.trim();
+        const state = (out.match(/\s+State\s*:\s*(.+)/)||[])[1]?.trim();
+        const sig   = (out.match(/\s+Signal\s*:\s*(.+)/)||[])[1]?.trim();
+        resolve({ type:'cmd', ok:true, result: ssid ? `WiFi: ${ssid} — ${state||'connected'} (Signal: ${sig||'?'})` : 'WiFi not connected or adapter not found.' });
+      });
+    });
+  }
+
+  // Show running apps / processes
+  if (/\b(?:show|list|what(?:'s| is|are)?|which|get)\b.{0,20}\b(?:running|open|active|current)\b.{0,20}\b(?:apps?|applications?|processes?|programs?|tasks?|windows?)\b/i.test(t)) {
+    return new Promise(resolve => {
+      if (PLT !== 'win32') return resolve({ type:'cmd', ok:true, result:'Process list not available on this OS via fast path.' });
+      cp.exec('tasklist /FI "STATUS eq running" /FO CSV /NH 2>nul', (err, out) => {
+        if (err) return resolve({ type:'cmd', ok:false, result:'Could not list processes.' });
+        const lines = (out||'').split('\n').map(l => {
+          const m = l.match(/"([^"]+)"/g);
+          return m ? m[0].replace(/"/g,'') : null;
+        }).filter(Boolean).filter(n => !n.endsWith('.exe') ? false : !['conhost.exe','csrss.exe','smss.exe','wininit.exe','services.exe','lsass.exe','svchost.exe','RuntimeBroker.exe'].includes(n));
+        const unique = [...new Set(lines)].slice(0,20).map(n=>n.replace(/\.exe$/i,''));
+        resolve({ type:'cmd', ok:true, result: unique.length ? 'Running apps: '+unique.join(', ') : 'Could not identify running apps.' });
+      });
+    });
+  }
+
+  // Find file by name on the PC
+  const findFileM = textForParsing.match(/^(?:please\s+)?(?:find|locate|search\s+for|where\s+is)\s+(?:the\s+)?(?:file\s+)?["']?([^"']+?)["']?\s*(?:on\s+my\s+(?:pc|computer|desktop|drive))?$/i);
+  if (findFileM && !/\b(?:app|application|software|program)\b/i.test(findFileM[1])) {
+    const fname = findFileM[1].trim();
+    return new Promise(resolve => {
+      if (PLT !== 'win32') return resolve({ type:'cmd', ok:true, result:'File search not available on this OS via fast path.' });
+      const cmd = `dir /s /b "${path.join(HOME, fname)}" 2>nul & dir /s /b "${path.join(HOME, 'Desktop', fname)}" 2>nul & dir /s /b "${path.join(HOME, 'Documents', fname)}" 2>nul & dir /s /b "${path.join(HOME, 'Downloads', fname)}" 2>nul`;
+      cp.exec(cmd, (err, out) => {
+        const lines = (out||'').split('\n').map(l=>l.trim()).filter(Boolean);
+        resolve({ type:'cmd', ok:true, result: lines.length ? 'Found:\n'+lines.slice(0,5).join('\n') : `"${fname}" not found in common folders.` });
+      });
+    });
+  }
+
+  // Open Task Manager
+  if (/^(?:please\s+)?(?:open|show|launch|start)\s+task\s+manager$/i.test(textForParsing.trim()) || /^task\s*manager$/i.test(textForParsing.trim())) {
+    const cmd = PLT==='win32' ? 'taskmgr.exe' : PLT==='darwin' ? 'open -a "Activity Monitor"' : 'gnome-system-monitor';
+    return new Promise(resolve => exec(cmd, err => resolve({ type:'cmd', ok:!err, result:'Task Manager opened' })));
+  }
+
+  // Show desktop (Win+D)
+  if (/^(?:please\s+)?(?:show|go\s+to|minimize\s+all|go\s+to\s+the?)\s+desktop$/i.test(textForParsing.trim())) {
+    if (PLT === 'win32') {
+      return new Promise(resolve => exec('powershell -command "(New-Object -ComObject Shell.Application).ToggleDesktop()"', err => resolve({ type:'cmd', ok:!err, result:'Showing desktop' })));
+    }
+  }
+
+  // Screen brightness up/down (Windows WMI)
+  const brightUpM = /^(?:please\s+)?(?:increase|raise|turn\s+up|brightness\s+up|brighter)\s+(?:the\s+)?(?:screen\s+)?brightness$/i.test(textForParsing.trim())
+    || /^(?:screen\s+)?brightness\s+up$/i.test(textForParsing.trim());
+  const brightDnM = /^(?:please\s+)?(?:decrease|reduce|lower|turn\s+down|dim|brightness\s+down|darker)\s+(?:the\s+)?(?:screen\s+)?brightness$/i.test(textForParsing.trim())
+    || /^(?:screen\s+)?brightness\s+down$/i.test(textForParsing.trim());
+  if ((brightUpM || brightDnM) && PLT === 'win32') {
+    const delta = brightUpM ? 20 : -20;
+    const cmd = `powershell -command "$m=(Get-WmiObject -Namespace root/wmi -Class WmiMonitorBrightnessMethods);$c=(Get-WmiObject -Namespace root/wmi -Class WmiMonitorBrightness).CurrentBrightness;$n=[Math]::Max(0,[Math]::Min(100,$c+${delta}));$m.WmiSetBrightness(1,$n)"`;
+    return new Promise(resolve => exec(cmd, err => resolve({ type:'cmd', ok:!err, result:brightUpM?'Brightness increased':'Brightness decreased' })));
+  }
+
+  // Open Settings / Control Panel
+  if (/^(?:please\s+)?(?:open|show|launch)\s+(?:windows?\s+)?settings$/i.test(textForParsing.trim())) {
+    if (PLT === 'win32') { exec('start ms-settings:'); return { type:'cmd', ok:true, result:'Windows Settings opened' }; }
+  }
+  if (/^(?:please\s+)?(?:open|show|launch)\s+(?:control\s*panel)$/i.test(textForParsing.trim())) {
+    if (PLT === 'win32') { exec('control.exe'); return { type:'cmd', ok:true, result:'Control Panel opened' }; }
+  }
+
+  // Screenshot (save to Desktop)
+  if (/^(?:please\s+)?(?:take\s+a?\s+)?screenshot$/i.test(textForParsing.trim()) || /^(?:capture|grab)\s+(?:my\s+)?screen$/i.test(textForParsing.trim())) {
+    if (PLT === 'win32') {
+      const fname = `Screenshot_${Date.now()}.png`;
+      const dest = path.join(HOME, 'Desktop', fname);
+      const cmd = `powershell -command "Add-Type -AssemblyName System.Windows.Forms; $bmp=[System.Drawing.Bitmap]::new([System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Width,[System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Height); $g=[System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen(0,0,0,0,$bmp.Size); $bmp.Save('${dest.replace(/\\/g,'/')}'); $g.Dispose(); $bmp.Dispose()"`;
+      return new Promise(resolve => exec(cmd, err => resolve({ type:'cmd', ok:!err, result:err?'Screenshot failed':'Screenshot saved to Desktop: '+fname })));
+    }
+  }
+
+  return null;
+}
+
+// ── IPC: PC Scanner ───────────────────────────────────────────────
+ipcMain.handle('start-pc-scan', () => {
+  if (activeScan) return { ok:false, error:'Scan already in progress' };
+  activeScan = true;
+  // Run scan asynchronously — do NOT await, return immediately
+  // Progress events sent via webContents.send
+  setImmediate(async () => {
+    try {
+      mainWindow?.webContents.send('scan-progress', { type:'log', msg:'🚀 PC Scanner starting...' });
+      const result = await scanner.scanPC(DATA_DIR, msg => {
+        if (!mainWindow?.isDestroyed()) mainWindow?.webContents.send('scan-progress', { type:'log', msg });
+      });
+      scanData = result;
+      if (!mainWindow?.isDestroyed()) {
+        mainWindow?.webContents.send('scan-progress', { type:'done', totalFound:result.totalFound });
+      }
+    } catch(e) {
+      console.error('[Scanner]', e);
+      if (!mainWindow?.isDestroyed()) {
+        mainWindow?.webContents.send('scan-progress', { type:'error', error:e.message });
+      }
+    } finally {
+      activeScan = false;
+    }
+  });
+  return { ok:true, started:true };
+});
+ipcMain.handle('get-scan-data', () => {
+  const cached = scanner.loadCachedScan(DATA_DIR);
+  scanData = cached;
+  return cached ? { ok:true, totalFound:cached.totalFound, scannedAt:cached.scannedAt } : { ok:false };
+});
+ipcMain.handle('find-app', (_,{name}) => scanner.findApp(name, scanData));
+ipcMain.handle('launch-app', (_,{name}) => scanner.launchApp(name, scanData));
+
+// Direct app launcher — works without PC scan, uses PowerShell to find apps
+ipcMain.handle('launch-direct', async(_, { app: appName }) => launchDirectInternal(appName));
+ipcMain.handle('get-activity', (_,{category,n}) => getTracker().getRecent(category,n||10));
+ipcMain.handle('get-favorites', (_,{category}) => getTracker().getFavorites(category));
+ipcMain.handle('get-activity-context', () => getTracker().getContext());
+ipcMain.handle('track-activity', (_,{category,item}) => { getTracker().track(category, item); return true; });
+
+// ── IPC: Text summary image (lightweight SVG card, no native deps) ─
+function escXml(s) { return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+function wrapText(text, maxChars) {
+  const words = String(text||'').split(/\s+/).filter(Boolean);
+  const lines = [];
+  let cur = '';
+  for (const w of words) {
+    if ((cur ? cur + ' ' + w : w).length > maxChars) { if (cur) lines.push(cur); cur = w; }
+    else cur = cur ? cur + ' ' + w : w;
+  }
+  if (cur) lines.push(cur);
+  return lines;
+}
+ipcMain.handle('generate-text-image', async (_, { title, body }) => {
+  try {
+    const W = 480, padding = 28, lineH = 22, maxChars = 58;
+    const titleLines = wrapText(title || 'Summary', 40).slice(0, 2);
+    const bodyLines  = wrapText(body || '', maxChars).slice(0, 16);
+    const titleH = titleLines.length * 26 + 6;
+    const H = padding * 2 + titleH + 16 + Math.max(1, bodyLines.length) * lineH + 18;
+    const titleSvg = titleLines.map((l, i) => `<text x="${padding}" y="${padding+22+i*26}" font-family="Segoe UI, Arial, sans-serif" font-size="20" font-weight="700" fill="#e8e8e8">${escXml(l)}</text>`).join('');
+    const bodyY = padding + titleH + 18;
+    const bodySvg = bodyLines.map((l, i) => `<text x="${padding}" y="${bodyY+i*lineH}" font-family="Segoe UI, Arial, sans-serif" font-size="14" fill="#b8b8b8">${escXml(l)}</text>`).join('');
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">`+
+      `<rect width="${W}" height="${H}" rx="14" fill="#121212"/>`+
+      `<rect x="0.5" y="0.5" width="${W-1}" height="${H-1}" rx="13" fill="none" stroke="#2a2a2a" stroke-width="1"/>`+
+      `<rect x="0" y="0" width="6" height="${H}" rx="3" fill="#a8a8a8"/>`+
+      titleSvg+
+      `<line x1="${padding}" y1="${padding+titleH}" x2="${W-padding}" y2="${padding+titleH}" stroke="#2a2a2a" stroke-width="1"/>`+
+      bodySvg+
+      `<text x="${W-padding}" y="${H-12}" font-family="Segoe UI, Arial, sans-serif" font-size="10" fill="#666" text-anchor="end">O-AI</text>`+
+      `</svg>`;
+    ensureDirs();
+    const filePath = path.join(IMG_DIR, 'summary-' + Date.now() + '.svg');
+    fs.writeFileSync(filePath, svg, 'utf8');
+    const dataUrl = 'data:image/svg+xml;base64,' + Buffer.from(svg, 'utf8').toString('base64');
+    return { ok:true, dataUrl, filePath };
+  } catch (e) { return { ok:false, error: e.message }; }
+});
+
+// ── IPC: Image generation ─────────────────────────────────────────
+ipcMain.handle('check-imggen', async() => {
+  const sdUrl = await imggen.checkSD();
+  if (sdUrl) {
+    const models = await imggen.getSDModels(sdUrl);
+    return { ok:true, available:true, url:sdUrl, models };
+  }
+  return { ok:true, available:false, instructions:imggen.getSetupInstructions() };
+});
+ipcMain.handle('generate-image', async(_,{prompt,options}) => {
+  const sdUrl = await imggen.checkSD();
+  if (!sdUrl) return { ok:false, error:'Stable Diffusion not running. See Image Gen tab for setup instructions.' };
+  try {
+    const base64 = await imggen.generateWithSD(sdUrl, prompt, options||{});
+    const filepath = imggen.saveGeneratedImage(base64, IMG_DIR);
+    return { ok:true, base64, filepath, prompt };
+  } catch(e) {
+    return { ok:false, error:e.message };
+  }
+});
+
+// ── IPC: AI + Training ────────────────────────────────────────────
+ipcMain.handle('chat', async(_,{messages, maxTokens}) => {
+  const e = await getEngine();
+  if (!e) return { ok:false, error:'Engine not available: '+(engineError||'unknown') };
+  if (!e.getStatus().loaded) return { ok:false, error:'No model loaded. Go to Model Manager and load a model first.' };
+  return e.chat(messages, maxTokens || null);
+});
+ipcMain.handle('engine-status', async () => {
+  // Report whether a model is ACTUALLY loaded in this process's engine right now — not just
+  // whether one was loaded in some previous session. After every app restart the in-memory
+  // model is gone even though the user's last-loaded-model path is still saved in store.json;
+  // without this real check the UI kept showing "LOADED" from that stale saved path while chat
+  // and the agent silently failed with "No model loaded" underneath.
+  const e = await getEngine();
+  const status = e ? e.getStatus() : null;
+  return { ready:engineReady, error:engineError, installedModels:getInstalledModels(), modelLoaded: !!(status&&status.loaded), loadedModelPath: status&&status.modelPath };
+});
+ipcMain.handle('get-installed-models', () => getInstalledModels());
+// Raw allocator error messages from llama.cpp report a plain byte count (e.g.
+// "failed to allocate 1063061504 bytes") which is meaningless to a user reading it in the UI —
+// rewrite any bare byte counts in a message to a human GB/MB figure.
+function humanizeBytes(n) {
+  n = Number(n);
+  if (!Number.isFinite(n) || n <= 0) return String(n);
+  if (n >= 1024**3) return (n/1024**3).toFixed(2)+' GB';
+  if (n >= 1024**2) return (n/1024**2).toFixed(0)+' MB';
+  return (n/1024).toFixed(0)+' KB';
+}
+function humanizeErrorMessage(msg) {
+  if (!msg) return msg;
+  return String(msg).replace(/\b(\d{6,})\b/g, (full) => humanizeBytes(full));
+}
+
+ipcMain.handle('load-model', async(_,{modelPath,opts}) => {
+  const e = await getEngine(); if (!e) return { ok:false, error:'Engine not available' };
+  mainWindow?.webContents.send('model-loading', { status:'loading', path:modelPath });
+
+  // Pre-flight: a 7B/8B Q4 model needs its ~4-5GB file resident in RAM PLUS roughly another
+  // 1-1.5GB of scratch/compute buffers on top, even with zero GPU offload. If the system
+  // doesn't realistically have that headroom right now, fail fast with a clear, human-readable
+  // explanation instead of burning 30-60s reading the file from disk repeatedly only to hit the
+  // same cryptic "failed to allocate N bytes" error on every retry config.
+  try {
+    const { existsSync, statSync } = require('fs');
+    if (existsSync(modelPath)) {
+      const fileBytes = statSync(modelPath).size;
+      const neededBytes = fileBytes * 1.3; // weights + compute/KV scratch overhead, rough but conservative
+      const freeBytes = os.freemem();
+      if (freeBytes < neededBytes) {
+        const err = `Not enough free memory to load this model right now. It needs about ${humanizeBytes(neededBytes)} free RAM `+
+          `(model is ${humanizeBytes(fileBytes)} on disk, plus working memory), but only ${humanizeBytes(freeBytes)} is free. `+
+          `Close some other apps/browser tabs and try again, or pick a smaller model (e.g. O-AI Swift 3B, ~2GB).`;
+        log(`[load-model] Pre-flight memory check failed: need ~${humanizeBytes(neededBytes)}, have ${humanizeBytes(freeBytes)} free`);
+        mainWindow?.webContents.send('model-loading', { status:'error', error:err, path:modelPath });
+        return { ok:false, error:err };
+      }
+    }
+  } catch(_) { /* if the check itself fails, fall through and let the real load attempt report any error */ }
+
+  const store   = readStore();
+  // ── Hybrid compute: RAM + GPU + CPU together ───────────────────────────
+  // CPU threads: use almost all physical cores (leave 1 for the OS) unless the
+  // user pinned a value. This alone is the biggest speed win for CPU-bound layers.
+  const cores = (() => { try { return os.cpus().length || 4; } catch { return 4; } })();
+  const userThreads = store.resourceLimits?.cpuThreads;
+  const threads = (userThreads && userThreads > 0) ? userThreads : Math.max(2, cores - 1);
+  // GPU layers: honour a user override; else offload aggressively (the binding clamps
+  // to what VRAM allows, and the CPU handles the remaining layers — that's the "mix").
+  const gpuOn = store.resourceLimits?.gpuEnabled !== false;
+  const userGpuLayers = store.resourceLimits?.gpuLayers; // 0 = auto
+  const ctxPref = (opts && opts.contextSize) || store.resourceLimits?.contextSize || 4096;
+  log(`[load-model] Hybrid compute: ${threads} CPU threads (of ${cores} cores), GPU ${gpuOn?'on':'off'}${userGpuLayers?(', '+userGpuLayers+' layers pinned'):''}`);
+
+  const { statSync } = require('fs');
+  const fileMB = (() => { try { return statSync(modelPath).size / (1024*1024); } catch { return 9999; } })();
+  const isSmall = fileMB < 3000;
+
+  // Build the attempt ladder. If the user pinned a GPU layer count, try it first.
+  let tries;
+  if (!gpuOn) {
+    tries = [
+      { gpuLayers: 0, contextSize: ctxPref, label: `CPU only (${ctxPref/1024|0}k ctx, ${threads}t)` },
+      { gpuLayers: 0, contextSize: 2048,    label: `CPU only (2k ctx, ${threads}t)` },
+    ];
+  } else if (isSmall) {
+    // Small model (≤ 3 GB): maximise GPU offload first — fastest on any Vulkan iGPU/dGPU.
+    tries = [
+      { gpuLayers: 99, contextSize: ctxPref, label: 'GPU all layers (max offload)' },
+      { gpuLayers: 33, contextSize: ctxPref, label: 'GPU 33 layers' },
+      { gpuLayers: 20, contextSize: ctxPref, label: 'GPU 20 layers' },
+      { gpuLayers: 12, contextSize: ctxPref, label: 'GPU 12 layers' },
+      { gpuLayers: 0,  contextSize: ctxPref, label: 'CPU only (4k ctx)' },
+      { gpuLayers: 0,  contextSize: 2048,    label: 'CPU only (2k ctx)' },
+    ];
+  } else {
+    // Large model (> 3 GB): partial GPU offload + CPU for the rest (true hybrid),
+    // stepping down if VRAM is tight, then CPU-only as the safe floor.
+    tries = [
+      { gpuLayers: 24, contextSize: ctxPref, label: 'Hybrid: 24 GPU layers + CPU' },
+      { gpuLayers: 16, contextSize: ctxPref, label: 'Hybrid: 16 GPU layers + CPU' },
+      { gpuLayers: 8,  contextSize: ctxPref, label: 'Hybrid: 8 GPU layers + CPU'  },
+      { gpuLayers: 0,  contextSize: ctxPref, label: 'CPU only (4k ctx)' },
+      { gpuLayers: 0,  contextSize: 2048,    label: 'CPU only (2k ctx)' },
+    ];
+  }
+  // User-pinned GPU layer count takes priority as the very first attempt.
+  if (gpuOn && userGpuLayers && userGpuLayers > 0) {
+    tries.unshift({ gpuLayers: userGpuLayers, contextSize: ctxPref, label: `GPU ${userGpuLayers} layers (user-set)` });
+  }
+
+  let lastError = 'All configurations failed';
+  for (const cfg of tries) {
+    log(`[load-model] Trying: ${cfg.label}`);
+    mainWindow?.webContents.send('model-loading', { status:'loading', path:modelPath, hint:`Trying ${cfg.label}…` });
+    try {
+      const r = await Promise.race([
+        e.loadModel(modelPath, { threads, gpuLayers: cfg.gpuLayers, contextSize: cfg.contextSize }),
+        new Promise((_,rj) => setTimeout(()=>rj(new Error('Timeout 180s')), 180000))
+      ]);
+      if (r.ok) {
+        log(`[load-model] Success with: ${cfg.label}`);
+        mainWindow?.webContents.send('model-loading', { status:'loaded', path:modelPath });
+        const s = readStore(); s.loadedModelPath = modelPath; writeStore(s);
+        return r;
+      }
+      lastError = humanizeErrorMessage(r.error || 'Unknown error');
+      log(`[load-model] Failed (${cfg.label}): ${lastError}`);
+      // If not a memory error, don't retry
+      if (!/memory|alloc|vram|vulkan|cuda|out of/i.test(lastError)) break;
+    } catch(ex) {
+      lastError = humanizeErrorMessage(ex.message);
+      log(`[load-model] Exception (${cfg.label}): ${lastError}`);
+      if (!/memory|alloc|vram|vulkan|cuda|out of/i.test(lastError)) break;
+    }
+  }
+  mainWindow?.webContents.send('model-loading', { status:'error', error:lastError, path:modelPath });
+  return { ok:false, error:lastError };
+});
+ipcMain.handle('unload-model',        async()  => { const e=await getEngine(); if(e)await e.unloadModel(); return{ok:true}; });
+ipcMain.handle('get-model-status',    ()       => { const e=engineModule; return e?e.getStatus():{loaded:false}; });
+ipcMain.handle('download-model',      (_,o)    => downloadModel(o.modelId,o.url,o.filename,mainWindow));
+ipcMain.handle('cancel-download',     (_,{modelId}) => { const dl=activeDls.get(modelId); if(dl){dl.cancel();activeDls.delete(modelId);} return{ok:true}; });
+ipcMain.handle('delete-model',        (_,{filename}) => { const fp=path.join(MODELS_DIR,filename); try{if(fs.existsSync(fp))fs.unlinkSync(fp);return{ok:true};}catch(e){return{ok:false,error:e.message};} });
+ipcMain.handle('start-training', async(_,{trainId,description,tier,fileContents}) => { runRealTraining(trainId,description,tier,mainWindow,fileContents||[]).catch(console.error); return{ok:true}; });
+ipcMain.handle('read-train-file', async(_,filePath) => {
+  try {
+    const data = fs.readFileSync(filePath);
+    const ext  = path.extname(filePath).toLowerCase();
+    const name = path.basename(filePath);
+    const textExts = ['.txt','.md','.js','.ts','.py','.html','.css','.json','.csv','.xml','.yaml','.yml','.sh','.c','.cpp','.java','.rs','.go','.php','.tex','.rst','.log','.ini','.toml','.jsx','.tsx','.vue'];
+    if (textExts.includes(ext)) return { ok:true, name, text: data.toString('utf8').substring(0,200000) };
+    if (ext === '.pdf') {
+      const bytes = new Uint8Array(data); const chars = [];
+      for (let i=0;i<Math.min(bytes.length,500000);i++){const b=bytes[i];if((b>=32&&b<127)||b===9||b===10||b===13)chars.push(String.fromCharCode(b));}
+      const text = chars.join('').replace(/ {2,}/g,' ').trim();
+      return { ok:true, name, text: text.length>200 ? text.substring(0,100000) : '[PDF: save as .txt for better results]' };
+    }
+    return { ok:false, error:'Unsupported format. Use .txt .md .pdf .py .js .json .csv etc.' };
+  } catch(e) { return { ok:false, error:e.message }; }
+});
+ipcMain.handle('install-engine', async () => {
+  return new Promise(resolve => {
+    const emit = (status, msg) => {
+      try { mainWindow?.webContents.send('engine-install-progress', { status, msg }); } catch {}
+      log('[install-engine] ' + status + ': ' + msg);
+    };
+
+    emit('starting', 'Installing AI engine...');
+
+    // Find npm - search common locations since process.execPath is electron, not node
+    const npmCandidates = [];
+    const plat = process.platform;
+    if (plat === 'win32') {
+      // Search registry and common install paths for Node.js
+      const winPaths = [
+        process.env['ProgramFiles'] + '\\nodejs',
+        process.env['ProgramFiles(x86)'] + '\\nodejs',
+        (process.env['LOCALAPPDATA'] || '') + '\\Programs\\nodejs',
+        process.env['APPDATA'] + '\\nvm\\current',
+        'C:\\nodejs', 'C:\\Program Files\\nodejs', 'C:\\Program Files (x86)\\nodejs',
+      ];
+      for (const p of winPaths) {
+        if (p && p !== 'undefined\\nodejs') {
+          npmCandidates.push(path.join(p, 'npm.cmd'));
+          npmCandidates.push(path.join(p, 'npm'));
+        }
+      }
+      // Also try PATH entries
+      const pathDirs = (process.env.PATH || '').split(';');
+      for (const d of pathDirs) {
+        if (d && d.toLowerCase().includes('node')) {
+          npmCandidates.push(path.join(d.trim(), 'npm.cmd'));
+        }
+      }
+    } else {
+      npmCandidates.push('/usr/local/bin/npm', '/usr/bin/npm', path.join(os.homedir(), '.nvm/current/bin/npm'));
+      const pathDirs = (process.env.PATH || '').split(':');
+      for (const d of pathDirs) {
+        if (d) npmCandidates.push(path.join(d.trim(), 'npm'));
+      }
+    }
+    npmCandidates.push('npm'); // final fallback
+
+    let npmCmd = null;
+    for (const c of npmCandidates) {
+      if (c === 'npm') { npmCmd = 'npm'; break; }
+      try { if (fs.existsSync(c)) { npmCmd = c; break; } } catch {}
+    }
+    if (!npmCmd) npmCmd = 'npm';
+    emit('progress', 'npm found: ' + npmCmd);
+
+    // Use latest node-llama-cpp that works (auto version selection)
+    const args = ['install', 'node-llama-cpp@latest', '--no-save', '--no-fund', '--no-audit'];
+    const env  = { ...process.env };
+
+    emit('progress', 'Running: npm ' + args.join(' '));
+    emit('progress', 'This may take 3-8 minutes. Do not close O-AI...');
+
+    // Quote the npm path if it contains spaces (e.g. C:\Program Files\nodejs\npm.cmd)
+    const quotedNpm = npmCmd.includes(' ') ? '"' + npmCmd + '"' : npmCmd;
+    const child = cp.spawn(quotedNpm, args, {
+      cwd: __dirname,
+      shell: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env,
+    });
+
+    let lastLine = '';
+    const handleLine = (line) => {
+      line = line.trim();
+      if (!line || line === lastLine) return;
+      lastLine = line;
+      // Filter noisy lines but keep important ones
+      if (line.includes('deprecated') && !line.includes('ERROR')) return;
+      if (line.startsWith('npm warn') && !line.includes('ERROR')) return;
+      emit('progress', line.substring(0, 140));
+    };
+
+    let stdoutBuf = '', stderrBuf = '';
+    child.stdout.on('data', d => { stdoutBuf += d.toString(); stdoutBuf.split('\n').forEach(l => { if (l.trim()) handleLine(l); }); stdoutBuf = ''; });
+    child.stderr.on('data', d => { stderrBuf += d.toString(); stderrBuf.split('\n').forEach(l => { if (l.trim()) handleLine(l); }); stderrBuf = ''; });
+
+    child.on('error', err => {
+      emit('error', 'Could not run npm: ' + err.message + '. Try running as Administrator.');
+      resolve({ ok: false, error: err.message });
+    });
+
+    child.on('close', code => {
+      if (code === 0) {
+        emit('done', 'AI engine installed successfully! Please restart O-AI.');
+        resolve({ ok: true });
+      } else {
+        emit('error', 'Installation failed (exit code ' + code + '). Try: Right-click O-AI, Run as Administrator.');
+        resolve({ ok: false, error: 'npm install failed: code ' + code });
+      }
+    });
+  });
+});
+ipcMain.handle('check-engine', async () => {
+  try { await import('node-llama-cpp'); return { ok: true, available: true }; }
+  catch { return { ok: true, available: false }; }
+});
+ipcMain.handle('cancel-training',     (_,{trainId}) => { const t=activeTrainings.get(trainId); if(t){t.cancel();activeTrainings.delete(trainId);} return{ok:true}; });
+
+// ── IPC: Files ────────────────────────────────────────────────────
+ipcMain.handle('read-file-base64', async(_,filePath) => {
+  try {
+    const data=fs.readFileSync(filePath);
+    const ext=path.extname(filePath).toLowerCase();
+    const mimeMap={'.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.gif':'image/gif','.webp':'image/webp','.pdf':'application/pdf','.txt':'text/plain','.js':'text/javascript','.ts':'text/typescript','.py':'text/x-python','.html':'text/html','.css':'text/css','.json':'application/json','.md':'text/markdown','.csv':'text/csv','.cpp':'text/x-c++src','.c':'text/x-csrc','.java':'text/x-java','.rs':'text/x-rust','.go':'text/x-go'};
+    const mime=mimeMap[ext]||'application/octet-stream';
+    const isText=mime.startsWith('text/')||mime==='application/json';
+    if(isText)return{ok:true,text:data.toString('utf8').substring(0,100000),mime,name:path.basename(filePath),isText:true};
+    return{ok:true,base64:data.toString('base64'),mime,name:path.basename(filePath),isText:false};
+  }catch(e){return{ok:false,error:e.message};}
+});
+ipcMain.handle('open-file-dialog', async() => {
+  const {filePaths}=await dialog.showOpenDialog(mainWindow,{title:'Attach File',properties:['openFile','multiSelections'],filters:[{name:'All Files',extensions:['*']},{name:'Images',extensions:['png','jpg','jpeg','gif','webp']},{name:'Code',extensions:['js','ts','py','html','css','json','md','txt','cpp','c','java','go','rs']}]});
+  return filePaths||[];
+});
+ipcMain.handle('export-backup', async()=>{ const{filePath}=await dialog.showSaveDialog(mainWindow,{title:'Export Backup',defaultPath:path.join(HOME,'Desktop','o-ai-backup-'+Date.now()+'.oai'),filters:[{name:'O-AI Backup',extensions:['oai']}]}); if(filePath){fs.writeFileSync(filePath,JSON.stringify(readStore(),null,2));return{ok:true,path:filePath};} return{ok:false}; });
+ipcMain.handle('import-backup', async()=>{ const{filePaths}=await dialog.showOpenDialog(mainWindow,{title:'Import Backup',filters:[{name:'O-AI Backup',extensions:['oai','json']}],properties:['openFile']}); if(filePaths?.[0]){try{const d=JSON.parse(fs.readFileSync(filePaths[0],'utf8'));writeStore(d);return{ok:true};}catch(e){return{ok:false,error:e.message};}} return{ok:false}; });
+ipcMain.handle('export-chat', async(_,{content,filename})=>{ const{filePath}=await dialog.showSaveDialog(mainWindow,{title:'Export Chat',defaultPath:path.join(HOME,'Desktop',filename||'chat.txt')}); if(filePath){fs.writeFileSync(filePath,content);return{ok:true};} return{ok:false}; });
+ipcMain.handle('import-module', async()=>{ const{filePaths}=await dialog.showOpenDialog(mainWindow,{title:'Import Module',filters:[{name:'O-AI Module',extensions:['oai-module','json']}],properties:['openFile']}); if(filePaths?.[0]){try{return{ok:true,module:JSON.parse(fs.readFileSync(filePaths[0],'utf8'))};}catch{return{ok:false};}} return{ok:false}; });
+ipcMain.handle('export-module', async(_,mod)=>{ const{filePath}=await dialog.showSaveDialog(mainWindow,{title:'Export Module',defaultPath:path.join(HOME,'Desktop',mod.name.replace(/\s+/g,'-').toLowerCase()+'.oai-module'),filters:[{name:'O-AI Module',extensions:['oai-module']}]}); if(filePath){fs.writeFileSync(filePath,JSON.stringify(mod,null,2));return{ok:true};} return{ok:false}; });
+
+ipcMain.on('show-notification', (_,{title,body})=>{ if(Notification.isSupported())new Notification({title:title||'O-AI',body}).show(); });
+
+// ════════════════════════════════════════════════════════════════
+// COMPUTER CONTROL — shell, files, paths
+// ════════════════════════════════════════════════════════════════
+
+// Shell command execution (for AI agent tasks)
+ipcMain.handle('shell-exec', async (_, { command, cwd }) => {
+  return new Promise(resolve => {
+    log('[shell-exec] ' + command);
+    const workDir = cwd || os.homedir();
+    const child = cp.spawn(
+      PLT === 'win32' ? 'cmd' : 'bash',
+      PLT === 'win32' ? ['/c', command] : ['-c', command],
+      { cwd: workDir, stdio: ['ignore','pipe','pipe'], timeout: 60000, env: process.env }
+    );
+    let stdout = '', stderr = '';
+    child.stdout?.on('data', d => { stdout += d.toString(); });
+    child.stderr?.on('data', d => { stderr += d.toString(); });
+    child.on('close', code => {
+      resolve({ ok: code === 0, stdout: stdout.substring(0, 8000), stderr: stderr.substring(0, 2000), code });
+    });
+    child.on('error', err => resolve({ ok: false, stdout: '', stderr: err.message, code: -1 }));
+  });
+});
+
+// File operations
+ipcMain.handle('fs-read',   (_, p)        => { try { return { ok:true,  content: fs.readFileSync(p,'utf8') }; } catch(e) { return { ok:false, error:e.message }; } });
+ipcMain.handle('fs-write',  (_, { p, content }) => { try { fs.mkdirSync(path.dirname(p),{recursive:true}); fs.writeFileSync(p, content,'utf8'); return { ok:true }; } catch(e) { return { ok:false, error:e.message }; } });
+ipcMain.handle('fs-append', (_, { p, content }) => { try { fs.appendFileSync(p, content,'utf8'); return { ok:true }; } catch(e) { return { ok:false, error:e.message }; } });
+ipcMain.handle('fs-delete', (_, p)        => { try { if (fs.existsSync(p)) { const st=fs.statSync(p); if(st.isDirectory()) fs.rmSync(p,{recursive:true}); else fs.unlinkSync(p); } return { ok:true }; } catch(e) { return { ok:false, error:e.message }; } });
+ipcMain.handle('fs-mkdir',  (_, p)        => { try { fs.mkdirSync(p,{recursive:true}); return { ok:true, path:p }; } catch(e) { return { ok:false, error:e.message }; } });
+ipcMain.handle('fs-list',   (_, p)        => {
+  try {
+    const entries = fs.readdirSync(p, { withFileTypes:true });
+    return { ok:true, entries: entries.map(e=>({ name:e.name, isDir:e.isDirectory(), path:path.join(p,e.name) })) };
+  } catch(e) { return { ok:false, error:e.message }; }
+});
+ipcMain.handle('fs-exists', (_, p)        => ({ ok:true, exists: fs.existsSync(p) }));
+ipcMain.handle('fs-move',   (_, { src, dst }) => { try { fs.mkdirSync(path.dirname(dst),{recursive:true}); fs.renameSync(src,dst); return { ok:true }; } catch(e) { return { ok:false, error:e.message }; } });
+ipcMain.handle('fs-copy',   (_, { src, dst }) => { try { fs.mkdirSync(path.dirname(dst),{recursive:true}); fs.copyFileSync(src,dst); return { ok:true }; } catch(e) { return { ok:false, error:e.message }; } });
+ipcMain.handle('path-join', (_, parts)    => path.join(...parts));
+ipcMain.handle('path-info', ()            => ({ home:os.homedir(), desktop:path.join(os.homedir(),'Desktop'), docs:path.join(os.homedir(),'Documents'), downloads:path.join(os.homedir(),'Downloads'), temp:os.tmpdir(), platform:PLT }));
+
+// Get/set data directory (install path)
+ipcMain.handle('get-data-dir',  () => DATA_DIR);
+ipcMain.handle('open-folder',   (_, p) => { shell.openPath(p); return { ok:true }; });
+ipcMain.handle('choose-folder', async () => {
+  const r = await dialog.showOpenDialog(mainWindow, { title:'Choose folder', properties:['openDirectory','createDirectory'] });
+  return r.canceled ? null : r.filePaths[0];
+});
+
+// EXIF metadata extraction — reads GPS, camera, timestamp from uploaded images
+ipcMain.handle('read-exif', async (_, filePath) => {
+  try {
+    const data = fs.readFileSync(filePath);
+    const results = { filePath, filename: path.basename(filePath), size: data.length, exif: {} };
+
+    // Parse basic JPEG EXIF markers manually (no external library needed)
+    if (data[0] === 0xFF && data[1] === 0xD8) {
+      results.format = 'JPEG';
+      let i = 2;
+      while (i < data.length - 2) {
+        if (data[i] !== 0xFF) { i++; continue; }
+        const marker = data[i+1];
+        if (marker === 0xE1) {
+          // APP1 / EXIF data
+          const segLen = data.readUInt16BE(i+2);
+          const seg = data.slice(i+4, i+2+segLen);
+          if (seg.slice(0,4).toString() === 'Exif') {
+            results.hasExif = true;
+            // Basic EXIF parsing - look for GPS and timestamp strings
+            const segStr = seg.toString('latin1');
+            // DateTime pattern
+            const dtMatch = segStr.match(/(\d{4}:\d{2}:\d{2} \d{2}:\d{2}:\d{2})/);
+            if (dtMatch) results.exif.DateTimeOriginal = dtMatch[1];
+            // Software tag
+            const softMatch = segStr.match(/ ([A-Za-z][A-Za-z0-9 ._-]{2,30}) /);
+            if (softMatch) results.exif.Software = softMatch[1].trim();
+          }
+        }
+        const segLen2 = data.readUInt16BE(i+2);
+        i += 2 + segLen2;
+      }
+    } else if (data[0] === 0x89 && data[1] === 0x50) {
+      results.format = 'PNG';
+      results.hasExif = false;
+      results.note = 'PNG files rarely contain GPS data. Check if converted from JPEG.';
+    } else {
+      results.format = 'Unknown';
+    }
+
+    // Check file creation/modification time as fallback
+    const stat = fs.statSync(filePath);
+    results.fileCreated  = stat.birthtime.toISOString();
+    results.fileModified = stat.mtime.toISOString();
+
+    // Practical OSINT suggestions based on findings
+    const tips = [];
+    if (results.exif?.DateTimeOriginal) tips.push('Timestamp found: ' + results.exif.DateTimeOriginal);
+    if (results.format === 'JPEG') {
+      tips.push('Upload to Google Images (images.google.com) for reverse search');
+      tips.push('Try Yandex Images (yandex.com/images) — excellent for locations/faces');
+      tips.push('Try TinEye (tineye.com) to find earlier appearances of this image');
+      tips.push('Use Jeffrey’s Exif Viewer: exifdata.com for deeper metadata analysis');
+    }
+    results.osintTips = tips;
+    return { ok: true, ...results };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+});
+
+// ════════════════════════════════════════════════════════════════
+// DESKTOP AGENT — mouse, keyboard, screenshot, window control
+// ════════════════════════════════════════════════════════════════
+
+// Take a screenshot and save it to temp folder
+ipcMain.handle('desktop-screenshot', async () => {
+  try {
+    const tmpFile = path.join(os.tmpdir(), `oai_screen_${Date.now()}.png`);
+    const PLT2 = process.platform;
+    if (PLT2 === 'win32') {
+      const ps = `Add-Type -AssemblyName System.Windows.Forms,System.Drawing;$s=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds;$b=New-Object System.Drawing.Bitmap($s.Width,$s.Height);$g=[System.Drawing.Graphics]::FromImage($b);$g.CopyFromScreen($s.Location,[System.Drawing.Point]::Empty,$s.Size);$b.Save('${tmpFile.replace(/\\/g,"/")}');$b.Dispose();$g.Dispose()`;
+      await new Promise((res,rej) => cp.exec(`powershell -NoProfile -NonInteractive -Command "${ps}"`, (e) => e?rej(e):res()));
+    } else {
+      await new Promise((res,rej) => cp.exec(`scrot "${tmpFile}" 2>/dev/null || screencapture "${tmpFile}"`, (e) => e?rej(e):res()));
+    }
+    if (!fs.existsSync(tmpFile)) return { ok:false, error:'Screenshot failed' };
+    const data = fs.readFileSync(tmpFile);
+    fs.unlinkSync(tmpFile);
+    return { ok:true, base64: data.toString('base64'), path: tmpFile };
+  } catch(e) { return { ok:false, error:e.message }; }
+});
+
+// Move mouse to absolute coordinates
+ipcMain.handle('desktop-move', async (_, { x, y }) => {
+  try {
+    if (process.platform === 'win32') {
+      const ps = `Add-Type -AssemblyName System.Windows.Forms;[System.Windows.Forms.Cursor]::Position=New-Object System.Drawing.Point(${x},${y})`;
+      await new Promise((res,rej) => cp.exec(`powershell -NoProfile -Command "${ps}"`, (e)=>e?rej(e):res()));
+    }
+    return { ok:true };
+  } catch(e) { return { ok:false, error:e.message }; }
+});
+
+// Click at coordinates (button: 'left'|'right'|'double')
+ipcMain.handle('desktop-click', async (_, { x, y, button='left' }) => {
+  try {
+    if (process.platform === 'win32') {
+      const events = button==='double'?'2,0,0,0,0);$m::mouse_event(2,0,0,0,0);Start-Sleep -Milliseconds 80;$m::mouse_event(4,0,0,0,0);$m::mouse_event(4'
+        : button==='right'?'8,0,0,0,0);$m::mouse_event(16' : '2,0,0,0,0);$m::mouse_event(4';
+      const ps = `Add-Type -AssemblyName System.Windows.Forms;[System.Windows.Forms.Cursor]::Position=New-Object System.Drawing.Point(${x},${y});Add-Type -MemberDefinition '[DllImport(\\"user32.dll\\")] public static extern void mouse_event(int f,int x,int y,int d,int e);' -Name M32 -Namespace W -ErrorAction SilentlyContinue;$m=[W.M32];$m::mouse_event(${events},0,0,0,0)`;
+      await new Promise((res,rej) => cp.exec(`powershell -NoProfile -Command "${ps}"`, (e)=>e?rej(e):res()));
+    }
+    return { ok:true };
+  } catch(e) { return { ok:false, error:e.message }; }
+});
+
+// Type text using SendKeys
+ipcMain.handle('desktop-type', async (_, { text }) => {
+  try {
+    if (process.platform === 'win32') {
+      const safe = (text||'').replace(/"/g,"'").replace(/[+^%~(){}[\]]/g,(c)=>'{'+c+'}');
+      const ps = `Add-Type -AssemblyName System.Windows.Forms;[System.Windows.Forms.SendKeys]::SendWait("${safe}")`;
+      await new Promise((res,rej) => cp.exec(`powershell -NoProfile -Command "${ps}"`, (e)=>e?rej(e):res()));
+    }
+    return { ok:true };
+  } catch(e) { return { ok:false, error:e.message }; }
+});
+
+// Send keyboard shortcut (e.g. "^c" = Ctrl+C, "%{F4}" = Alt+F4)
+ipcMain.handle('desktop-hotkey', async (_, { keys }) => {
+  try {
+    if (process.platform === 'win32') {
+      const ps = `Add-Type -AssemblyName System.Windows.Forms;[System.Windows.Forms.SendKeys]::SendWait("${keys}")`;
+      await new Promise((res,rej) => cp.exec(`powershell -NoProfile -Command "${ps}"`, (e)=>e?rej(e):res()));
+    }
+    return { ok:true };
+  } catch(e) { return { ok:false, error:e.message }; }
+});
+
+// Click a UI control (button/link/menu item/etc.) in the foreground window BY ITS VISIBLE LABEL,
+// using Windows UI Automation — not blind pixel coordinates. The agent's planner can't see the
+// screen, so it can never reliably guess x,y for a button; but it usually knows what the button
+// is CALLED ("Sign in", "Send", "Next", "Settings"), and UIA can find a control by name and
+// invoke it directly, or click its actual on-screen center if it isn't natively invokable.
+ipcMain.handle('ui-click-by-name', async (_, { name }) => {
+  if (process.platform !== 'win32') return { ok:false, error:'UI Automation is Windows-only' };
+  const target = (name || '').replace(/'/g, "''");
+  if (!target) return { ok:false, error:'No element name given' };
+  const ps = [
+    "Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Windows.Forms,System.Drawing",
+    "Add-Type -MemberDefinition '[DllImport(\"user32.dll\")] public static extern IntPtr GetForegroundWindow(); [DllImport(\"user32.dll\")] public static extern void mouse_event(int f,int x,int y,int d,int e);' -Name W32 -Namespace W -ErrorAction SilentlyContinue",
+    "$hwnd=[W.W32]::GetForegroundWindow()",
+    "$win=[System.Windows.Automation.AutomationElement]::FromHandle($hwnd)",
+    "if($win -eq $null){ Write-Output 'ERR:no-window'; exit }",
+    `$target='${target}'.ToLower()`,
+    "$all=$win.FindAll([System.Windows.Automation.TreeScope]::Subtree,[System.Windows.Automation.Condition]::TrueCondition)",
+    "$match=$null",
+    "foreach($el in $all){ try{ $n=$el.Current.Name; if($n -and $n.ToLower().Contains($target)){ $match=$el; break } } catch {} }",
+    "if($match -eq $null){ Write-Output 'ERR:not-found'; exit }",
+    "$pat=$null",
+    "$ok=$match.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$pat)",
+    "if($ok){ $pat.Invoke(); Write-Output 'OK:invoked' } else { $r=$match.Current.BoundingRectangle; $cx=[int]($r.X+$r.Width/2); $cy=[int]($r.Y+$r.Height/2); [System.Windows.Forms.Cursor]::Position=New-Object System.Drawing.Point($cx,$cy); Start-Sleep -Milliseconds 80; [W.W32]::mouse_event(2,0,0,0,0); [W.W32]::mouse_event(4,0,0,0,0); Write-Output \"OK:clicked $cx $cy\" }",
+  ].join('; ');
+  return new Promise(resolve => {
+    cp.exec(`powershell -NoProfile -Command "${ps}"`, { timeout:6000 }, (e, out) => {
+      const o = (out || '').trim();
+      if (e) return resolve({ ok:false, error:e.message });
+      if (o.startsWith('OK:')) return resolve({ ok:true, result:o });
+      if (o === 'ERR:not-found') return resolve({ ok:false, error:`No visible control named "${name}" found in the active window.` });
+      if (o === 'ERR:no-window') return resolve({ ok:false, error:'No active window to click in.' });
+      resolve({ ok:false, error:o || 'Unknown UI Automation error' });
+    });
+  });
+});
+
+// Get list of open windows
+ipcMain.handle('get-windows', async () => {
+  try {
+    if (process.platform === 'win32') {
+      const r = await new Promise((res,rej) => cp.exec(`powershell -NoProfile -Command "Get-Process | Where-Object {$_.MainWindowTitle} | Select-Object Id,ProcessName,MainWindowTitle | ConvertTo-Json"`, (e,o)=>e?rej(e):res(o)));
+      return { ok:true, windows: JSON.parse(r||'[]') };
+    }
+    return { ok:true, windows:[] };
+  } catch(e) { return { ok:false, windows:[], error:e.message }; }
+});
+
+// List running processes with CPU/RAM usage (for resource-optimization tasks)
+ipcMain.handle('get-processes', async () => {
+  return new Promise((resolve) => {
+    if (process.platform === 'win32') {
+      // PowerShell: top processes by CPU and working set
+      const ps = "Get-Process | Sort-Object -Descending WorkingSet | Select-Object -First 25 Name,Id,@{N='CPU';E={[math]::Round($_.CPU,1)}},@{N='MemMB';E={[math]::Round($_.WorkingSet/1MB,0)}} | ConvertTo-Json";
+      cp.exec('powershell -NoProfile -Command "' + ps + '"', { maxBuffer: 4*1024*1024 }, (e, out) => {
+        if (e) return resolve({ ok:false, error:e.message, processes:[] });
+        try { resolve({ ok:true, processes: JSON.parse(out || '[]') }); }
+        catch { resolve({ ok:true, processes:[] }); }
+      });
+    } else {
+      cp.exec("ps aux --sort=-%cpu | head -25", (e, out) => {
+        if (e) return resolve({ ok:false, error:e.message, processes:[] });
+        resolve({ ok:true, raw: out });
+      });
+    }
+  });
+});
+
+// Kill / suspend a process by name or PID (for reducing resource usage)
+ipcMain.handle('manage-process', async (_, { action, target }) => {
+  return new Promise((resolve) => {
+    let cmd;
+    if (process.platform === 'win32') {
+      if (action === 'kill') cmd = `taskkill /F ${/^\d+$/.test(String(target)) ? '/PID '+target : '/IM "'+target+'"'}`;
+      else if (action === 'priority-low') cmd = `wmic process where name="${target}" CALL setpriority "idle"`;
+      else return resolve({ ok:false, error:'unknown action' });
+    } else {
+      cmd = action === 'kill' ? `pkill -f "${target}"` : `renice +10 -p ${target}`;
+    }
+    cp.exec(cmd, (e, out) => resolve({ ok: !e, output: out || '', error: e?e.message:null }));
+  });
+});
+
+
+// Focus/bring window to front by process name
+ipcMain.handle('desktop-focus', async (_, { processName }) => {
+  try {
+    if (process.platform === 'win32') {
+      const ps = `$w=(Get-Process "${processName}" -ErrorAction SilentlyContinue | Where-Object {$_.MainWindowHandle -ne 0} | Select-Object -First 1);if($w){Add-Type '[DllImport(\\"user32.dll\\")] public static extern bool SetForegroundWindow(IntPtr h);' -Name U32 -Namespace W -EA SilentlyContinue;[W.U32]::SetForegroundWindow($w.MainWindowHandle)}`;
+      await new Promise((res,rej) => cp.exec(`powershell -NoProfile -Command "${ps}"`, (e)=>e?rej(e):res()));
+    }
+    return { ok:true };
+  } catch(e) { return { ok:false, error:e.message }; }
+});
+
+
+// ── Screen context: screenshot + foreground window title/process ──────────────────
+// This powers the agent's "watch screen" / "read_screen" step. Returns a PNG screenshot
+// as base64 along with the title and process name of whatever window currently has focus.
+ipcMain.handle('screen-context', async () => {
+  try {
+    const tmpFile = path.join(os.tmpdir(), `oai_sc_${Date.now()}.png`);
+    // Screenshot via GDI CopyFromScreen (no dependency on SnippingTool)
+    const psScreen = `Add-Type -AssemblyName System.Windows.Forms,System.Drawing;$s=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds;$b=New-Object System.Drawing.Bitmap($s.Width,$s.Height);$g=[System.Drawing.Graphics]::FromImage($b);$g.CopyFromScreen($s.Location,[System.Drawing.Point]::Empty,$s.Size);$b.Save('${tmpFile.replace(/\\/g,"/")}');$b.Dispose();$g.Dispose()`;
+    // Foreground window title + owning process name via Get-Process (no DllImport needed —
+    // MainWindowTitle gives us the title of whichever process has a visible window)
+    const psWin = `try{$fw=Get-Process -ErrorAction SilentlyContinue|Where-Object{$_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -ne ''}|Sort-Object -Property CPU -Descending|Select-Object -First 1;if($fw){Write-Output($fw.MainWindowTitle+'|||'+$fw.ProcessName)}else{Write-Output '|||'}}catch{Write-Output '|||'}`;
+    const [, winOut] = await Promise.all([
+      new Promise((res,rej) => cp.exec(`powershell -NoProfile -NonInteractive -Command "${psScreen}"`, (e) => e ? rej(e) : res())),
+      new Promise(res => cp.exec(`powershell -NoProfile -Command "${psWin}"`, (e,o) => res((o||'').trim())))
+    ]);
+    if (!fs.existsSync(tmpFile)) return { ok:false, error:'Screenshot capture failed' };
+    const base64 = fs.readFileSync(tmpFile).toString('base64');
+    try { fs.unlinkSync(tmpFile); } catch {}
+    const [windowTitle='', processName=''] = winOut.split('|||').map(s => s.trim());
+    return { ok:true, base64, windowTitle, processName };
+  } catch(e) { return { ok:false, error:e.message }; }
+});
+
+// ── Clipboard read/write using Electron's native clipboard ───────────────────────
+ipcMain.handle('read-clipboard',  () => {
+  try { const { clipboard } = require('electron'); return { ok:true, text: clipboard.readText() }; }
+  catch(e) { return { ok:false, error:e.message }; }
+});
+ipcMain.handle('write-clipboard', (_, { text }) => {
+  try { const { clipboard } = require('electron'); clipboard.writeText(text||''); return { ok:true }; }
+  catch(e) { return { ok:false, error:e.message }; }
+});
+
+// ── Chrome profile reader ─────────────────────────────────────────────────────────
+// Reads all Chrome profiles from the User Data directory and returns their name, email,
+// folder, and avatar highlight color. Powers "open my orange/work/personal profile" tasks.
+const CHROME_DATA_DIR = path.join(os.homedir(), 'AppData', 'Local', 'Google', 'Chrome', 'User Data');
+const CHROME_EXE_PATHS = [
+  path.join(os.homedir(), 'AppData', 'Local', 'Google', 'Chrome', 'Application', 'chrome.exe'),
+  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+  'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+];
+function findChromeExe() {
+  for (const p of CHROME_EXE_PATHS) { if (fs.existsSync(p)) return p; }
+  return 'chrome'; // fallback: hope it's on PATH
+}
+// Avatar index → color name mapping (Chrome's built-in palette)
+const AVATAR_COLORS = {
+  0:'blue',1:'red',2:'green',3:'orange',4:'teal',5:'purple',6:'pink',7:'yellow',
+  8:'cyan',9:'maroon',10:'brown',11:'lime',12:'indigo',13:'navy',14:'magenta',15:'turquoise',
+  16:'coral',17:'crimson',18:'violet',19:'gold',20:'silver',21:'olive',22:'tan',23:'salmon',
+  24:'khaki',25:'lavender',26:'beige',27:'mint',28:'rose',29:'grey',30:'gray'
+};
+// highlight_color int → rough hue name (Chrome packs ARGB as int32)
+function highlightColorName(n) {
+  if(!n) return '';
+  const u = n >>> 0; // unsigned
+  const r=(u>>16)&0xff, g=(u>>8)&0xff, b=u&0xff;
+  if(r>160&&g<100&&b<100) return 'red';
+  if(r>160&&g>100&&b<100) return 'orange';
+  if(r>160&&g>160&&b<100) return 'yellow';
+  if(r<100&&g>150&&b<100) return 'green';
+  if(r<100&&g>150&&b>150) return 'teal';
+  if(r<100&&g<100&&b>150) return 'blue';
+  if(r>120&&g<100&&b>150) return 'purple';
+  if(r>150&&g<100&&b>120) return 'pink';
+  if(r>150&&g>150&&b>150) return 'grey';
+  return '';
+}
+function readChromeProfiles() {
+  if (!fs.existsSync(CHROME_DATA_DIR)) return [];
+  const profiles = [];
+  let entries;
+  try { entries = fs.readdirSync(CHROME_DATA_DIR); } catch { return []; }
+  for (const entry of entries) {
+    if (entry !== 'Default' && !/^Profile \d+$/.test(entry)) continue;
+    const prefFile = path.join(CHROME_DATA_DIR, entry, 'Preferences');
+    if (!fs.existsSync(prefFile)) continue;
+    try {
+      const prefs = JSON.parse(fs.readFileSync(prefFile, 'utf8'));
+      const prof = prefs.profile || {};
+      const accounts = (prefs.account_info && prefs.account_info.length) ? prefs.account_info : [];
+      const gaia = accounts[0] || {};
+      const avatarIdx = prof.avatar_icon ? parseInt((prof.avatar_icon.match(/\d+$/) || [0])[0]) : (prof.last_selected_image_path ? -1 : 0);
+      const colorName = highlightColorName(prof.profile_highlight_color) || AVATAR_COLORS[avatarIdx] || '';
+      profiles.push({
+        folder: entry,
+        name: prof.name || entry,
+        email: gaia.email || '',
+        fullName: gaia.full_name || gaia.given_name || '',
+        color: colorName,
+        avatarIndex: avatarIdx,
+        isDefault: entry === 'Default',
+      });
+    } catch {}
+  }
+  return profiles;
+}
+ipcMain.handle('get-chrome-profiles', () => {
+  try { return { ok:true, profiles: readChromeProfiles() }; }
+  catch(e) { return { ok:false, error:e.message }; }
+});
+ipcMain.handle('open-chrome-profile', (_, { folder, url }) => {
+  try {
+    const exe = findChromeExe();
+    // Use exec with start command — properly handles spaces in profile folder names like "Profile 1"
+    const cmd = `start "" "${exe}" "--profile-directory=${folder}"${url ? ' "'+url+'"' : ''}`;
+    cp.exec(cmd, { windowsHide: false });
+    return { ok:true };
+  } catch(e) { return { ok:false, error:e.message }; }
+});
+
+ipcMain.on('tray-status',       (_,s)=>tray?.setContextMenu(Menu.buildFromTemplate([{label:'O-AI — '+s,enabled:false},{type:'separator'},{label:'Open',click:()=>mainWindow?.show()},{type:'separator'},{label:'Exit',click:()=>{isQuitting=true;app.quit();}}])));
+ipcMain.on('open-external',     (_,url)=>shell.openExternal(url));

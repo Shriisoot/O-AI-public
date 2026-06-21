@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>O-AI — JARVIS HUD Preview</title>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400&display=swap" rel="stylesheet"/>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:radial-gradient(ellipse at center,#02141d 0%,#000 80%);min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;font-family:'JetBrains Mono',monospace;color:#5af2ff;gap:30px}
+h1{font-size:15px;letter-spacing:4px;opacity:.7;font-weight:300}
+.stage{width:300px;height:300px;display:flex;align-items:center;justify-content:center}
+#hud{width:260px;height:260px;filter:drop-shadow(0 0 22px rgba(0,200,255,.4));transition:filter .4s}
+.jcore{fill:#00d9ff;filter:drop-shadow(0 0 8px #00d9ff);transform-origin:center;animation:jcorepulse 2.6s ease-in-out infinite}
+.jring{fill:none;transform-origin:center}
+.jring-outer{stroke:rgba(90,210,255,.55);stroke-width:1.2;animation:jspin 18s linear infinite}
+.jring-mid{stroke:rgba(0,217,255,.7);stroke-width:1.6;animation:jspin-r 9s linear infinite}
+.jring-inner{stroke:rgba(120,235,255,.85);stroke-width:1;animation:jspin 5s linear infinite}
+.jtick{stroke:rgba(90,210,255,.6);stroke-width:1.4;transform-origin:center;animation:jspin 30s linear infinite}
+.jsweep{transform-origin:center;animation:jspin-r 3.2s linear infinite}
+.jhex{fill:none;stroke:rgba(0,217,255,.45);stroke-width:.8;transform-origin:center;animation:jspin 22s linear infinite reverse}
+.jbar{fill:#16e0ff;transform-origin:center bottom;opacity:.85}
+.jwave{opacity:0;transition:opacity .3s}
+.jlabel{fill:rgba(140,235,255,.9);font-family:'JetBrains Mono',monospace;font-size:7px;letter-spacing:1.5px;text-anchor:middle}
+@keyframes jspin{to{transform:rotate(360deg)}}
+@keyframes jspin-r{to{transform:rotate(-360deg)}}
+@keyframes jcorepulse{0%,100%{transform:scale(1);opacity:.95}50%{transform:scale(1.12);opacity:.6}}
+@keyframes jbarup{0%,100%{transform:scaleY(.25)}50%{transform:scaleY(1)}}
+#hud.listening{filter:drop-shadow(0 0 26px rgba(0,255,180,.6))}
+#hud.listening .jcore{fill:#00ffb0;filter:drop-shadow(0 0 10px #00ffb0);animation-duration:1.1s}
+#hud.listening .jring{stroke:#00ffb0}
+#hud.listening .jring-mid{animation-duration:3.5s}
+#hud.speaking .jwave{opacity:1}
+#hud.speaking .jcore{animation-duration:.8s}
+#hud.speaking .jbar{animation:jbarup .7s ease-in-out infinite}
+#hud.thinking{filter:drop-shadow(0 0 24px rgba(255,180,0,.55))}
+#hud.thinking .jcore{fill:#ffb400;filter:drop-shadow(0 0 9px #ffb400)}
+#hud.thinking .jring{stroke:#ffb400}
+#hud.thinking .jring-mid{animation-duration:2.2s}
+#hud.thinking .jring-inner{animation-duration:1.4s}
+.controls{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+button{background:rgba(0,217,255,.08);border:1px solid rgba(0,217,255,.4);color:#5af2ff;padding:9px 16px;border-radius:8px;font-family:inherit;font-size:12px;letter-spacing:1px;cursor:pointer;transition:.2s}
+button:hover{background:rgba(0,217,255,.2)}
+#state{font-size:12px;letter-spacing:2px;opacity:.6;min-height:16px}
+</style>
+</head>
+<body>
+<h1>O-AI · JARVIS INTERFACE</h1>
+<div class="stage">
+  <svg id="hud" viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
+    <g class="jtick">
+      <line x1="50" y1="3" x2="50" y2="9"/><line x1="50" y1="91" x2="50" y2="97"/>
+      <line x1="3" y1="50" x2="9" y2="50"/><line x1="91" y1="50" x2="97" y2="50"/>
+      <line x1="18" y1="18" x2="22" y2="22"/><line x1="78" y1="78" x2="82" y2="82"/>
+      <line x1="82" y1="18" x2="78" y2="22"/><line x1="22" y1="78" x2="18" y2="82"/>
+    </g>
+    <circle class="jring jring-outer" cx="50" cy="50" r="46" stroke-dasharray="3 5"/>
+    <circle class="jring jring-mid" cx="50" cy="50" r="38" stroke-dasharray="20 8"/>
+    <polygon class="jhex" points="50,16 79,33 79,67 50,84 21,67 21,33"/>
+    <circle class="jring jring-inner" cx="50" cy="50" r="27" stroke-dasharray="2 4"/>
+    <g class="jsweep"><path d="M50 50 L50 12 A38 38 0 0 1 78 30 Z" fill="rgba(0,217,255,.10)"/></g>
+    <g class="jwave">
+      <rect class="jbar" x="36" y="58" width="2.4" height="10" rx="1" style="animation-delay:0s"/>
+      <rect class="jbar" x="42" y="54" width="2.4" height="18" rx="1" style="animation-delay:.12s"/>
+      <rect class="jbar" x="48" y="50" width="2.4" height="26" rx="1" style="animation-delay:.04s"/>
+      <rect class="jbar" x="54" y="54" width="2.4" height="18" rx="1" style="animation-delay:.18s"/>
+      <rect class="jbar" x="60" y="58" width="2.4" height="10" rx="1" style="animation-delay:.09s"/>
+    </g>
+    <circle class="jcore" cx="50" cy="50" r="8"/>
+    <text class="jlabel" x="50" y="50" dy="22">O-AI</text>
+  </svg>
+</div>
+<div id="state">STATE: IDLE</div>
+<div class="controls">
+  <button onclick="setS('')">Idle</button>
+  <button onclick="setS('listening')">Listening</button>
+  <button onclick="setS('speaking')">Speaking</button>
+  <button onclick="setS('thinking')">Thinking</button>
+</div>
+<script>
+function setS(s){
+  var h=document.getElementById('hud');
+  h.className=s;
+  document.getElementById('state').textContent='STATE: '+(s||'idle').toUpperCase();
+}
+</script>
+</body>
+</html>
