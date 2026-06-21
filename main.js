@@ -1045,8 +1045,81 @@ ipcMain.handle('get-browser-history', async () => {
 
 // ── IPC: Web ──────────────────────────────────────────────────────
 ipcMain.handle('fetch-url', async(_,{url,maxBytes}) => {
-  try { const html=await fetchUrl(url,maxBytes||200000); return { ok:true, text:extractText(html), html:html.substring(0,30000) }; }
+  try { const html=await fetchUrl(url,maxBytes||200000); return { ok:true, text:extractText(html), html:html.substring(0,80000) }; }
   catch(e) { return { ok:false, error:e.message }; }
+});
+
+// Search-and-click: search for query, find best matching result, open in Chrome (incognito optional)
+// Runs entirely in main process — no HTML serialization over IPC, no renderer parsing.
+ipcMain.handle('search-and-click', async(_, { query='', target='', incognito=true }) => {
+  if (!query) return { ok:false, error:'No query provided' };
+
+  // --- Step 1: fetch search results from Bing (most scrape-friendly), DDG as fallback ---
+  const engines = [
+    `https://www.bing.com/search?q=${encodeURIComponent(query)}&count=10&setlang=en`,
+    `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}&kl=us-en`,
+    `https://duckduckgo.com/html/?q=${encodeURIComponent(query)}&kl=us-en`,
+  ];
+  let links = [];
+  for (const su of engines) {
+    try {
+      const html = await fetchUrl(su, 300000, 12000);
+      // Standard href="https://..." links
+      const direct = extractLinks(html);
+      // DuckDuckGo uddg= encoded redirects
+      const uddg = [];
+      const rx = /uddg=([^"&\s<>]+)/g; let m;
+      while ((m = rx.exec(html)) !== null) {
+        try { const d = decodeURIComponent(m[1]); if (d.startsWith('http') && !d.includes('duckduckgo.')) uddg.push(d); } catch {}
+      }
+      links = [...new Set([...direct, ...uddg])].filter(u =>
+        !u.includes('bing.com') && !u.includes('microsoft.com/en-us/bing') &&
+        !u.includes('duckduckgo.com') && !u.includes('yahoo.com/search') &&
+        !u.includes('ads.') && u.length > 15
+      );
+      if (links.length >= 3) break;
+    } catch { /* try next engine */ }
+    await new Promise(r => setTimeout(r, 600));
+  }
+
+  if (!links.length) return { ok:false, error:'No search results found for: '+query };
+
+  // --- Step 2: pick best result for target ---
+  let chosen = links[0];
+  if (target) {
+    const tl = target.toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').split('/')[0];
+    const best = links.find(u => u.toLowerCase().includes(tl)) ||
+                 links.find(u => { try { return new URL(u).hostname.includes(tl.split('.')[0]); } catch { return false; } });
+    if (best) chosen = best;
+  }
+  log(`[search-and-click] query="${query}" target="${target}" → ${chosen}`);
+
+  // --- Step 3: find Chrome executable ---
+  let chromeExe = '';
+  const chromePaths = [
+    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+  ];
+  for (const p of chromePaths) { if (fs.existsSync(p)) { chromeExe = p; break; } }
+  if (!chromeExe) {
+    try { chromeExe = execSync('where chrome 2>nul', { timeout:3000 }).toString().trim().split('\n')[0].trim(); } catch {}
+  }
+
+  // --- Step 4: launch Chrome ---
+  const flags = incognito ? '--incognito --new-window' : '--new-window';
+  const cmd = chromeExe
+    ? `"${chromeExe}" ${flags} "${chosen}"`
+    : `start "" "chrome" ${flags} "${chosen}"`;
+  try {
+    exec(cmd);
+    await new Promise(r => setTimeout(r, 1000));
+  } catch(e) {
+    // Fallback: shell.openExternal (no incognito but at least opens)
+    try { shell.openExternal(chosen); } catch {}
+    return { ok:true, url:chosen, warn:'Opened without incognito (Chrome not found at expected path)' };
+  }
+
+  return { ok:true, url:chosen };
 });
 
 // Real-time web search: search engines + fetch top pages → return distilled text

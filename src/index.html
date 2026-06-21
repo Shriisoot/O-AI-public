@@ -3561,47 +3561,24 @@ async function executeAgentStep(step,num,total){
       await new Promise(r=>setTimeout(r,2000)); return{ok:true,url:_icUrl};
 
     } else if(step.type==='search_and_click'||step.type==='incognito_search'||step.type==='search_visit'||step.type==='search_and_visit'){
-      // Search DuckDuckGo for keywords, pick the best result for the target site, open in incognito Chrome
+      // Search via Bing/DDG in main process (Node), pick best result, open in Chrome incognito.
+      // All heavy lifting is in main.js search-and-click IPC handler — no renderer-side HTML parsing.
       var _sacQ=step.query||step.keywords||step.search||step.q||'';
       var _sacTarget=(step.target||step.site||step.website||step.domain||'').toLowerCase().trim();
-      var _sacIncog=step.incognito!==false; // default incognito=true
+      var _sacIncog=step.incognito!==false;
       if(!_sacQ){ agentLog('search_and_click: no query given','err'); return{ok:false,error:'no query'}; }
-      agentLog('Searching: "'+_sacQ+'"…','info');
-      var _sacSearchUrl='https://html.duckduckgo.com/html/?q='+encodeURIComponent(_sacQ);
-      var _sacHtml='';
-      try{
-        var _sacFr=await OAI.fetchUrl({url:_sacSearchUrl,maxBytes:300000});
-        _sacHtml=(_sacFr&&(_sacFr.text||_sacFr.html||''))||'';
-      }catch(e){ agentLog('Search fetch failed: '+e.message,'err'); return{ok:false,error:e.message}; }
-      // Extract real result URLs — DuckDuckGo HTML encodes them as uddg= param
-      var _sacLinks=[];
-      var _uddgRx=/uddg=([^"&\s<>]+)/g,_uddgM;
-      while((_uddgM=_uddgRx.exec(_sacHtml))!==null){
-        try{ var _dec=decodeURIComponent(_uddgM[1]); if(_dec.startsWith('http')&&!_dec.includes('duckduckgo.')&&!_dec.includes('ads.')&&_sacLinks.indexOf(_dec)<0) _sacLinks.push(_dec); }catch(_){}
+      agentLog('Searching for "'+_sacQ+'"…','info');
+      if(!OAI.searchAndClick){ agentLog('Restart the app to activate search_and_click IPC','err'); return{ok:false,error:'IPC not available'}; }
+      var _sacR=null;
+      try{ _sacR=await OAI.searchAndClick({query:_sacQ,target:_sacTarget,incognito:_sacIncog}); }
+      catch(e){ agentLog('search_and_click error: '+e.message,'err'); return{ok:false,error:e.message}; }
+      if(_sacR&&_sacR.ok){
+        agentLog((_sacIncog?'Incognito: ':'Opened: ')+_sacR.url+(_sacR.warn?' — '+_sacR.warn:''),'ok');
+        await new Promise(r=>setTimeout(r,800));
+        return{ok:true,url:_sacR.url};
       }
-      // Fallback: direct http links in HTML
-      var _dlRx=/href="(https?:\/\/(?!(?:[a-z0-9-]+\.)?duckduckgo\.)[^"]+)"/g,_dlM;
-      while((_dlM=_dlRx.exec(_sacHtml))!==null){ if(_sacLinks.indexOf(_dlM[1])<0) _sacLinks.push(_dlM[1]); }
-      if(!_sacLinks.length){ agentLog('No results found for "'+_sacQ+'"','warn'); return{ok:false,error:'no results'}; }
-      // Find best match for target
-      var _sacChosen=_sacLinks[0];
-      if(_sacTarget){
-        var _sacDom=_sacTarget.replace(/^https?:\/\//,'').replace(/^www\./,'').split('/')[0];
-        var _sacBest=_sacLinks.find(function(u){return u.toLowerCase().includes(_sacDom);})||
-          _sacLinks.find(function(u){return u.toLowerCase().includes(_sacTarget);});
-        if(_sacBest) _sacChosen=_sacBest;
-      }
-      agentLog('Found: '+_sacChosen,'ok');
-      // Locate Chrome executable
-      var _sacExe=null;
-      try{if(OAI.shell){var _sacSh=await OAI.shell('where chrome 2>nul');if(_sacSh&&_sacSh.stdout&&_sacSh.stdout.trim())_sacExe=_sacSh.stdout.trim().split('\n')[0].trim();}}catch(_){}
-      if(!_sacExe){var _sacPaths=['C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe','C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe'];for(var _scp=0;_scp<_sacPaths.length;_scp++){try{var _scpR=await OAI.fsExists(_sacPaths[_scp]);if(_scpR&&_scpR.ok&&_scpR.exists){_sacExe=_sacPaths[_scp];break;}}catch(_){}}}
-      if(!_sacExe)_sacExe='chrome';
-      var _sacCmd='start "" "'+_sacExe+'" '+(_sacIncog?'--incognito ':'')+ '"'+_sacChosen+'"';
-      await OAI.shell(_sacCmd);
-      agentLog((_sacIncog?'Opened incognito: ':'Opened: ')+_sacChosen,'ok');
-      await new Promise(r=>setTimeout(r,1200));
-      return{ok:true,url:_sacChosen};
+      agentLog('Search+click failed: '+(_sacR&&_sacR.error||'unknown error'),'err');
+      return{ok:false,error:(_sacR&&_sacR.error)||'unknown'};
 
     } else if(step.type==='open_profile'||step.type==='chrome_profile'||step.type==='open_chrome_profile'){
       // Open a specific Chrome profile: {profile} = name/color/email keyword, {url?} = optional page to open
