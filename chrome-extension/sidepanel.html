@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <link rel="stylesheet" href="sidepanel.css">
+  <title>O-AI Browser Agent</title>
+</head>
+<body>
+  <!-- ── Header ── -->
+  <header id="hdr">
+    <div class="brand">
+      <svg width="26" height="26" viewBox="0 0 34 34" aria-hidden="true">
+        <defs>
+          <radialGradient id="lg" cx="38%" cy="35%" r="65%">
+            <stop offset="0%" stop-color="#c4b5fd"/>
+            <stop offset="100%" stop-color="#4f1d96"/>
+          </radialGradient>
+        </defs>
+        <circle cx="17" cy="17" r="16" fill="#1e0a3c"/>
+        <circle cx="17" cy="17" r="13" fill="url(#lg)"/>
+        <circle cx="17" cy="17" r="8.5" fill="#1e0a3c" opacity=".7"/>
+        <circle cx="17" cy="17" r="2.4" fill="#ede9ff"/>
+      </svg>
+      <div class="brand-txt">
+        <div class="brand-name">O-AI</div>
+        <div class="brand-sub" id="conn-status"><span class="dot off"></span> connecting…</div>
+      </div>
+    </div>
+    <button id="settings-btn" class="icon-btn" title="Settings">⚙️</button>
+  </header>
+
+  <!-- ── Controlled-tab banner (like Claude: shows which tab is in control) ── -->
+  <div id="control-bar">
+    <img id="ctrl-fav" src="" alt="" />
+    <div class="ctrl-meta">
+      <div class="ctrl-label">CONTROLLING THIS TAB</div>
+      <div id="ctrl-title" class="ctrl-title">No active tab</div>
+    </div>
+    <span id="ctrl-live" class="ctrl-live">●</span>
+  </div>
+
+  <!-- ── Quick actions ── -->
+  <div id="quick-row">
+    <button class="chip" data-q="Summarize this page for me">📄 Summarize page</button>
+    <button class="chip" data-q="What can you tell me about my recent browsing?">🕑 My history</button>
+    <button class="chip" data-q="What's on this tab right now?">👁️ Read tab</button>
+  </div>
+
+  <!-- ── Messages ── -->
+  <main id="messages">
+    <div class="welcome">
+      <div class="welcome-orb"></div>
+      <h2>Hey, I'm O-AI 👋</h2>
+      <p>I can read this page, browse for you, search, fill forms, and dig through your history. Tell me what to do.</p>
+      <ul class="welcome-ex">
+        <li>"Go to YouTube and search for lo-fi"</li>
+        <li>"Summarize this article in 3 points"</li>
+        <li>"Find the contact email on this page"</li>
+        <li>"Open my most-visited site"</li>
+      </ul>
+    </div>
+  </main>
+
+  <!-- ── Input ── -->
+  <footer id="composer">
+    <div id="input-wrap">
+      <textarea id="task-inp" rows="1" placeholder="Tell O-AI what to do on this page…"></textarea>
+      <button id="send-btn" title="Send">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M4 12l16-8-6 8 6 8-16-8z" fill="currentColor"/></svg>
+      </button>
+    </div>
+    <div id="composer-hint">O-AI uses your local model · <span id="model-hint">checking…</span></div>
+  </footer>
+
+  <!-- ── Settings overlay ── -->
+  <div id="settings-overlay" class="hidden">
+    <div class="settings-card">
+      <div class="settings-head">
+        <h3>Settings</h3>
+        <button id="settings-close" class="icon-btn">✕</button>
+      </div>
+
+      <label class="set-label">Local O-AI bridge URL</label>
+      <input id="set-bridge" class="set-input" value="http://127.0.0.1:7421" />
+      <div class="set-help">The O-AI desktop app must be running with a model loaded.</div>
+
+      <div class="set-divider">Fallback AI (used only if local O-AI is offline)</div>
+      <label class="set-label">Provider</label>
+      <select id="set-provider" class="set-input">
+        <option value="">None</option>
+        <option value="grok">Grok (xAI)</option>
+        <option value="claude">Claude (Anthropic)</option>
+        <option value="openai">ChatGPT (OpenAI)</option>
+        <option value="gemini">Gemini (Google)</option>
+      </select>
+      <label class="set-label">API key</label>
+      <div class="set-key-row">
+        <input id="set-key" class="set-input" type="password" placeholder="Paste fallback API key…" />
+        <button id="set-key-eye" class="icon-btn">👁️</button>
+      </div>
+
+      <div class="set-divider">Permissions</div>
+      <label class="set-check"><input type="checkbox" id="set-history" checked> Let O-AI read my browsing history</label>
+      <label class="set-check"><input type="checkbox" id="set-profile" checked> Let O-AI see my signed-in profile</label>
+
+      <button id="settings-save" class="save-btn">Save</button>
+    </div>
+  </div>
+
+  <script src="sidepanel.js"></script>
+</body>
+</html>

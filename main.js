@@ -953,6 +953,55 @@ function createTray() {
 
 
 
+// ════════════════════════════════════════════════════════════════════
+// O-AI CHROME EXTENSION BRIDGE
+// A tiny localhost-only HTTP server so the O-AI Chrome extension can use
+// the SAME local model this app already has loaded — no cloud, no API key.
+// Bound to 127.0.0.1 so only processes on this machine can reach it.
+// ════════════════════════════════════════════════════════════════════
+let oaiBridge = null;
+const OAI_BRIDGE_PORT = 7421;
+function startOaiBridge() {
+  if (oaiBridge) return;
+  const setCors = (res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  };
+  const sendJson = (res, code, obj) => { setCors(res); res.writeHead(code, {'Content-Type':'application/json'}); res.end(JSON.stringify(obj)); };
+  oaiBridge = http.createServer((req, res) => {
+    const url = (req.url || '').split('?')[0];
+    if (req.method === 'OPTIONS') { setCors(res); res.writeHead(204); res.end(); return; }
+
+    if (req.method === 'GET' && url === '/status') {
+      getEngine().then(e => {
+        const st = (e && e.getStatus) ? e.getStatus() : { loaded:false };
+        sendJson(res, 200, { ok:true, app:'O-AI', modelLoaded: !!(st && st.loaded), model: (st && st.modelPath ? String(st.modelPath).split(/[\\/]/).pop() : null) });
+      }).catch(() => sendJson(res, 200, { ok:true, app:'O-AI', modelLoaded:false }));
+      return;
+    }
+
+    if (req.method === 'POST' && (url === '/chat' || url === '/plan')) {
+      let body = '';
+      req.on('data', c => { body += c; if (body.length > 4e6) req.destroy(); });
+      req.on('end', async () => {
+        try {
+          const data = JSON.parse(body || '{}');
+          const e = await getEngine();
+          if (!e) return sendJson(res, 503, { ok:false, error:'O-AI engine not available' });
+          if (!e.getStatus().loaded) return sendJson(res, 503, { ok:false, error:'No model loaded. Open the O-AI app and load a model first.' });
+          const r = await e.chat(data.messages || [], data.maxTokens || 1024);
+          sendJson(res, 200, r);
+        } catch (err) { sendJson(res, 500, { ok:false, error: err.message }); }
+      });
+      return;
+    }
+    sendJson(res, 404, { ok:false, error:'Not found' });
+  });
+  oaiBridge.on('error', e => log('[bridge] ' + e.message + (e.code === 'EADDRINUSE' ? ' (another O-AI instance is already running the bridge)' : '')));
+  oaiBridge.listen(OAI_BRIDGE_PORT, '127.0.0.1', () => log('[bridge] O-AI extension bridge live at http://127.0.0.1:' + OAI_BRIDGE_PORT));
+}
+
 app.whenReady().then(() => {
   ensureDirs();
   auth.setUsersFile(USERS_FILE);
@@ -973,6 +1022,7 @@ app.whenReady().then(() => {
   createPetWindow();
   createTray();
   getEngine().catch(console.error);
+  startOaiBridge(); // expose local model to the O-AI Chrome extension
 
   // Grant ALL permissions (mic, camera etc.)
   // Speech Recognition Electron flags (must run after app.whenReady)
