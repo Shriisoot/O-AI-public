@@ -1018,6 +1018,7 @@ button, .ni, .ibtn, .sbtn, .btn, .pi, .tb-dot,
 
                 <div style="display:flex;gap:5px;align-items:stretch;margin-top:4px;">
                   <input id="ait-key" class="tr-inp" type="password" placeholder="Paste API key here…" style="font-size:11px;flex:1;margin:0;">
+                  <button id="ait-eye-btn" title="Show / hide key" style="padding:0 9px;border-radius:6px;border:1px solid var(--border2);background:var(--bg2,#1e2130);color:var(--text2);font-size:13px;cursor:pointer;flex-shrink:0;">👁️</button>
                   <button id="ait-test-btn" title="Test if key is valid" style="padding:0 10px;border-radius:6px;border:1px solid var(--border2);background:var(--bg2,#1e2130);color:var(--text2);font-size:11px;cursor:pointer;white-space:nowrap;flex-shrink:0;">🔗 Test</button>
                 </div>
                 <div id="ait-test-result" style="display:none;font-size:10px;padding:5px 8px;border-radius:5px;margin-top:3px;line-height:1.5;"></div>
@@ -4678,6 +4679,52 @@ async function startTakeover(goal){
   if(_dot)_dot.style.background='#555';
   agentLog('=== Take Over ended ===','info');
 }
+// ═══════════════════════════════════════════════════════════════
+// ADAPTIVE SELF-CORRECTION — the "smart like Claude" recovery layer.
+// When a step fails, try ONE intelligent alternative before giving up.
+// This runs ONLY on failure, so it never slows down the happy path.
+// ═══════════════════════════════════════════════════════════════
+async function _retryStepSmart(step, num, total){
+  var t=(step&&step.type)||'';
+  try{
+    if(t==='open'||t==='launch'){
+      // App open failed → try launching directly via shell as a fallback
+      var app=(step.app||step.name||'').trim();
+      if(app && OAI.shell){
+        agentLog('↻ Retry: trying to launch "'+app+'" a different way…','info');
+        var r=await OAI.shell('start "" "'+app+'"');
+        if(r&&r.ok){ await new Promise(r=>setTimeout(r,1500)); return {ok:true}; }
+        // Last resort: search the web for it and open the result
+        if(OAI.searchAndClick){
+          var rs=await OAI.searchAndClick({query:app+' official',target:app,incognito:false});
+          if(rs&&rs.ok) return {ok:true};
+        }
+      }
+    } else if(t==='open_url'||t==='type_url'||t==='navigate_to'){
+      var u=(step.url||step.address||step.site||'').trim();
+      if(u){
+        if(!/^https?:\/\//i.test(u)) u='https://'+u.replace(/^\/+/,'');
+        agentLog('↻ Retry: opening the URL directly…','info');
+        if(OAI.openUrl){ var ro=await OAI.openUrl(u); if(ro&&ro.ok!==false) return {ok:true}; }
+      }
+    } else if(t==='click_by_name'||t==='type'||t==='save_file'||t==='select_all_and_replace'){
+      // UI action failed → the window probably wasn't ready. Wait longer, retry once.
+      agentLog('↻ Retry: waiting for the window then trying again…','info');
+      await new Promise(r=>setTimeout(r,1600));
+      return await executeAgentStep(step,num,total);
+    } else if(t==='read_website'||t==='fetch_url'){
+      // Page fetch failed → try a web_search on the same topic so the user still gets info
+      var goal=(step.goal||step.url||'').trim();
+      if(goal && OAI.webSearch){
+        agentLog('↻ Retry: that page blocked us — searching the web instead…','info');
+        var rw=await OAI.webSearch(goal,2);
+        if(rw&&rw.ok) return {ok:true};
+      }
+    }
+  }catch(_){}
+  return {ok:false};
+}
+
 async function runAgentTask(){
   if(agentRunning){agentLog('Already running a task — wait for it to finish or press Stop','warn');return;}
   if(!agentActive){agentLog('Agent is OFF — click the toggle to enable it first','warn');return;}
@@ -5738,7 +5785,24 @@ async function runAgentTask(){
     if(!pr.ok){agentLog('Plan error: '+(pr.error||'?'),'err');return;}
     var plan=null;
     function tryParse(content){
-      try{var jm=content.match(/\{[\s\S]*\}/);return JSON.parse(jm?jm[0]:content);}catch(_){return null;}
+      if(!content) return null;
+      // Strip markdown code fences and common prose prefixes ("Sure! Here's the plan:")
+      var c=String(content).replace(/```(?:json)?/gi,'').trim();
+      // Grab the outermost {...} object
+      var jm=c.match(/\{[\s\S]*\}/);
+      var raw=jm?jm[0]:c;
+      // Attempt 1: parse as-is
+      try{return JSON.parse(raw);}catch(_){}
+      // Attempt 2: repair the two most common local-LLM JSON mistakes —
+      //   trailing commas before } or ], and smart/curly quotes — WITHOUT touching
+      //   apostrophes inside strings (so email bodies stay intact).
+      try{
+        var fixed=raw
+          .replace(/,\s*([}\]])/g,'$1')                       // trailing commas
+          .replace(/[“”]/g,'"').replace(/[‘’]/g,"'"); // curly → straight quotes
+        return JSON.parse(fixed);
+      }catch(_){}
+      return null;
     }
     plan=tryParse(pr.content);
     // ── Plan sanity check ─────────────────────────────────────────
@@ -5884,8 +5948,18 @@ async function runAgentTask(){
             new Promise(function(_,rej){setTimeout(function(){rej(new Error('Step timed out (20s)'));},20000);})
           ]);
         }catch(e){
-          agentLog('Step '+(i+1)+' error: '+e.message+' — skipping','warn');
+          agentLog('Step '+(i+1)+' error: '+e.message+' — trying to recover','warn');
           res={ok:false,error:e.message};
+        }
+        // ── Adaptive self-correction: if the step failed, try ONE smart alternative ──
+        if(res && res.ok===false && !res.stopped && !agentStopReq){
+          try{
+            var _retry=await Promise.race([
+              _retryStepSmart(steps[i], i+1, steps.length),
+              new Promise(function(_,rej){setTimeout(function(){rej(new Error('Retry timed out'));},22000);})
+            ]);
+            if(_retry && _retry.ok){ res=_retry; agentLog('✓ Recovered on retry','ok'); }
+          }catch(_){}
         }
         _stepResults.push({ok:!!(res&&res.ok), type:(steps[i]&&steps[i].type)||'?', desc:(steps[i]&&steps[i].description)||(steps[i]&&steps[i].type)||'step', error:(res&&res.error)||''});
         if(el){el.style.background=(res&&res.ok)?'rgba(16,185,129,.08)':'rgba(248,113,113,.08)';el.style.color=(res&&res.ok)?'#10b981':'#f87171';el.style.borderColor=(res&&res.ok)?'rgba(16,185,129,.3)':'rgba(248,113,113,.3)';}
@@ -6942,6 +7016,13 @@ function initAgentTraining(){
         }
       } catch(e){ showTestResult(false,'Test failed: '+e.message); }
       testBtn.disabled=false; testBtn.textContent='🔗 Test';
+    });
+
+    // Eye toggle — let the user verify the key is pasted correctly/fully
+    var eyeBtn=document.getElementById('ait-eye-btn');
+    if(eyeBtn&&keyInp2) eyeBtn.addEventListener('click',function(){
+      if(keyInp2.type==='password'){ keyInp2.type='text'; eyeBtn.textContent='🙈'; }
+      else { keyInp2.type='password'; eyeBtn.textContent='👁️'; }
     });
 
     startBtn.addEventListener('click',async function(){

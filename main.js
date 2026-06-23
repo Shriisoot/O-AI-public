@@ -1240,13 +1240,22 @@ ipcMain.handle('ai-teach-test', async(_, { provider, apiKey }) => {
   if (!apiKey) return { ok:false, error:'No API key provided' };
   try {
     if (provider === 'grok') {
+      // Step 1: try listing models (best — confirms key + shows available models)
       const r = await aiGetJson('api.x.ai', '/v1/models', { 'Authorization': 'Bearer ' + apiKey });
       if (r.status === 200 && r.json && r.json.data) {
         const models = r.json.data.map(m => m.id).join(', ');
-        return { ok:true, info:'Key valid. Models available: ' + models };
+        return { ok:true, info:'Key valid. Models: ' + models };
       }
-      const errMsg = (r.json && (r.json.error || JSON.stringify(r.json))) || r.raw || 'Unknown';
-      return { ok:false, error:'HTTP '+r.status+': '+String(errMsg).substring(0,200) };
+      // Step 2: some keys can't list models but CAN chat — verify with a 1-token chat call
+      const c = await aiPostJson('api.x.ai', '/v1/chat/completions',
+        { 'Authorization': 'Bearer ' + apiKey },
+        { model:'grok-3-fast', max_tokens:5, messages:[{role:'user',content:'hi'}] });
+      if (c.status === 200) return { ok:true, info:'Key valid (chat works; model listing restricted).' };
+      // Both failed — report the clearest error
+      const errMsg = (c.json && c.json.error && (c.json.error.message||c.json.error))
+        || (r.json && r.json.error && (r.json.error.message||r.json.error))
+        || (c.raw||r.raw||'Unknown').substring(0,200);
+      return { ok:false, error:'HTTP '+c.status+': '+String(errMsg).substring(0,200) };
     }
     if (provider === 'claude') {
       const r = await aiPostJson('api.anthropic.com', '/v1/messages',
