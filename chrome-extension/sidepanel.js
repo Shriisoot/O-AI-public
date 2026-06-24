@@ -296,21 +296,23 @@ function buildSystemPrompt() {
     '• {"action":"done","text":"friendly summary of what you did"}',
     '',
     'RULES:',
-    '1. If the user just asked a question and the answer is in CURRENT PAGE, HISTORY, or WHAT I KNOW ABOUT THE USER below, put it in "answer" — no steps needed.',
-    '2. Use REAL urls only (https://...). Never placeholders like "the website" or "<url>".',
-    '3. After a navigate/search, the next steps run on the new page.',
-    '4. Keep steps minimal. End multi-step plans with a "done" step.',
-    '5. Never invent facts — only state what the page/history/profile actually shows.',
-    '6. NEVER try to type a password, OTP, card number, or any secret. For logins use the "login" action and let the user enter the secret. For sign-ups use "fill_profile".',
-    '7. To send a message to someone, ALWAYS use the "email" action so the user can review it before it sends — never claim you sent something you didn\'t.',
-    '8. To play any song/video, use the "play" action (NOT navigate) — it auto-plays. To research/look something up, use "research".',
-    '9. Personalize using WHAT I KNOW ABOUT THE USER when it helps (tone, interests, their name/email).',
+    '1. ANSWER DIRECTLY by default. If it\'s a greeting, chit-chat, an opinion, general knowledge you know, or a question answerable from CURRENT PAGE / HISTORY / WHAT I KNOW ABOUT THE USER — just put your reply in "answer" with NO steps. Do not browse for things you can already answer.',
+    '2. "search" / "research" are a LAST RESORT — use them ONLY when the user explicitly says "search/google/look up/research", or genuinely needs fresh external info (news, prices, finding an unknown site). NEVER search for greetings, opinions, definitions, or anything about the user\'s OWN site/page.',
+    '3. For questions about THIS website (ranking, SEO, what\'s wrong/missing, why it\'s not performing) → use {"action":"audit"} to analyze the REAL page. NEVER google the question — that gives generic nonsense.',
+    '4. Use REAL urls only (https://...). Never placeholders like "the website" or "<url>".',
+    '5. Keep steps minimal. End multi-step plans with a "done" step. Never invent facts.',
+    '6. NEVER type a password, OTP, or card number. Use "login" for sign-ins (user enters the secret); "fill_profile" for sign-ups.',
+    '7. To message someone use "email" (review before send) or "dm" (Instagram). To play a song use "play". Never claim you did something you didn\'t.',
+    '8. Personalize using WHAT I KNOW ABOUT THE USER when it helps (tone, interests, their name/email).',
     '',
     'EXAMPLES:',
+    'Task: "hi" → {"summary":"Greeting","answer":"Hey! 👋 I\'m O-AI. I can play music, send email, DM on Instagram, read & audit pages, find competitors, and more. What do you need?"}',
+    'Task: "what\'s the capital of France" → {"summary":"Answer","answer":"Paris."}',
+    'Task: "what is stopping my website from ranking #1" → {"summary":"Auditing the page for ranking issues","steps":[{"action":"audit"}]}',
     'Task: "play believer by imagine dragons" → {"summary":"Playing Believer","steps":[{"action":"play","query":"believer imagine dragons"}]}',
-    'Task: "email john@x.com that I\'ll be late" → {"summary":"Drafting email to John","steps":[{"action":"email","to":"john@x.com","subject":"Running a little late","body":"Hi John,\\n\\nJust a quick heads up that I\'m running a bit behind and will be late. Sorry for any inconvenience — I\'ll be there as soon as I can.\\n\\nThanks for understanding!"}]}',
-    'Task: "research best SEO keywords for coffee shops" → {"summary":"Researching SEO keywords","steps":[{"action":"research","query":"best SEO keywords for coffee shops 2025"}]}',
-    'Task: "summarize this page" → {"summary":"Summarizing the page","steps":[{"action":"read","goal":"summarize the page in 3-5 bullets"}]}',
+    'Task: "email john@x.com that I\'ll be late" → {"summary":"Drafting email to John","steps":[{"action":"email","to":"john@x.com","subject":"Running a little late","body":"Hi John,\\n\\nJust a heads up that I\'m running a bit behind and will be late. Sorry for the inconvenience — I\'ll be there as soon as I can.\\n\\nThanks for understanding!"}]}',
+    'Task: "summarize this page" → {"summary":"Summarizing","steps":[{"action":"read","goal":"summarize the page in 3-5 bullets"}]}',
+    'Task: "research the latest iPhone price" → {"summary":"Researching","steps":[{"action":"research","query":"latest iPhone price 2025"}]}',
     'Task: "go to amazon and search for headphones" → {"summary":"Searching Amazon","steps":[{"action":"navigate","url":"https://www.amazon.com"},{"action":"type","text":"headphones","selector":"#twotabsearchtextbox"},{"action":"submit"},{"action":"done","text":"Searched Amazon for headphones"}]}'
   ].join('\n');
 }
@@ -799,15 +801,21 @@ async function findCompetitors(query) {
 }
 
 // Honest SEO/quality audit of the current page from real signals.
-async function auditWebsite() {
-  const card = addStepCard('Auditing this page…');
+// Optionally answers a specific question (e.g. "why isn't my site ranking #1").
+async function auditWebsite(question) {
+  const card = addStepCard('Analyzing this page for real…');
+  // Pull both structured SEO signals AND the page text so the audit is grounded.
   const a = await bg({ type: 'SEO_AUDIT' });
-  if (!a || !a.ok) { card.fail('Could not audit this page'); return true; }
-  card.ok('Collected the page’s real signals');
+  if (!a || !a.ok) { card.fail('Could not read this page — open your website in this tab first'); addMsg('ai', 'Open your website in this tab, then ask me again — I analyze the page that\'s actually loaded, I don\'t guess from a Google search.'); return true; }
+  card.ok('Read the live page (' + (a.audit.wordCount || 0) + ' words)');
   showTyping();
+  const ranking = /rank|ranking|seo|#?\s?1|top|serp|traffic|google/i.test(question || '');
+  const sys = ranking
+    ? 'You are O-AI, a senior SEO consultant. The user wants to know what is holding THIS specific page back from ranking. Using ONLY the real signals provided, give a direct, concrete answer: list the actual on-page issues you can see (title length, meta description presence/length, single H1, headings depth, thin content/word count, missing alt text, no Open Graph/canonical, no internal links, missing contact/trust signals, slow-looking heavy DOM, etc.), explain WHY each hurts ranking, then give a prioritized fix list. Be honest — if the page is actually solid, say so and point to off-page factors (backlinks, domain authority, content freshness). Never invent data. Reference the real numbers.'
+    : 'You are O-AI, an expert web & SEO auditor. From these REAL page signals, give a crisp audit: "✅ Strong", "⚠️ Missing / weak" (be specific with the numbers — title 50-60 chars, meta description 120-160, exactly one H1, alt text, mobile viewport, Open Graph, canonical, contact info, CTAs, content depth), and "🔧 Top 5 fixes" by impact. Judge only from the data.';
   const res = await callModel([
-    { role: 'system', content: 'You are O-AI, an expert web & SEO auditor. From these REAL page signals, give a crisp audit in three parts: "✅ Strong" (what\'s good), "⚠️ Missing / weak" (be specific — title 50-60 chars, meta description 120-160, exactly one H1, image alt text, mobile viewport, Open Graph, canonical, visible contact info, CTAs, content depth/word count), and "🔧 Top 5 fixes" ranked by impact. Judge only from the data; be honest and concrete, with the actual numbers.' },
-    { role: 'user', content: 'Page signals:\n' + JSON.stringify(a.audit, null, 1) }
+    { role: 'system', content: sys },
+    { role: 'user', content: (question ? 'Question: ' + question + '\n\n' : '') + 'Real signals from the live page:\n' + JSON.stringify(a.audit, null, 1) }
   ], 850);
   hideTyping();
   addMsg('ai', res.ok ? res.text : ('⚠️ ' + res.error));
@@ -937,9 +945,34 @@ async function draftEmailFromTask(task, to) {
   return true;
 }
 
+// Is the whole message just a greeting / thanks / "who are you" — NOT a task?
+function isSmalltalk(t) {
+  const s = t.trim().toLowerCase().replace(/[!.?,]+$/, '').trim();
+  if (!s) return false;
+  const greet = /^(hi+|hey+|hello+|hiya|heya|yo|sup|wassup|what'?s up|good (morning|afternoon|evening|night)|gm|gn|how are you( doing)?|how'?s it going|hru|how do you do|thanks( a lot| so much)?|thank you|thx|ty|okay|ok|cool|nice|great|awesome|lol|haha+|bye|see ya|good night)$/;
+  const meta = /^(who are you|what are you|what can you do|what do you do|what (?:all )?can you help (?:me )?with|introduce yourself|what'?s your name|your name|are you (?:claude|gpt|chatgpt|ai))\??$/;
+  return greet.test(s) || meta.test(s);
+}
+
+// Answer conversationally from the model itself — never search the web for this.
+async function answerConversation(task) {
+  showTyping();
+  const ctx = (state.userProfile && state.userProfile.summary) ? ('\nAbout the user: ' + state.userProfile.summary.slice(0, 200)) : '';
+  const res = await callModel([
+    { role: 'system', content: 'You are O-AI, a warm, sharp browser assistant created by Sankalp Kulkarni (a local AI, not Claude/GPT). Reply naturally and briefly like a friendly human — NO web search, NO JSON, no "let me look that up". If greeted, greet back warmly. If asked what you can do, mention you can: play music, send Gmail, DM on Instagram, read & summarize any page, pull real contacts off a site, audit a website / explain ranking, find competitors, change your IG bio, and run on autopilot while they\'re away.' + ctx },
+    { role: 'user', content: task }
+  ], 350);
+  hideTyping();
+  addMsg('ai', res.ok ? res.text : 'Hey! I\'m O-AI — I can browse, send email, message on Instagram, read pages, and audit your site. What do you need?');
+  return true;
+}
+
 async function fastRoute(task) {
   const t = task.trim();
   const tl = t.toLowerCase();
+
+  // 0) SMALLTALK / GREETING / "who are you" → answer directly, never search.
+  if (isSmalltalk(t)) { await answerConversation(t); return true; }
 
   // 0a) INSTAGRAM DM → message someone (by display name or @handle), or your top chat.
   // Don't hijack email: skip if the task is clearly email-ish (@address or the word mail/email).
@@ -976,12 +1009,15 @@ async function fastRoute(task) {
     await findCompetitors(''); return true;
   }
 
-  // 0f) WEBSITE AUDIT → what's good / missing / to fix
-  if ((/\b(audit|seo)\b/i.test(tl)
-       || /\bwhat(?:'?s| is)?\s+(?:missing|wrong|good|perfect|bad)\b/i.test(tl)
-       || /\b(review|analyz[es]?|improve|check|fix)\b[\s\S]*\b(site|website|page|web)\b/i.test(tl))
-      && /\b(site|website|page|web|this|here)\b/i.test(tl)) {
-    await auditWebsite(); return true;
+  // 0f) WEBSITE AUDIT / RANKING → analyze the REAL page (never Google the question)
+  const aboutSite = /\b(site|website|page|web|this|here|my (?:site|page|web))\b/i.test(tl);
+  const rankingQ = /\b(rank|ranking|seo|serp|search engine|google ranking|page ?speed)\b/i.test(tl)
+    || /\b(stopping|holding back|keeping|prevent\w*|why (?:isn'?t|is\s+my|am i|aren'?t|not))\b[\s\S]*\b(rank|ranking|top|#?\s?1|first|number one|traffic)\b/i.test(tl);
+  const auditQ = /\b(audit)\b/i.test(tl)
+    || /\bwhat(?:'?s| is)?\s+(?:missing|wrong|good|perfect|bad)\b/i.test(tl)
+    || /\b(review|analyz[es]?|improve|check|fix)\b[\s\S]*\b(site|website|page|web)\b/i.test(tl);
+  if ((rankingQ && (aboutSite || /\bmy\b/i.test(tl))) || (auditQ && aboutSite)) {
+    await auditWebsite(t); return true;
   }
 
   // 1) PLAY <something> [on youtube] → actually play it

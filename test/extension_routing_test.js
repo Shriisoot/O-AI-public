@@ -9,6 +9,12 @@ function route(task) {
   const t = task.trim();
   const tl = t.toLowerCase();
 
+  // 0) SMALLTALK / GREETING / "who are you"
+  const s = t.toLowerCase().replace(/[!.?,]+$/, '').trim();
+  const greet = /^(hi+|hey+|hello+|hiya|heya|yo|sup|wassup|what'?s up|good (morning|afternoon|evening|night)|gm|gn|how are you( doing)?|how'?s it going|hru|how do you do|thanks( a lot| so much)?|thank you|thx|ty|okay|ok|cool|nice|great|awesome|lol|haha+|bye|see ya|good night)$/;
+  const meta = /^(who are you|what are you|what can you do|what do you do|what (?:all )?can you help (?:me )?with|introduce yourself|what'?s your name|your name|are you (?:claude|gpt|chatgpt|ai))\??$/;
+  if (greet.test(s) || meta.test(s)) return { route: 'chat' };
+
   // 0a) INSTAGRAM DM
   const igExplicit = /\binstagram\b|\binsta\b|\big\b/i.test(tl);
   const dmVerb = /^(?:dm|msg)\b/i.test(tl) || /\bdirect message\b/i.test(tl);
@@ -27,11 +33,14 @@ function route(task) {
   if (/\bbio\b/i.test(tl) && /\binstagram\b|\binsta\b|\big\b/i.test(tl) && /\b(change|update|set|edit|make|rewrite|put)\b/i.test(tl)) return { route: 'bio' };
   // 0e) COMPETITORS
   if (/\b(competitors?|competition|rivals?|alternatives?)\b/i.test(tl)) return { route: 'competitors' };
-  // 0f) AUDIT
-  if ((/\b(audit|seo)\b/i.test(tl)
-       || /\bwhat(?:'?s| is)?\s+(?:missing|wrong|good|perfect|bad)\b/i.test(tl)
-       || /\b(review|analyz[es]?|improve|check|fix)\b[\s\S]*\b(site|website|page|web)\b/i.test(tl))
-      && /\b(site|website|page|web|this|here)\b/i.test(tl)) return { route: 'audit' };
+  // 0f) AUDIT / RANKING
+  const aboutSite = /\b(site|website|page|web|this|here|my (?:site|page|web))\b/i.test(tl);
+  const rankingQ = /\b(rank|ranking|seo|serp|search engine|google ranking|page ?speed)\b/i.test(tl)
+    || /\b(stopping|holding back|keeping|prevent\w*|why (?:isn'?t|is\s+my|am i|aren'?t|not))\b[\s\S]*\b(rank|ranking|top|#?\s?1|first|number one|traffic)\b/i.test(tl);
+  const auditQ = /\b(audit)\b/i.test(tl)
+    || /\bwhat(?:'?s| is)?\s+(?:missing|wrong|good|perfect|bad)\b/i.test(tl)
+    || /\b(review|analyz[es]?|improve|check|fix)\b[\s\S]*\b(site|website|page|web)\b/i.test(tl);
+  if ((rankingQ && (aboutSite || /\bmy\b/i.test(tl))) || (auditQ && aboutSite)) return { route: 'audit' };
 
   // 1) PLAY
   if (/\bplay\b/.test(tl) && !/\bplaylist\b|\bplay (?:store|games?)\b|how (?:do|to)/.test(tl)) {
@@ -126,6 +135,19 @@ const cases = [
   ['whats wrong with this page', 'audit'],
   // @handle DM still works
   ['dm @mu_desh saying hey bro', 'instagram'],
+  // SMALLTALK → chat (NOT google)
+  ['hi', 'chat'],
+  ['hey', 'chat'],
+  ['how are you', 'chat'],
+  ['thanks', 'chat'],
+  ['who are you', 'chat'],
+  ['what can you do', 'chat'],
+  // RANKING question → audit the real page (NOT google)
+  ['what is stopping my website from ranking #1', 'audit'],
+  ['why is my site not ranking', 'audit'],
+  ['how do i improve my seo', 'audit'],
+  // greeting prefix to a command should NOT be smalltalk
+  ['hey play despacito', 'play'],
 ];
 
 let pass = 0, fail = 0;
