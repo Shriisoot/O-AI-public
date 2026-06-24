@@ -23,6 +23,16 @@ function route(task) {
       && /\b(song|songs|music|track|artist|listen|playlist|tune)\b/i.test(tl)) return { route: 'music' };
   if (/\b(as per|based on|according to|from) my music taste\b/i.test(tl)) return { route: 'music' };
 
+  // 0d) INSTAGRAM BIO
+  if (/\bbio\b/i.test(tl) && /\binstagram\b|\binsta\b|\big\b/i.test(tl) && /\b(change|update|set|edit|make|rewrite|put)\b/i.test(tl)) return { route: 'bio' };
+  // 0e) COMPETITORS
+  if (/\b(competitors?|competition|rivals?|alternatives?)\b/i.test(tl)) return { route: 'competitors' };
+  // 0f) AUDIT
+  if ((/\b(audit|seo)\b/i.test(tl)
+       || /\bwhat(?:'?s| is)?\s+(?:missing|wrong|good|perfect|bad)\b/i.test(tl)
+       || /\b(review|analyz[es]?|improve|check|fix)\b[\s\S]*\b(site|website|page|web)\b/i.test(tl))
+      && /\b(site|website|page|web|this|here)\b/i.test(tl)) return { route: 'audit' };
+
   // 1) PLAY
   if (/\bplay\b/.test(tl) && !/\bplaylist\b|\bplay (?:store|games?)\b|how (?:do|to)/.test(tl)) {
     let q = t.replace(/^.*?\bplay\s+/i, '')
@@ -102,6 +112,20 @@ const cases = [
   ['give me song suggestions as per my music taste', 'music'],
   // NOT music-rec (this is a play command)
   ['play despacito', 'play'],
+  // INSTAGRAM BIO
+  ['change my instagram bio to building cool things', 'bio'],
+  ['update my insta bio to "designer & dreamer"', 'bio'],
+  // COMPETITORS
+  ['find competitors for my website', 'competitors'],
+  ['who are my competition', 'competitors'],
+  ['alternatives to this product', 'competitors'],
+  // AUDIT
+  ['audit my website', 'audit'],
+  ['what is missing on this site', 'audit'],
+  ['improve my website seo', 'audit'],
+  ['whats wrong with this page', 'audit'],
+  // @handle DM still works
+  ['dm @mu_desh saying hey bro', 'instagram'],
 ];
 
 let pass = 0, fail = 0;

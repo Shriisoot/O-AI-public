@@ -17,6 +17,7 @@ const state = {
   fastMode: false,
   autopilot: false,   // persistent unattended mode
   afk: false,         // session-only "I'm away" flag
+  voiceOut: false,    // speak responses aloud
   modelLoaded: false,
   tab: null,
   profileEmail: '',
@@ -28,7 +29,7 @@ const state = {
 
 // ───────────────────────── Settings persistence ─────────────────────────
 async function loadSettings() {
-  const s = await chrome.storage.local.get(['bridgeUrl', 'provider', 'apiKey', 'allowHistory', 'allowProfile', 'allowLearn', 'fastMode', 'autopilot', 'userProfile']);
+  const s = await chrome.storage.local.get(['bridgeUrl', 'provider', 'apiKey', 'allowHistory', 'allowProfile', 'allowLearn', 'fastMode', 'autopilot', 'voiceOut', 'userProfile']);
   if (s.bridgeUrl) state.bridgeUrl = s.bridgeUrl;
   state.provider = s.provider || '';
   state.apiKey = s.apiKey || '';
@@ -37,6 +38,7 @@ async function loadSettings() {
   state.allowLearn = s.allowLearn !== false;
   state.fastMode = !!s.fastMode;
   state.autopilot = !!s.autopilot;
+  state.voiceOut = !!s.voiceOut;
   state.userProfile = s.userProfile || null;
   $('set-bridge').value = state.bridgeUrl;
   $('set-provider').value = state.provider;
@@ -46,6 +48,7 @@ async function loadSettings() {
   $('set-learn').checked = state.allowLearn;
   $('set-fast').checked = state.fastMode;
   $('set-autopilot').checked = state.autopilot;
+  $('set-voice').checked = state.voiceOut;
 }
 async function saveSettings() {
   state.bridgeUrl = $('set-bridge').value.trim() || 'http://127.0.0.1:7421';
@@ -56,10 +59,12 @@ async function saveSettings() {
   state.allowLearn = $('set-learn').checked;
   state.fastMode = $('set-fast').checked;
   state.autopilot = $('set-autopilot').checked;
+  state.voiceOut = $('set-voice').checked;
   await chrome.storage.local.set({
     bridgeUrl: state.bridgeUrl, provider: state.provider, apiKey: state.apiKey,
     allowHistory: state.allowHistory, allowProfile: state.allowProfile,
-    allowLearn: state.allowLearn, fastMode: state.fastMode, autopilot: state.autopilot
+    allowLearn: state.allowLearn, fastMode: state.fastMode, autopilot: state.autopilot,
+    voiceOut: state.voiceOut
   });
   $('settings-overlay').classList.add('hidden');
   connectBridge();
@@ -129,7 +134,34 @@ function addMsg(role, text) {
   d.innerHTML = '<div class="av">' + (role === 'usr' ? 'You' : 'O') + '</div><div class="bubble"></div>';
   d.querySelector('.bubble').textContent = text;
   $('messages').appendChild(d); scrollDown();
+  if (role !== 'usr') speak(text);
   return d.querySelector('.bubble');
+}
+
+// ── Voice: speak responses (TTS) + listen (speech-to-text) ──
+function speak(text) {
+  if (!state.voiceOut || !window.speechSynthesis || !text) return;
+  try {
+    const clean = String(text).replace(/[*_#>`•]/g, '').replace(/https?:\/\/\S+/g, 'link').slice(0, 450);
+    const u = new SpeechSynthesisUtterance(clean);
+    u.rate = 1.05; u.pitch = 1;
+    speechSynthesis.cancel(); speechSynthesis.speak(u);
+  } catch (e) {}
+}
+let _recog = null;
+function initVoice() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const micBtn = $('mic-btn');
+  if (!micBtn) return;
+  if (!SR) { micBtn.style.display = 'none'; return; }
+  _recog = new SR(); _recog.lang = 'en-US'; _recog.interimResults = false; _recog.maxAlternatives = 1;
+  _recog.onresult = (e) => { const txt = e.results[0][0].transcript; const inp = $('task-inp'); inp.value = txt; micBtn.classList.remove('listening'); send(); };
+  _recog.onerror = () => micBtn.classList.remove('listening');
+  _recog.onend = () => micBtn.classList.remove('listening');
+  micBtn.addEventListener('click', () => {
+    if (micBtn.classList.contains('listening')) { try { _recog.stop(); } catch (e) {} micBtn.classList.remove('listening'); return; }
+    try { speechSynthesis && speechSynthesis.cancel(); micBtn.classList.add('listening'); _recog.start(); } catch (e) { micBtn.classList.remove('listening'); }
+  });
 }
 function addStepCard(text) {
   clearWelcome();
@@ -254,7 +286,10 @@ function buildSystemPrompt() {
     '• {"action":"play","query":"song or video name"} — search YouTube AND auto-play the first result. Use for any "play X" request.',
     '• {"action":"research","query":"topic"} — Google a topic, read the results, and summarize. Use for "research X", "look up X", SEO/keyword checks.',
     '• {"action":"extract_contacts"} — pull every real email/phone/social link from the CURRENT page. Use for "get all contacts/emails on this site". Never invent contacts.',
-    '• {"action":"dm","handle":"username","text":"the message"} — send an Instagram DM to @handle.',
+    '• {"action":"dm","handle":"username","text":"the message"} — send an Instagram DM to @handle (or "name":"display name").',
+    '• {"action":"instagram_bio","text":"new bio"} — change the user\'s Instagram bio.',
+    '• {"action":"competitors"} — research the current website\'s real competitors.',
+    '• {"action":"audit"} — give an honest SEO/quality audit of the current page (what\'s good, missing, and to fix).',
     '• {"action":"email","to":"addr@x.com","subject":"...","body":"the FULL warm human email"} — draft an email for the user to review and send. Write a complete, natural, warm, well-structured message — never placeholders.',
     '• {"action":"login","identifier":"the user\'s email/username"} — fill the login id on a sign-in page. You NEVER type the password; the user does that.',
     '• {"action":"fill_profile"} — fill a sign-up / profile form with what is known about the user (stops at password fields).',
@@ -542,12 +577,17 @@ async function executeStep(step) {
   }
   if (a === 'extract_contacts') { await extractContactsTask(); return { ok: true }; }
   if (a === 'dm' || a === 'instagram_dm') {
-    const nm = (step.handle || step.name || step.to || '').replace(/^@/, '');
+    const raw = (step.handle || step.name || step.to || '').replace(/^@/, '');
+    const isHandle = /^[a-z0-9_.]+$/i.test(raw); // no spaces → treat as a username
     const tx = step.text || step.message || '';
-    if (tx) await igSendTo({ name: nm, topMost: !nm, message: tx });
-    else { state._pendingDm = { name: nm, topMost: !nm }; addMsg('ai', 'What should I say to ' + (nm || 'them') + '?'); }
+    const who = { handle: isHandle ? raw : '', name: isHandle ? '' : raw, topMost: !raw };
+    if (tx) await igSendTo(Object.assign(who, { message: tx }));
+    else { state._pendingDm = who; addMsg('ai', 'What should I say to ' + (raw || 'them') + '?'); }
     return { ok: true };
   }
+  if (a === 'instagram_bio' || a === 'set_bio') { await setInstagramBio(step.text || step.bio || ''); return { ok: true }; }
+  if (a === 'competitors') { await findCompetitors(step.query || ''); return { ok: true }; }
+  if (a === 'audit' || a === 'audit_website') { await auditWebsite(); return { ok: true }; }
   if (a === 'play' || a === 'play_youtube') {
     await playYoutube(step.query || step.song || step.text || '');
     return { ok: true, played: true };
@@ -617,6 +657,9 @@ function stepLabel(step) {
   if (a === 'research') return 'Researching: ' + (step.query || step.topic || '');
   if (a === 'extract_contacts') return 'Scanning the page for contacts';
   if (a === 'dm' || a === 'instagram_dm') return 'Messaging ' + (step.handle || step.name || step.to || 'your top chat') + ' on Instagram';
+  if (a === 'instagram_bio' || a === 'set_bio') return 'Updating your Instagram bio';
+  if (a === 'competitors') return 'Researching your competitors';
+  if (a === 'audit' || a === 'audit_website') return 'Auditing this website';
   if (a === 'email') return 'Drafting an email to ' + (step.to || '…');
   if (a === 'login') return 'Filling your login (not the password)';
   if (a === 'fill_profile' || a === 'setup_profile') return 'Filling the profile form';
@@ -704,84 +747,155 @@ async function recommendMusic(task) {
   return true;
 }
 
-// Parse "who" + "what" out of a DM request, accepting a DISPLAY NAME (not just @handle).
+// Change the user's Instagram bio (gated by a confirm/countdown — it's public content).
+async function setInstagramBio(bioText) {
+  if (!bioText) { addMsg('ai', 'What should your new Instagram bio say? Tell me the exact text.'); state._pendingBio = true; return true; }
+  await bg({ type: 'SET_BADGE', on: true, text: 'O-AI is editing your Instagram bio…' });
+  const card = addStepCard('Opening Instagram Edit Profile…');
+  await bg({ type: 'NAVIGATE', url: 'https://www.instagram.com/accounts/edit/' });
+  await wait(3800); card.ok('Opened Edit Profile');
+  const fc = addStepCard('Writing your new bio…');
+  let r = null;
+  for (let i = 0; i < 5; i++) { r = await bg({ type: 'IG_BIO', text: bioText }); if (r && r.ok) break; await wait(1500); }
+  if (!r || !r.ok) { fc.fail('Couldn’t find the bio field'); await bg({ type: 'SET_BADGE', on: false }); addMsg('ai', 'I opened Instagram’s Edit Profile page but couldn’t find the Bio box — make sure you’re logged in. The page is open if you’d like to type it yourself.'); return true; }
+  fc.ok('Bio written in');
+  const go = await confirmSend('Update your Instagram bio to:\n\n"' + bioText + '"');
+  if (!go) { addMsg('ai', 'Left your bio as it was.'); await bg({ type: 'SET_BADGE', on: false }); return true; }
+  const sc = addStepCard('Saving…');
+  await bg({ type: 'CLICK', target: 'Submit' }); await wait(900); await bg({ type: 'CLICK', target: 'Save' });
+  await bg({ type: 'SET_BADGE', on: false });
+  sc.ok('Saved'); addMsg('ai', 'Updated your Instagram bio. ✅ Give it a moment to refresh on your profile.');
+  return true;
+}
+
+// Find real competitors: understand the current site, then research the web.
+async function findCompetitors(query) {
+  const card = addStepCard('Reading your website…');
+  const page = await deepReadPage();
+  card[page ? 'ok' : 'fail'](page ? ('Read ' + (page.title || 'the page')) : 'Could not read this page');
+  let niche = '';
+  if (page) {
+    showTyping();
+    const nr = await callModel([
+      { role: 'system', content: 'Identify the business/niche of this website in 3-6 words, and ONE good Google query to find its direct competitors. Reply ONLY as JSON {"niche":"...","query":"..."}.' },
+      { role: 'user', content: 'URL: ' + page.url + '\nTitle: ' + page.title + '\n' + (page.text || '').slice(0, 4000) }
+    ], 250);
+    hideTyping();
+    const p = parsePlan(nr.text || ''); if (p) { niche = p.niche || ''; query = query || p.query || ('competitors of ' + niche); }
+  }
+  if (!query) query = 'top competitors ' + (niche || 'in this industry');
+  const sc = addStepCard('Researching competitors…');
+  await bg({ type: 'SEARCH', query }); await wait(1900);
+  const results = await deepReadPage();
+  sc.ok('Gathered results for: ' + query);
+  showTyping();
+  const res = await callModel([
+    { role: 'system', content: 'You are O-AI doing competitor research. From the niche and these REAL search results, list 5-8 actual competitor companies/sites — one line each on what they do and how they compare. Use only names that appear in the results; never invent. End with 2 sharp takeaways for the user.' },
+    { role: 'user', content: 'My niche: ' + (niche || '(unknown)') + '\n\nSearch results:\n' + ((results && results.text) || '').slice(0, 8000) }
+  ], 750);
+  hideTyping();
+  addMsg('ai', res.ok ? res.text : ('⚠️ ' + res.error));
+  return true;
+}
+
+// Honest SEO/quality audit of the current page from real signals.
+async function auditWebsite() {
+  const card = addStepCard('Auditing this page…');
+  const a = await bg({ type: 'SEO_AUDIT' });
+  if (!a || !a.ok) { card.fail('Could not audit this page'); return true; }
+  card.ok('Collected the page’s real signals');
+  showTyping();
+  const res = await callModel([
+    { role: 'system', content: 'You are O-AI, an expert web & SEO auditor. From these REAL page signals, give a crisp audit in three parts: "✅ Strong" (what\'s good), "⚠️ Missing / weak" (be specific — title 50-60 chars, meta description 120-160, exactly one H1, image alt text, mobile viewport, Open Graph, canonical, visible contact info, CTAs, content depth/word count), and "🔧 Top 5 fixes" ranked by impact. Judge only from the data; be honest and concrete, with the actual numbers.' },
+    { role: 'user', content: 'Page signals:\n' + JSON.stringify(a.audit, null, 1) }
+  ], 850);
+  hideTyping();
+  addMsg('ai', res.ok ? res.text : ('⚠️ ' + res.error));
+  return true;
+}
+
+// Parse "who" + "what" from a DM request — supports @handle, display name, or "top chat".
 function parseDmRequest(task) {
   let message = '';
-  // message after a connector word
   const mm = task.match(/(?:saying|that says|tell(?:ing)?(?:\s+(?:him|her|them))?(?:\s+that)?|message[: ]|msg[: ]|:)\s+["']?(.+?)["']?\s*$/i);
   if (mm) message = mm[1].trim();
 
-  // "the one/person I talk to most", "my top chat" → no name, use top thread
   const topMost = /\b(?:one|person|guy|girl|friend)\b[^.]*\b(?:i\s+)?(?:talk|chat|message|dm)\b[^.]*\bmost\b/i.test(task)
     || /\b(?:my\s+)?(?:top|most[\s-]?(?:recent|active|talked))\b[^.]*\b(?:dm|chat|conversation)\b/i.test(task)
     || /\btalk\s+to\s+(?:the\s+)?most\b/i.test(task);
 
-  let name = (task.match(/@([a-zA-Z0-9_.]+)/) || [])[1] || '';
-  if (!name && !topMost) {
-    // strip the leading verb, then take the words before any connector as the name
+  const handle = (task.match(/@([a-zA-Z0-9_.]+)/) || [])[1] || '';
+  let name = '';
+  if (!handle && !topMost) {
     let rest = task.replace(/^.*?\b(?:dm|message|msg|text|send (?:a |an )?(?:message|msg|dm|text)?\s*(?:to)?)\s+/i, '');
     rest = rest.replace(/\s+(?:on\s+(?:insta|instagram|ig))\b.*$/i, '');
     const cut = rest.split(/\s+(?:saying|that says|that|tell(?:ing)?|:)\s+/i)[0];
-    // if there was no connector and no explicit message yet, the rest after the first 1-3 words is the message
     if (!message && cut === rest) {
       const toks = rest.trim().split(/\s+/);
-      // heuristic: first token (or two if they look like a name) = recipient; rest = message
       name = toks.slice(0, 1).join(' ').replace(/[^a-zA-Z0-9_. ]/g, '').trim();
       message = toks.slice(1).join(' ').trim();
     } else {
       name = cut.replace(/[^a-zA-Z0-9_. ]/g, '').trim();
     }
   }
-  // clean filler words sometimes captured as a name
   if (/^(?:him|her|them|someone|somebody|a friend|my friend)$/i.test(name)) name = '';
-  return { name, message, topMost };
+  return { handle, name, message, topMost };
 }
 
-// Message someone on Instagram BY NAME (display name works) via the DM inbox.
 async function instagramDM(task) {
-  const { name, message, topMost } = parseDmRequest(task);
-  let msgText = message;
-  if (!msgText) {
-    // Asking WHAT to say is fine (it's content, not command syntax). Remember who, so the
-    // user can just reply with the message and we'll send it.
-    state._pendingDm = { name, topMost };
-    addMsg('ai', 'Sure — what should I say to ' + (name || 'them') + '? Just type the message.');
+  const { handle, name, message, topMost } = parseDmRequest(task);
+  if (!message) {
+    state._pendingDm = { handle, name, topMost };
+    addMsg('ai', 'Sure — what should I say to ' + (handle ? '@' + handle : (name || 'them')) + '? Just type the message.');
     return true;
   }
-  return igSendTo({ name, topMost, message: msgText });
+  return igSendTo({ handle, name, topMost, message });
 }
 
-// Open the right DM thread (by name or top chat) and send the message.
-async function igSendTo({ name, topMost, message }) {
-  const who = name || (topMost ? 'your top chat' : 'them');
-  const card = addStepCard('Opening your Instagram DMs…');
+// Send an Instagram DM. @handle → open their profile and hit Message (most reliable).
+// Display name / "top chat" → open the DM inbox and find the thread. Both poll for load.
+async function igSendTo({ handle, name, topMost, message }) {
   await bg({ type: 'SET_BADGE', on: true, text: 'O-AI is messaging on Instagram…' });
-  await bg({ type: 'NAVIGATE', url: 'https://www.instagram.com/direct/inbox/' });
-  await wait(4000);
-  card.ok('Opened your DMs');
+  let opened = '';
 
-  const oc = addStepCard('Finding your chat with ' + who + '…');
-  let thread = await bg({ type: 'IG_OPEN_THREAD', name: topMost ? '' : name });
-  if (!thread || !thread.ok) {
-    oc.fail('Couldn\'t find that chat');
-    await bg({ type: 'SET_BADGE', on: false });
-    if (thread && thread.available && thread.available.length) {
-      addMsg('ai', 'I don\'t see a chat with "' + name + '" in your DMs. The people you have open chats with are:\n' + thread.available.map(n => '• ' + n).join('\n') + '\n\nTell me which one (the display name is fine).');
-    } else {
-      addMsg('ai', 'I opened your Instagram DMs but couldn\'t read your conversation list — make sure you\'re logged into Instagram in this Chrome profile, then try again.');
+  if (handle) {
+    const card = addStepCard('Opening @' + handle + '’s profile…');
+    await bg({ type: 'NAVIGATE', url: 'https://www.instagram.com/' + handle + '/' });
+    await wait(3500); card.ok('Opened @' + handle);
+    const mc = addStepCard('Opening the chat…');
+    let clicked = false;
+    for (let i = 0; i < 5 && !clicked; i++) { const r = await bg({ type: 'CLICK', target: 'Message' }); if (r && r.ok) { clicked = true; break; } await wait(1500); }
+    if (!clicked) {
+      mc.fail('Couldn’t find the Message button');
+      await bg({ type: 'SET_BADGE', on: false });
+      addMsg('ai', 'I opened @' + handle + '’s profile but couldn’t find a "Message" button. That usually means one of: you’re not logged into Instagram in this Chrome window, the username is slightly off, or their account is private and you don’t follow each other (Instagram hides DMs then).');
+      return true;
     }
-    return true;
+    mc.ok('Chat opened'); opened = '@' + handle; await wait(2200);
+  } else {
+    const card = addStepCard('Opening your Instagram DMs…');
+    await bg({ type: 'NAVIGATE', url: 'https://www.instagram.com/direct/inbox/' });
+    await wait(3500); card.ok('Opened your DMs');
+    const oc = addStepCard('Finding your chat with ' + (name || 'your top chat') + '…');
+    let thread = null;
+    for (let i = 0; i < 6; i++) { thread = await bg({ type: 'IG_OPEN_THREAD', name: topMost ? '' : name }); if (thread && (thread.ok || thread.notFound)) break; await wait(1500); }
+    if (!thread || !thread.ok) {
+      oc.fail('Couldn’t find that chat'); await bg({ type: 'SET_BADGE', on: false });
+      if (thread && thread.available && thread.available.length) addMsg('ai', 'I don’t see a chat with "' + name + '" in your DMs. You currently have chats with:\n' + thread.available.map(n => '• ' + n).join('\n') + '\n\nTell me which name — or give me their @username (like "dm @mu_desh saying hi") and I’ll open their profile directly, which is more reliable.');
+      else addMsg('ai', 'Your DM list didn’t load. Easiest fix: give me their @username — e.g. "dm @mu_desh saying hey" — and I’ll go straight to their profile and message them.');
+      return true;
+    }
+    oc.ok('Opened chat with ' + (thread.opened || name)); opened = thread.opened || name || 'your top chat'; await wait(1500);
   }
-  oc.ok('Opened chat with ' + (thread.opened || who));
-  await wait(1500);
 
-  const go = await confirmSend('Send this to ' + (thread.opened || who) + ' on Instagram:\n\n"' + message + '"');
-  if (!go) { addMsg('ai', 'Okay, I won\'t send it.'); await bg({ type: 'SET_BADGE', on: false }); return true; }
+  const go = await confirmSend('Send this to ' + opened + ' on Instagram:\n\n"' + message + '"');
+  if (!go) { addMsg('ai', 'Okay, I won’t send it.'); await bg({ type: 'SET_BADGE', on: false }); return true; }
   const sc = addStepCard('Typing & sending…');
-  const r = await bg({ type: 'CHAT_TYPE_SEND', text: message });
+  let r = null;
+  for (let i = 0; i < 4; i++) { r = await bg({ type: 'CHAT_TYPE_SEND', text: message }); if (r && r.ok) break; await wait(1300); }
   await bg({ type: 'SET_BADGE', on: false });
-  if (r && r.ok) { sc.ok('✓ Sent to ' + (thread.opened || who)); addMsg('ai', 'Sent your message to ' + (thread.opened || who) + ' on Instagram. ✅'); }
-  else { sc.fail(r && r.error || 'Could not send'); addMsg('ai', 'The chat with ' + (thread.opened || who) + ' is open, but Instagram\'s editor blocked auto-typing this time — your message box is ready for you.'); }
+  if (r && r.ok) { sc.ok('✓ Sent to ' + opened); addMsg('ai', 'Sent your message to ' + opened + ' on Instagram. ✅'); }
+  else { sc.fail((r && r.error) || 'Could not type'); addMsg('ai', 'The chat with ' + opened + ' is open, but Instagram blocked auto-typing this time — your message box is ready, just press Enter.'); }
   return true;
 }
 
@@ -849,6 +963,26 @@ async function fastRoute(task) {
     await recommendMusic(t); return true;
   }
   if (/\b(as per|based on|according to|from) my music taste\b/i.test(tl)) { await recommendMusic(t); return true; }
+
+  // 0d) INSTAGRAM BIO → change the user's bio
+  if (/\bbio\b/i.test(tl) && /\binstagram\b|\binsta\b|\big\b/i.test(tl) && /\b(change|update|set|edit|make|rewrite|put)\b/i.test(tl)) {
+    let bio = (t.match(/bio\s+(?:to|as|:)\s+["']?(.+?)["']?\s*$/i) || [])[1]
+           || (t.match(/(?:to|saying|:)\s+["']?(.+?)["']?\s*$/i) || [])[1] || '';
+    await setInstagramBio(bio.trim()); return true;
+  }
+
+  // 0e) COMPETITORS → research the user's competitors
+  if (/\b(competitors?|competition|rivals?|alternatives?)\b/i.test(tl)) {
+    await findCompetitors(''); return true;
+  }
+
+  // 0f) WEBSITE AUDIT → what's good / missing / to fix
+  if ((/\b(audit|seo)\b/i.test(tl)
+       || /\bwhat(?:'?s| is)?\s+(?:missing|wrong|good|perfect|bad)\b/i.test(tl)
+       || /\b(review|analyz[es]?|improve|check|fix)\b[\s\S]*\b(site|website|page|web)\b/i.test(tl))
+      && /\b(site|website|page|web|this|here)\b/i.test(tl)) {
+    await auditWebsite(); return true;
+  }
 
   // 1) PLAY <something> [on youtube] → actually play it
   if (/\bplay\b/.test(tl) && !/\bplaylist\b|\bplay (?:store|games?)\b|how (?:do|to)/.test(tl)) {
@@ -970,7 +1104,7 @@ async function handleTask(task) {
     }
 
     bg({ type: 'SET_BADGE', on: false });
-    const hasOwnClosing = steps.some(s => ['done', 'email', 'play', 'play_youtube', 'research', 'read', 'extract_contacts', 'dm', 'instagram_dm'].includes((s.action || '').toLowerCase()));
+    const hasOwnClosing = steps.some(s => ['done', 'email', 'play', 'play_youtube', 'research', 'read', 'extract_contacts', 'dm', 'instagram_dm', 'instagram_bio', 'competitors', 'audit', 'audit_website'].includes((s.action || '').toLowerCase()));
     if (!paused && !hasOwnClosing) addMsg('ai', '✅ Done.');
   } catch (err) {
     hideTyping(); addMsg('ai', '⚠️ ' + err.message);
@@ -1013,7 +1147,14 @@ function send() {
     const pd = state._pendingDm; state._pendingDm = null;
     addMsg('usr', t);
     state.busy = true; $('send-btn').disabled = true;
-    igSendTo({ name: pd.name, topMost: pd.topMost, message: t }).finally(() => { state.busy = false; $('send-btn').disabled = false; });
+    igSendTo({ handle: pd.handle, name: pd.name, topMost: pd.topMost, message: t }).finally(() => { state.busy = false; $('send-btn').disabled = false; });
+    return;
+  }
+  if (state._pendingBio) {
+    state._pendingBio = false;
+    addMsg('usr', t);
+    state.busy = true; $('send-btn').disabled = true;
+    setInstagramBio(t).finally(() => { state.busy = false; $('send-btn').disabled = false; });
     return;
   }
   handleTask(t);
@@ -1051,6 +1192,7 @@ chrome.runtime.onMessage.addListener((msg) => {
 // ───────────────────────── Init ─────────────────────────
 (async function init() {
   await loadSettings();
+  initVoice();
   await connectBridge();
   await refreshTab();
   await refreshProfile();

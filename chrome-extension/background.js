@@ -196,45 +196,87 @@ function _pageGmailClickSend() {
 }
 
 // Open an Instagram DM thread by display name (or the top/most-recent chat).
-// Works on the Instagram inbox page; matches the name the user actually sees.
+// Returns {notReady:true} when the list hasn't rendered yet so the caller can poll.
 function _pageIgOpenThread(name) {
-  const threads = [...document.querySelectorAll('a[href^="/direct/t/"]')];
-  const list = threads.length ? threads : [...document.querySelectorAll('div[role="listitem"]')];
-  if (!list.length) return { ok: false, error: 'No conversations visible yet (still loading or not logged in)' };
-  // No name → the top conversation (Instagram lists most-recent first)
+  let rows = [...document.querySelectorAll('a[href^="/direct/t/"]')];
+  if (!rows.length) {
+    const pane = document.querySelector('div[aria-label*="Chats" i], div[aria-label*="conversation" i], div[role="list"]');
+    if (pane) rows = [...pane.querySelectorAll('[role="listitem"], div[role="button"], a')];
+  }
+  if (!rows.length) rows = [...document.querySelectorAll('[role="listitem"]')];
+  rows = rows.filter(el => (el.innerText || '').trim().length > 0);
+  if (!rows.length) return { ok: false, notReady: true, error: 'conversation list not loaded yet' };
+
   if (!name) {
-    const el = list[0];
-    const target = el.closest('a,div[role="button"],div[role="listitem"]') || el;
-    target.click();
-    const label = (el.innerText || '').split('\n')[0] || 'your top chat';
-    return { ok: true, opened: label.slice(0, 40) };
+    const el = rows[0];
+    (el.closest('a,div[role="button"],[role="listitem"]') || el).click();
+    return { ok: true, opened: ((el.innerText || '').split('\n')[0] || 'your top chat').slice(0, 40) };
   }
   const n = name.toLowerCase().trim();
-  // Exact-ish first, then contains
-  let target = list.find(el => ((el.innerText || '').split('\n')[0] || '').toLowerCase().trim() === n)
-            || list.find(el => (el.innerText || '').toLowerCase().includes(n));
-  if (target) {
-    const click = target.closest('a,div[role="button"],div[role="listitem"]') || target;
-    click.click();
-    return { ok: true, opened: name };
-  }
-  // List who IS there so the agent can be honest / pick the closest
-  const names = list.slice(0, 12).map(el => ((el.innerText || '').split('\n')[0] || '').trim()).filter(Boolean);
+  let target = rows.find(el => ((el.innerText || '').split('\n')[0] || '').toLowerCase().trim() === n)
+            || rows.find(el => (el.innerText || '').toLowerCase().includes(n));
+  if (target) { (target.closest('a,div[role="button"],[role="listitem"]') || target).click(); return { ok: true, opened: name }; }
+  const names = [...new Set(rows.slice(0, 15).map(el => ((el.innerText || '').split('\n')[0] || '').trim()).filter(Boolean))];
   return { ok: false, notFound: true, available: names, error: 'No chat named "' + name + '" in your DM list' };
 }
 
-// Type into an Instagram / chat message box and send it (Enter). Best-effort.
+// Type into a chat message box and send. Tries Send button, then Enter. Polls-friendly.
 function _pageChatTypeSend(args) {
-  const box = document.querySelector('div[role="textbox"][contenteditable="true"], textarea[placeholder*="Message" i], div[aria-label*="Message" i][contenteditable="true"]');
-  if (!box) return { ok: false, error: 'No message box found — open the chat with the person first.' };
+  const box = document.querySelector('div[contenteditable="true"][role="textbox"], div[aria-label*="Message" i][contenteditable="true"], textarea[placeholder*="Message" i], div[role="textbox"][contenteditable="true"], textarea[dir="auto"]');
+  if (!box) return { ok: false, notReady: true, error: 'message box not found' };
   box.focus();
   const text = args.text || '';
-  if (box.tagName === 'TEXTAREA') { box.value = text; box.dispatchEvent(new Event('input', { bubbles: true })); }
-  else { document.execCommand && document.execCommand('insertText', false, text); if (!box.innerText) box.textContent = text; box.dispatchEvent(new Event('input', { bubbles: true })); }
-  // Press Enter to send
-  setTimeout(() => { box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true })); box.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true })); }, 120);
-  return { ok: true, typed: text.slice(0, 60) };
+  if (box.tagName === 'TEXTAREA') {
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
+    setter.call(box, text); box.dispatchEvent(new Event('input', { bubbles: true }));
+  } else {
+    try { document.execCommand('selectAll', false, null); document.execCommand('insertText', false, text); } catch (e) {}
+    if (!box.innerText) box.textContent = text;
+    box.dispatchEvent(new InputEvent('input', { bubbles: true, data: text, inputType: 'insertText' }));
+  }
+  const sendBtn = [...document.querySelectorAll('div[role="button"],button')].find(b => /^send$/i.test((b.innerText || '').trim()));
+  setTimeout(() => {
+    if (sendBtn) sendBtn.click();
+    else ['keydown', 'keyup'].forEach(t => box.dispatchEvent(new KeyboardEvent(t, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true })));
+  }, 220);
+  return { ok: true, typed: text.slice(0, 60), via: sendBtn ? 'button' : 'enter' };
 }
+
+// Set the Instagram bio on the Edit Profile page (uses React's native setter).
+function _pageInstagramBio(args) {
+  const bio = document.querySelector('textarea[aria-label*="Bio" i], textarea[name="biography"], textarea#pepBio, textarea[maxlength="150"]');
+  if (!bio) return { ok: false, notReady: true, error: 'bio field not found (open instagram.com/accounts/edit/)' };
+  bio.focus();
+  const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
+  setter.call(bio, args.text); bio.dispatchEvent(new Event('input', { bubbles: true })); bio.dispatchEvent(new Event('change', { bubbles: true }));
+  const submit = [...document.querySelectorAll('div[role="button"],button')].find(b => /^(submit|save)$/i.test((b.innerText || '').trim()));
+  return { ok: true, set: args.text.slice(0, 80), hasSubmit: !!submit };
+}
+
+// Gather SEO/quality signals from the current page for an honest audit.
+function _pageSeoAudit() {
+  const q = s => document.querySelector(s);
+  const title = document.title || '';
+  const metaDesc = (q('meta[name="description"]') || {}).content || '';
+  const h1 = [...document.querySelectorAll('h1')].map(h => (h.innerText || '').trim()).filter(Boolean);
+  const imgs = [...document.querySelectorAll('img')];
+  const bodyText = document.body ? document.body.innerText : '';
+  return {
+    url: location.href, title, titleLen: title.length,
+    metaDesc, metaDescLen: metaDesc.length,
+    h1, h1Count: h1.length, h2Count: document.querySelectorAll('h2').length,
+    images: imgs.length, imagesNoAlt: imgs.filter(i => !i.getAttribute('alt')).length,
+    wordCount: bodyText.split(/\s+/).filter(Boolean).length,
+    links: document.querySelectorAll('a[href]').length,
+    forms: document.querySelectorAll('form').length,
+    hasViewport: !!q('meta[name="viewport"]'), hasOpenGraph: !!q('meta[property^="og:"]'),
+    hasCanonical: !!q('link[rel="canonical"]'), hasFavicon: !!q('link[rel*="icon"]'),
+    hasH1: h1.length > 0, hasContactEmail: /@[\w.-]+\.\w+/.test(bodyText),
+    textSnippet: bodyText.replace(/\s+/g, ' ').slice(0, 4000)
+  };
+}
+
+// Click the first real video on a YouTube results page (actually plays the song).
 
 // Click the first real video on a YouTube results page (actually plays the song).
 function _pageClickFirstVideo() {
@@ -379,6 +421,18 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           const tab = await getActiveTab();
           const r = await runInTab(tab.id, _pageIgOpenThread, [msg.name || '']);
           sendResponse(r || { ok: false, error: 'No result' });
+          break;
+        }
+        case 'IG_BIO': {
+          const tab = await getActiveTab();
+          const r = await runInTab(tab.id, _pageInstagramBio, [{ text: msg.text || '' }]);
+          sendResponse(r || { ok: false, error: 'No result' });
+          break;
+        }
+        case 'SEO_AUDIT': {
+          const tab = await getActiveTab();
+          const r = await runInTab(tab.id, _pageSeoAudit);
+          sendResponse(r ? { ok: true, audit: r } : { ok: false, error: 'Could not audit page' });
           break;
         }
         case 'SET_BADGE': {

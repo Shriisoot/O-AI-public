@@ -159,6 +159,10 @@ body {
 #send-btn:hover { opacity: .9; }
 #send-btn:active { transform: scale(.93); }
 #send-btn:disabled { opacity: .4; cursor: default; }
+#mic-btn { width: 32px; height: 32px; border-radius: 9px; border: 1px solid var(--border2); flex-shrink: 0; cursor: pointer; background: var(--panel); color: var(--text2); display: flex; align-items: center; justify-content: center; transition: all .15s; }
+#mic-btn:hover { color: var(--text); border-color: var(--accent); }
+#mic-btn.listening { background: var(--accent); color: #fff; border-color: var(--accent); animation: micPulse 1.2s infinite; }
+@keyframes micPulse { 0%,100% { box-shadow: 0 0 0 0 rgba(124,58,237,.5); } 50% { box-shadow: 0 0 0 6px rgba(124,58,237,0); } }
 #composer-hint { font-size: 9.5px; color: var(--text3); text-align: center; margin-top: 7px; }
 
 /* ── Settings overlay ── */
