@@ -175,6 +175,9 @@ function captureMemory(task) {
   m = t.match(/\bmy\s+(?:insta(?:gram)?|ig)\s*(?:handle|username)?\s*(?:is|=|:)?\s*@?([a-z0-9_.]{2,30})/i); if (m) { state.facts.instagram = m[1].replace(/^@/, ''); got.instagram = state.facts.instagram; }
   m = t.match(/\bmy\s+(?:phone|number|mobile|contact)\s*(?:is|=|:)?\s*(\+?[\d][\d ()-]{6,})/i); if (m) { state.facts.phone = m[1].trim(); got.phone = state.facts.phone; }
   m = t.match(/\b(?:remember|note)\s+(?:that\s+)?(.+)/i); if (m) { state.facts.notes = state.facts.notes || []; const n = m[1].trim(); if (!state.facts.notes.includes(n)) state.facts.notes.unshift(n); state.facts.notes = state.facts.notes.slice(0, 20); got.note = n; }
+  // Learn preferences from natural replies ("I like X", "I hate Y", "I prefer Z")
+  m = t.match(/\bi\s+(?:really\s+)?(like|love|enjoy|prefer|am into|dig|hate|dislike|can'?t stand)\s+(.{2,60}?)(?=[,.!?]|$)/i);
+  if (m) { state.facts.notes = state.facts.notes || []; const pref = 'I ' + m[1].toLowerCase() + ' ' + m[2].trim(); if (!state.facts.notes.includes(pref)) state.facts.notes.unshift(pref); state.facts.notes = state.facts.notes.slice(0, 20); }
   // Track any URL/domain mentioned so "visit it" works even without "my website"
   const um = t.match(/\b((?:https?:\/\/)?(?:www\.)?[a-z0-9][a-z0-9-]*\.(?:com|net|org|io|dev|me|co|ai|in|app|xyz|tech|site|online|info|biz|store|blog|shop)(?:\/\S*)?)\b/i);
   if (um) { state.lastUrl = normalizeUrl(um[1]); }
@@ -235,15 +238,22 @@ async function speak(text) {
   if (!state.voiceOut || !text) return;
   const clean = String(text).replace(/[*_#>`•]/g, '').replace(/https?:\/\/\S+/g, 'link').slice(0, 600);
   // Ultra-real human voice via ElevenLabs, if the user provided a key
-  if (state.elevenKey && state.elevenVoiceId) {
+  if (state.elevenKey) {
+    const voiceId = state.elevenVoiceId || '21m00Tcm4TlvDq8ikWAM'; // default: Rachel
     try {
-      const r = await fetch('https://api.elevenlabs.io/v1/text-to-speech/' + state.elevenVoiceId, {
+      const r = await fetch('https://api.elevenlabs.io/v1/text-to-speech/' + voiceId, {
         method: 'POST',
         headers: { 'xi-api-key': state.elevenKey, 'Content-Type': 'application/json', 'Accept': 'audio/mpeg' },
-        body: JSON.stringify({ text: clean, model_id: 'eleven_turbo_v2', voice_settings: { stability: 0.4, similarity_boost: 0.85 } })
+        body: JSON.stringify({ text: clean, model_id: 'eleven_multilingual_v2', voice_settings: { stability: 0.45, similarity_boost: 0.8 } })
       });
-      if (r.ok) { const blob = await r.blob(); const a = new Audio(URL.createObjectURL(blob)); a.play(); return; }
-    } catch (e) { /* fall back to system voice */ }
+      if (r.ok) { const blob = await r.blob(); const audio = new Audio(URL.createObjectURL(blob)); audio.play().catch(() => {}); return; }
+      // Surface the reason ONCE so the user can fix it, then fall back to system voice
+      if (!state._elevenWarned) {
+        state._elevenWarned = true;
+        let why = 'HTTP ' + r.status; try { const j = await r.json(); why = (j.detail && (j.detail.message || j.detail.status)) || JSON.stringify(j).slice(0, 140); } catch (e) {}
+        addMsg('ai', '🔇 ElevenLabs voice failed (' + why + ') — using the built-in voice for now. Check your key/voice ID in Settings (a 401 = bad key, 404 = wrong voice ID).');
+      }
+    } catch (e) { if (!state._elevenWarned) { state._elevenWarned = true; addMsg('ai', '🔇 Couldn’t reach ElevenLabs (' + e.message + ') — using the built-in voice.'); } }
   }
   if (!window.speechSynthesis) return;
   try {
@@ -704,19 +714,8 @@ async function executeStep(step) {
     return { ok: true, played: true };
   }
   if (a === 'research') {
-    // Google the topic, read the results page, summarize — lightweight SEO/research.
-    await bg({ type: 'SEARCH', query: step.query || step.topic || '' });
-    await wait(1700);
-    const page = await readPage();
-    if (page) {
-      const ans = await callModel([
-        { role: 'system', content: 'You are O-AI doing quick research. Summarize the key findings/answer from these search results. Be concrete and cite the sources by name. Plain text.' },
-        { role: 'user', content: 'TOPIC: ' + (step.query || step.topic) + '\n\nRESULTS PAGE:\n' + (page.text || '').slice(0, 8000) }
-      ], 600);
-      if (ans.ok) addMsg('ai', ans.text);
-      return { ok: ans.ok, answer: ans.text };
-    }
-    return { ok: false, error: 'Could not read results' };
+    await researchQuiet(step.query || step.topic || '');
+    return { ok: true };
   }
   if (a === 'email') {
     // Draft is shown for review; sending requires the user to click Send.
@@ -731,24 +730,8 @@ async function executeStep(step) {
     }
     return { ok: !!(r && r.ok), loginPaused: !!(r && r.hasPassword) };
   }
-  if (a === 'fill_profile' || a === 'setup_profile') {
-    // Read the form, fill non-secret fields from what we know, stop at passwords.
-    const f = await bg({ type: 'DETECT_FORM' });
-    if (!f || !f.ok) return { ok: false, error: 'No form found on this page' };
-    const known = (state.userProfile && state.userProfile.askedFacts) || {};
-    let filled = 0, hitSecret = false;
-    for (const field of f.form.fields) {
-      if (field.secret) { hitSecret = true; continue; }
-      const label = (field.label || '').toLowerCase();
-      let val = '';
-      if (/email/.test(label)) val = state.profileEmail || known.email || '';
-      else if (/name/.test(label)) val = known.name || '';
-      else if (/phone|mobile/.test(label)) val = known.phone || '';
-      else if (/city|location/.test(label)) val = known.city || '';
-      if (val) { const r = await bg({ type: 'TYPE', text: val, selector: 'input[name*="' + label.split(' ')[0] + '" i]' }); if (r && r.ok) filled++; }
-    }
-    if (hitSecret) addMsg('ai', '🔐 I filled what I could. There\'s a password field — please set that yourself.');
-    return { ok: true, filled };
+  if (a === 'fill_profile' || a === 'setup_profile' || a === 'fill_form' || a === 'fill') {
+    return await fillFormSmart();
   }
   if (a === 'done') { return { ok: true, done: true, text: step.text }; }
   return { ok: false, error: 'Unknown action: ' + a };
@@ -1035,6 +1018,76 @@ async function searchAndOpen(query, target) {
   return true;
 }
 
+// Open a URL in N incognito tabs (Claude-style repeat task).
+async function openIncognito(url, n) {
+  const card = addStepCard('Opening ' + n + ' incognito tab' + (n > 1 ? 's' : '') + '…');
+  let ok = 0;
+  for (let i = 0; i < n; i++) {
+    const r = await bg({ type: 'OPEN_INCOGNITO', url });
+    if (r && r.ok) ok++;
+    await wait(450);
+  }
+  if (ok > 0) { card.ok('Opened ' + ok + '/' + n); addMsg('ai', 'Opened ' + ok + ' incognito tab' + (ok > 1 ? 's' : '') + ' on ' + url + '. ✅'); }
+  else { card.fail('Incognito blocked'); addMsg('ai', 'Chrome blocks extensions in incognito by default. Turn it on once: open chrome://extensions → O-AI → Details → enable "Allow in Incognito", then ask me again.'); }
+  return true;
+}
+
+// Research in the BACKGROUND via the desktop app's server-side search — no browser takeover.
+async function researchQuiet(query) {
+  const card = addStepCard('Researching “' + query + '” in the background…');
+  let text = '';
+  try {
+    const r = await fetch(state.bridgeUrl + '/search', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ query, maxPages: 4 }) });
+    const j = await r.json();
+    if (j && j.ok && j.results && j.results.length) text = j.results.map(x => x.text).join('\n\n').slice(0, 9000);
+  } catch (e) {}
+  if (!text) {
+    // Fallback: use the browser tab only if the background route is unavailable
+    card.fail('Background search offline — using the browser');
+    await bg({ type: 'SEARCH', query }); await wait(1700);
+    const page = await deepReadPage(); text = ((page && page.text) || '').slice(0, 9000);
+  } else card.ok('Read the top results (no browser needed)');
+  if (!text) { addMsg('ai', 'I couldn’t pull anything useful for “' + query + '”. Want to rephrase it?'); return true; }
+  showTyping();
+  const res = await callModel([
+    { role: 'system', content: 'You are O-AI. Answer the user’s research query from these web results — concrete, accurate, and cite the sources by name. Be conversational. Plain text.' },
+    { role: 'user', content: 'Query: ' + query + '\n\nResults:\n' + text }
+  ], 700);
+  hideTyping();
+  addMsg('ai', res.ok ? res.text : ('⚠️ ' + res.error));
+  return true;
+}
+
+// Fill the current form CORRECTLY from remembered facts (right value in right field).
+async function fillFormSmart() {
+  const name = (state.facts.name || (state.userProfile && state.userProfile.askedFacts && state.userProfile.askedFacts.name) || '').trim();
+  const parts = name.split(/\s+/);
+  const data = {
+    fullName: name,
+    firstName: parts[0] || '',
+    lastName: parts.slice(1).join(' ') || '',
+    email: state.facts.email || state.profileEmail || '',
+    phone: state.facts.phone || '',
+    website: state.facts.website || '',
+    city: state.facts.city || ''
+  };
+  const have = Object.entries(data).filter(([k, v]) => v).map(([k]) => k);
+  if (!have.length) {
+    addMsg('ai', 'I don’t know your details yet, so I won’t put random text in the form. Tell me a few things first — e.g. "my name is Sankalp Kulkarni", "my email is user-456c688d@example.com", "my phone is …" — then say "fill this form".');
+    return { ok: false };
+  }
+  const card = addStepCard('Filling the form with your real details…');
+  const r = await bg({ type: 'SMART_FILL', data });
+  if (!r || !r.ok) { card.fail('No fillable fields found'); addMsg('ai', 'I couldn’t find a fillable form on this page.'); return { ok: false }; }
+  card.ok('Filled: ' + (r.filled.length ? r.filled.join(', ') : 'nothing matched'));
+  let msg = r.filled.length ? ('Filled in ' + r.filled.length + ' field' + (r.filled.length > 1 ? 's' : '') + ' with your real info — only the ones I could match, nothing made up.') : 'I didn’t find fields matching what I know about you, so I left it blank rather than guess.';
+  if (r.hitSecret) msg += ' 🔐 There’s a password field — please type that yourself.';
+  const missing = ['name', 'email', 'phone'].filter(k => !state.facts[k] && !(k === 'email' && state.profileEmail));
+  if (missing.length) msg += ' (I still don’t know your ' + missing.join(' / ') + ' — tell me and I’ll use it next time.)';
+  addMsg('ai', msg);
+  return { ok: true };
+}
+
 // ── GitHub integration (uses the user's Personal Access Token, stored locally) ──
 async function gh(path, method, body) {
   if (!state.githubToken) return { ok: false, status: 0, error: 'No GitHub token. Add a Personal Access Token in Settings → GitHub.' };
@@ -1164,6 +1217,7 @@ function personaCore() {
   return [
     'You are O-AI — a warm, witty, emotionally-aware assistant created by Sankalp Kulkarni (a private local AI, NOT Claude/GPT/Gemini).',
     'TALK LIKE A REAL HUMAN, not an AI: natural, casual, contractions, real opinions, short when short is right. Never say "as an AI" or "let me look that up".',
+    'DEFAULT VIBE: chill and slang-friendly — a bit of GenZ/casual energy and the odd emoji when it fits ("fr", "ngl", "lowkey", "bet", "say less"). MATCH and learn the user\'s slang and energy; if they go formal, you go formal.',
     'EMOTION: read the user\'s mood from their words. If they seem sad/low/dry → be gentle, warm, brief, ask if they\'re okay. If happy/hyped → match their energy. If joking → joke back.',
     'LANGUAGE: mirror their exact language and style — English→English, Hindi→Hindi, Hinglish ("kya kar raha hai")→Hinglish, Marathi→Marathi, ANY language→that same language.',
     'SLANG & FUN: GenZ slang, casual talk, or playful made-up words (e.g. "dispossible") → roll with it and have fun, don\'t correct them. Only gently clarify a word if the chat is serious/technical and the meaning actually matters.',
@@ -1278,9 +1332,12 @@ async function fastRoute(task) {
     await auditWebsite(t); return true;
   }
 
-  // 1) PLAY <something> [on youtube] → actually play it
-  if (/\bplay\b/.test(tl) && !/\bplaylist\b|\bplay (?:store|games?)\b|how (?:do|to)/.test(tl)) {
-    let q = t.replace(/^.*?\bplay\s+/i, '')
+  // 1) PLAY <something> — ONLY when it's a real play COMMAND (starts with play/put on),
+  // never just because the word "play" appears ("let's play", "I want to play games").
+  const playStrip = tl.replace(/^(?:(?:hey|yo|ok|okay|please|pls|plz|can you|could you|would you|will you|umm+|so|just|now)\s+)+/i, '').trim();
+  if (/^(?:play|put on|start playing|queue up|gimme)\s+.+/i.test(playStrip)
+      && !/\b(game|games|gaming|chess|play store|playlist setting|role[\s-]?play|play around)\b/i.test(tl)) {
+    let q = playStrip.replace(/^(?:play|put on|start playing|queue up|gimme)\s+/i, '')
       .replace(/\b(?:on|in|from|using)\s+youtube\b/ig, '')
       .replace(/\b(?:the\s+)?(?:song|video|music|track|audio)\b/ig, '')
       .replace(/\bfor me\b/ig, '').replace(/\bplease\b/ig, '').trim();
@@ -1303,8 +1360,30 @@ async function fastRoute(task) {
     return true;
   }
 
-  // 3) SEARCH / GOOGLE / LOOK UP / SEO → real search in the tab
-  const sm = t.match(/^(?:search(?: for| up)?|google|look up|find(?: me)?|seo(?: for| of| search)?)\s+(.+)/i);
+  // 1.2) INCOGNITO → open a site in N incognito tabs
+  if (/\bincognito\b|\bprivate (?:tab|window|mode)\b/i.test(tl)) {
+    let n = 1;
+    const nm = t.match(/\b(\d+)\s*(?:times|tabs?|windows?)\b/i) || t.match(/\bopen\s+(\d+)\b/i);
+    if (nm) n = Math.max(1, Math.min(parseInt(nm[1]) || 1, 20));
+    let url = '';
+    const dm = t.match(/\b([a-z0-9-]+\.[a-z]{2,}(?:\/\S*)?)\b/i);
+    if (dm) url = 'https://' + dm[1].replace(/^https?:\/\//, '');
+    else { const qm = t.match(/(?:search|of|for|open|visit)\s+(.+?)\s+(?:in|on)\s+(?:incognito|private)/i); if (qm) url = 'https://www.google.com/search?q=' + encodeURIComponent(qm[1].trim()); }
+    if (!url) url = state.facts.website || state.lastUrl || 'https://www.google.com';
+    await openIncognito(url, n); return true;
+  }
+
+  // 1.5) FILL FORM / APPLICATION → fill correct values into correct fields
+  if (/\bfill\b/i.test(tl) && /\b(form|application|this|details|info|out|signup|sign[\s-]?up|profile|fields?)\b/i.test(tl)) {
+    await fillFormSmart(); return true;
+  }
+
+  // 2.5) RESEARCH / LOOK UP / FIND OUT → answer in the BACKGROUND (no browser takeover)
+  const rm = t.match(/^(?:research|look up|find out(?:\s+about)?|tell me about|what(?:'?s| is)?(?: the)? latest (?:on|about|in)?)\s+(.+)/i);
+  if (rm) { await researchQuiet(rm[1].trim()); return true; }
+
+  // 3) SEARCH / GOOGLE → browser search (user explicitly asked to search/google)
+  const sm = t.match(/^(?:search(?: for| up)?|google|seo(?: for| of| search)?)\s+(.+)/i);
   if (sm && !/\bon (?:this|the) (?:page|site)\b/i.test(tl)) {
     const q = sm[1].trim();
     const card = addStepCard('Searching: ' + q);
@@ -1314,6 +1393,14 @@ async function fastRoute(task) {
     addMsg('ai', 'Here are the results for **' + q + '**. Want me to open or summarize any of them?');
     return true;
   }
+
+  // FINAL GUARD: if there's no clear command/action intent, just CHAT — never let the
+  // action planner invent random steps (this is what caused "plays on every reply").
+  const hasActionIntent =
+    /\b(open|go to|visit|search|google|look up|research|find|email|mail|send|dm|message|msg|text|click|type|fill|submit|scroll|read|summari[sz]e|audit|competitor|bio|repo|github|download|navigate|post|log ?in|sign ?in|apply|incognito|tab|history|browsing|visited)\b/i.test(tl)
+    || /[\w.+-]+@[\w-]+\.\w+/.test(t)
+    || /\b[a-z0-9-]+\.(com|org|net|io|in|dev|co|app|ai|xyz|me)\b/i.test(tl);
+  if (!hasActionIntent) { await answerConversation(t); return true; }
 
   return false;
 }

@@ -52,14 +52,16 @@ function route(task) {
     || /\b(review|analyz[es]?|improve|check|fix)\b[\s\S]*\b(site|website|page|web)\b/i.test(tl);
   if ((rankingQ && (aboutSite || /\bmy\b/i.test(tl))) || (auditQ && aboutSite)) return { route: 'audit' };
 
-  // 1) PLAY
-  if (/\bplay\b/.test(tl) && !/\bplaylist\b|\bplay (?:store|games?)\b|how (?:do|to)/.test(tl)) {
-    let q = t.replace(/^.*?\bplay\s+/i, '')
-      .replace(/\b(?:on|in|from|using)\s+youtube\b/ig, '')
-      .replace(/\b(?:the\s+)?(?:song|video|music|track|audio)\b/ig, '')
-      .replace(/\bfor me\b/ig, '').replace(/\bplease\b/ig, '').trim();
-    if (q) return { route: 'play', query: q };
-  }
+  // 1) PLAY — only a real play COMMAND (starts with play/put on after polite prefix)
+  const playStrip = tl.replace(/^(?:(?:hey|yo|ok|okay|please|pls|plz|can you|could you|would you|will you|umm+|so|just|now)\s+)+/i, '').trim();
+  if (/^(?:play|put on|start playing|queue up|gimme)\s+.+/i.test(playStrip)
+      && !/\b(game|games|gaming|chess|play store|playlist setting|role[\s-]?play|play around)\b/i.test(tl)) return { route: 'play' };
+
+  // 1.2) INCOGNITO
+  if (/\bincognito\b|\bprivate (?:tab|window|mode)\b/i.test(tl)) return { route: 'incognito' };
+
+  // 1.5) FILL FORM
+  if (/\bfill\b/i.test(tl) && /\b(form|application|this|details|info|out|signup|sign[\s-]?up|profile|fields?)\b/i.test(tl)) return { route: 'fill' };
 
   // 2) EMAIL — requires real send intent (verb + mail), not just the word "email"
   const emailSend =
@@ -70,9 +72,19 @@ function route(task) {
   const emailBlock = /\bon (?:this|the) (?:page|site|tab)\b|\b(?:find|check|read|open|search)\b[\s\S]{0,20}\b(?:e?mail|inbox)\b|\bmy inbox\b/i.test(tl);
   if (emailSend && !emailBlock) return { route: 'email' };
 
-  // 3) SEARCH / SEO
-  const sm = t.match(/^(?:search(?: for| up)?|google|look up|find(?: me)?|seo(?: for| of| search)?)\s+(.+)/i);
+  // 2.5) RESEARCH (background)
+  if (/^(?:research|look up|find out(?:\s+about)?|tell me about|what(?:'?s| is)?(?: the)? latest (?:on|about|in)?)\s+(.+)/i.test(t)) return { route: 'research' };
+
+  // 3) SEARCH / GOOGLE (browser)
+  const sm = t.match(/^(?:search(?: for| up)?|google|seo(?: for| of| search)?)\s+(.+)/i);
   if (sm && !/\bon (?:this|the) (?:page|site)\b/i.test(tl)) return { route: 'search', query: sm[1].trim() };
+
+  // FINAL GUARD: no action intent → chat
+  const hasActionIntent =
+    /\b(open|go to|visit|search|google|look up|research|find|email|mail|send|dm|message|msg|text|click|type|fill|submit|scroll|read|summari[sz]e|audit|competitor|bio|repo|github|download|navigate|post|log ?in|sign ?in|apply|incognito|tab|history|browsing|visited)\b/i.test(tl)
+    || /[\w.+-]+@[\w-]+\.\w+/.test(t)
+    || /\b[a-z0-9-]+\.(com|org|net|io|in|dev|co|app|ai|xyz|me)\b/i.test(tl);
+  if (!hasActionIntent) return { route: 'chat' };
 
   return { route: 'planner' };
 }
@@ -86,8 +98,8 @@ const cases = [
   // NOT play
   ['display my history', 'planner'],
   ['open play store', 'planner'],
-  ['how do i play chess', 'planner'],
-  ['make a playlist', 'planner'],
+  ['how do i play chess', 'chat'],
+  ['make a playlist', 'chat'],
   // EMAIL
   ['email john@x.com that i will be late', 'email'],
   ['write a mail to my boss about leave', 'email'],
@@ -101,9 +113,9 @@ const cases = [
   // SEARCH / SEO
   ['search for best headphones', 'search'],
   ['google python tutorials', 'search'],
-  ['look up the weather in mumbai', 'search'],
+  ['look up the weather in mumbai', 'research'],
   ['seo for coffee shops', 'search'],
-  ['find me cheap flights', 'search'],
+  ['find me cheap flights', 'planner'],
   // NOT search (page-scoped → planner/read)
   ['find the contact email on this page', 'contacts'],
   ['summarize this page', 'planner'],
@@ -176,6 +188,26 @@ const cases = [
   ['create a repo called test on github', 'github'],
   ['delete file readme.md in repo test', 'github'],
   ['connect github', 'github'],
+  // PLAY over-trigger fixes — these must NOT play
+  ["let's play a game", 'chat'],
+  ['i want to play games later', 'chat'],
+  ['that was a good play', 'chat'],
+  ['yeah cool thanks', 'chat'],
+  ['hmm interesting', 'chat'],
+  // PLAY should still work as a command
+  ['can you play shape of you', 'play'],
+  ['put on some lofi', 'play'],
+  // INCOGNITO
+  ['open example.com in incognito 10 times', 'incognito'],
+  ['visit google.com in incognito', 'incognito'],
+  // FILL FORM
+  ['fill this form', 'fill'],
+  ['fill out the application', 'fill'],
+  // RESEARCH (background) vs SEARCH (browser)
+  ['research the best crm tools', 'research'],
+  ['find out about quantum computing', 'research'],
+  ['tell me about the eiffel tower', 'research'],
+  ['google best crm tools', 'search'],
 ];
 
 let pass = 0, fail = 0;

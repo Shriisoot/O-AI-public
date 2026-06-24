@@ -23,6 +23,7 @@ chrome.contextMenus && chrome.contextMenus.onClicked.addListener((info) => {
 
 // ── Track the active tab so the panel can show "Controlling: <tab>" ──
 let controlledTabId = null;
+let _incogWin = null; // reused incognito window for multi-tab opens
 
 async function getActiveTab() {
   const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
@@ -121,6 +122,44 @@ function _pageFillLogin(args) {
   const pwField = document.querySelector('input[type="password"]');
   if (pwField) { try { pwField.focus(); pwField.scrollIntoView({ block: 'center' }); } catch (e) {} }
   return { ok: true, filledId, hasPassword: !!pwField };
+}
+
+// Fill a form INTELLIGENTLY: match each field to the right value by its label/type,
+// fill ONLY what we actually know, never invent, never touch secrets, never overwrite.
+function _pageSmartFill(data) {
+  function labelOf(el) {
+    let l = el.getAttribute('aria-label') || el.placeholder || '';
+    if (!l && el.id) { try { const le = document.querySelector('label[for="' + (window.CSS && CSS.escape ? CSS.escape(el.id) : el.id) + '"]'); if (le) l = le.innerText; } catch (e) {} }
+    if (!l) { const p = el.closest && el.closest('label'); if (p) l = p.innerText; }
+    if (!l) l = (el.name || '') + ' ' + (el.id || '') + ' ' + (el.getAttribute('autocomplete') || '');
+    return (l || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  }
+  function setVal(el, val) {
+    const proto = el.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
+    const setter = Object.getOwnPropertyDescriptor(proto, 'value').set;
+    el.focus(); try { setter.call(el, val); } catch (e) { el.value = val; }
+    el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  const fields = [...document.querySelectorAll('input, textarea')];
+  const filled = []; let hitSecret = false;
+  for (const el of fields) {
+    const type = (el.type || '').toLowerCase();
+    if (['hidden', 'submit', 'button', 'file', 'checkbox', 'radio', 'image', 'reset', 'range', 'color'].includes(type)) continue;
+    const idn = ((el.name || '') + ' ' + (el.id || '') + ' ' + (el.getAttribute('autocomplete') || '')).toLowerCase();
+    if (type === 'password' || /pass|pwd|otp|cvv|cvc|card|ssn|secret|security code/.test(idn)) { hitSecret = true; continue; }
+    if (el.value && el.value.trim()) continue; // never overwrite what the user already typed
+    const lbl = labelOf(el);
+    let val = '';
+    if (type === 'email' || /e-?mail/.test(lbl) || /email/.test(idn)) val = data.email;
+    else if (/first[\s_]*name|given[\s_]*name|\bfname\b|\bfirst\b/.test(lbl + ' ' + idn)) val = data.firstName;
+    else if (/last[\s_]*name|sur[\s_]*name|family[\s_]*name|\blname\b|\blast\b/.test(lbl + ' ' + idn)) val = data.lastName;
+    else if (/full[\s_]*name|your name|^name$|\bname\b/.test(lbl) || /(^|[\s_])name([\s_]|$)/.test(idn)) val = data.fullName;
+    else if (type === 'tel' || /phone|mobile|cell|contact number|whatsapp/.test(lbl + ' ' + idn)) val = data.phone;
+    else if (type === 'url' || /website|portfolio|url|\bsite\b|linkedin|github/.test(lbl + ' ' + idn)) val = data.website;
+    else if (/city|town/.test(lbl + ' ' + idn)) val = data.city;
+    if (val) { setVal(el, val); filled.push((lbl || type).slice(0, 30)); }
+  }
+  return { ok: true, filled, hitSecret };
 }
 
 // Read a page's form fields (labels + types) so the agent can help set up a profile.
@@ -353,6 +392,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           sendResponse(r ? { ok: true, form: r } : { ok: false, error: 'No form found' });
           break;
         }
+        case 'SMART_FILL': {
+          const tab = await getActiveTab();
+          const r = await runInTab(tab.id, _pageSmartFill, [msg.data || {}]);
+          sendResponse(r || { ok: false, error: 'No result' });
+          break;
+        }
         case 'READ_PAGE': {
           const tab = await getActiveTab();
           if (!tab) { sendResponse({ ok: false, error: 'No active tab' }); break; }
@@ -459,6 +504,18 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           const tab = await getActiveTab();
           if (tab) chrome.tabs.sendMessage(tab.id, { type: 'OAI_BADGE', on: !!msg.on, text: msg.text }).catch(() => {});
           sendResponse({ ok: true });
+          break;
+        }
+        case 'OPEN_INCOGNITO': {
+          const url = msg.url || 'https://www.google.com';
+          try {
+            if (_incogWin) {
+              try { await chrome.tabs.create({ windowId: _incogWin, url }); sendResponse({ ok: true }); break; }
+              catch (e) { _incogWin = null; } // window was closed — make a new one
+            }
+            const w = await chrome.windows.create({ incognito: true, url });
+            _incogWin = w.id; sendResponse({ ok: true });
+          } catch (e) { sendResponse({ ok: false, error: e.message }); }
           break;
         }
         default:

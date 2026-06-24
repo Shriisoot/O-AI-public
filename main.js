@@ -997,6 +997,21 @@ function startOaiBridge() {
       return;
     }
 
+    // Background web search for the extension — so it can research WITHOUT
+    // taking over the user's browser tab.
+    if (req.method === 'POST' && url === '/search') {
+      let body = '';
+      req.on('data', c => { body += c; if (body.length > 1e6) req.destroy(); });
+      req.on('end', async () => {
+        try {
+          const d = JSON.parse(body || '{}');
+          const r = await runWebSearch(d.query || '', d.maxPages || 4);
+          sendJson(res, 200, r);
+        } catch (err) { sendJson(res, 500, { ok:false, error: err.message }); }
+      });
+      return;
+    }
+
     // Send a real email through the app's configured SMTP account.
     // The extension only calls this AFTER the user clicks "Send" on a drafted email.
     if (req.method === 'POST' && url === '/email') {
@@ -1472,7 +1487,7 @@ ipcMain.handle('ai-teach-call', async(_, { provider, apiKey, systemPrompt, userM
 });
 
 // Real-time web search: search engines + fetch top pages → return distilled text
-ipcMain.handle('web-search', async(_, { query, maxPages }) => {
+async function runWebSearch(query, maxPages) {
   maxPages = maxPages || 4;
   const engines = [
     q => `https://duckduckgo.com/html/?q=${encodeURIComponent(q)}&kl=us-en`,
@@ -1498,7 +1513,8 @@ ipcMain.handle('web-search', async(_, { query, maxPages }) => {
     if (r.status === 'fulfilled' && r.value.text.length > 200) out.push(r.value);
   }
   return { ok: out.length > 0, results: out, query };
-});
+}
+ipcMain.handle('web-search', async(_, { query, maxPages }) => runWebSearch(query, maxPages));
 ipcMain.handle('deep-analyse', async(_,{query}) => {
   try {
     const results = await deepWebAnalysis(query, d => mainWindow?.webContents.send('web-analysis-progress', d));
