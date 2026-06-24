@@ -24,12 +24,14 @@ const state = {
   history: [],
   busy: false,
   userProfile: null,   // { summary, interests, music, categories, askedFacts, updated }
-  convo: []            // running chat history for follow-ups
+  facts: {},           // durable facts: website, name, email, instagram, phone, notes[]
+  lastUrl: '',         // most recently mentioned URL (for "visit it")
+  convo: []            // running chat history for context + reference resolution
 };
 
 // ───────────────────────── Settings persistence ─────────────────────────
 async function loadSettings() {
-  const s = await chrome.storage.local.get(['bridgeUrl', 'provider', 'apiKey', 'allowHistory', 'allowProfile', 'allowLearn', 'fastMode', 'autopilot', 'voiceOut', 'userProfile']);
+  const s = await chrome.storage.local.get(['bridgeUrl', 'provider', 'apiKey', 'allowHistory', 'allowProfile', 'allowLearn', 'fastMode', 'autopilot', 'voiceOut', 'userProfile', 'memFacts', 'memConvo', 'memLastUrl']);
   if (s.bridgeUrl) state.bridgeUrl = s.bridgeUrl;
   state.provider = s.provider || '';
   state.apiKey = s.apiKey || '';
@@ -40,6 +42,9 @@ async function loadSettings() {
   state.autopilot = !!s.autopilot;
   state.voiceOut = !!s.voiceOut;
   state.userProfile = s.userProfile || null;
+  state.facts = s.memFacts || {};
+  state.convo = s.memConvo || [];
+  state.lastUrl = s.memLastUrl || '';
   $('set-bridge').value = state.bridgeUrl;
   $('set-provider').value = state.provider;
   $('set-key').value = state.apiKey;
@@ -123,6 +128,54 @@ async function deepReadPage() {
   try { const r = await bg({ type: 'DEEP_READ' }); return (r && r.ok) ? r.page : null; } catch (e) { return null; }
 }
 
+// ═══════════════════════════════════════════════════════════════════
+// MEMORY — remember facts the user states + recent conversation, so
+// references like "visit it" / "open my site" resolve correctly.
+// ═══════════════════════════════════════════════════════════════════
+function normalizeUrl(u) {
+  u = (u || '').trim().replace(/^["'<(]+|["'>).,]+$/g, '');
+  if (!u) return '';
+  if (!/^https?:\/\//i.test(u)) u = 'https://' + u.replace(/^\/+/, '');
+  return u;
+}
+function persistMemory() {
+  chrome.storage.local.set({ memFacts: state.facts, memConvo: state.convo.slice(-24), memLastUrl: state.lastUrl });
+}
+// Pull durable facts out of a message. Returns the NEW captures (for acknowledgement).
+function captureMemory(task) {
+  const t = task; const got = {};
+  let m = t.match(/\bmy\s+(?:website|site|web\s?site|portfolio|blog|domain|page)\s*(?:is|=|:|->)?\s*((?:https?:\/\/)?[a-z0-9][a-z0-9.-]*\.[a-z]{2,}(?:\/\S*)?)/i)
+       || t.match(/\b(?:website|site|domain)\s*(?:is|=|:)\s*((?:https?:\/\/)?[a-z0-9][a-z0-9.-]*\.[a-z]{2,}\S*)/i);
+  if (m) { state.facts.website = normalizeUrl(m[1]); got.website = state.facts.website; }
+  m = t.match(/\bmy\s+name\s*(?:is|=|:)?\s*([a-z][a-z .'-]{1,40}?)(?=[,.!?]|$)/i); if (m) { state.facts.name = m[1].trim(); got.name = state.facts.name; }
+  m = t.match(/\bmy\s+(?:email|gmail|e-?mail)\s*(?:is|=|:)?\s*([\w.+-]+@[\w-]+\.[\w.-]+)/i); if (m) { state.facts.email = m[1].trim(); got.email = state.facts.email; }
+  m = t.match(/\bmy\s+(?:insta(?:gram)?|ig)\s*(?:handle|username)?\s*(?:is|=|:)?\s*@?([a-z0-9_.]{2,30})/i); if (m) { state.facts.instagram = m[1].replace(/^@/, ''); got.instagram = state.facts.instagram; }
+  m = t.match(/\bmy\s+(?:phone|number|mobile|contact)\s*(?:is|=|:)?\s*(\+?[\d][\d ()-]{6,})/i); if (m) { state.facts.phone = m[1].trim(); got.phone = state.facts.phone; }
+  m = t.match(/\b(?:remember|note)\s+(?:that\s+)?(.+)/i); if (m) { state.facts.notes = state.facts.notes || []; const n = m[1].trim(); if (!state.facts.notes.includes(n)) state.facts.notes.unshift(n); state.facts.notes = state.facts.notes.slice(0, 20); got.note = n; }
+  // Track any URL/domain mentioned so "visit it" works even without "my website"
+  const um = t.match(/\b((?:https?:\/\/)?(?:www\.)?[a-z0-9][a-z0-9-]*\.(?:com|net|org|io|dev|me|co|ai|in|app|xyz|tech|site|online|info|biz|store|blog|shop)(?:\/\S*)?)\b/i);
+  if (um) { state.lastUrl = normalizeUrl(um[1]); }
+  else if (got.website) { state.lastUrl = state.facts.website; }
+  persistMemory();
+  return got;
+}
+function factsBlock() {
+  const f = state.facts || {}; const lines = [];
+  if (f.website) lines.push('website = ' + f.website);
+  if (f.name) lines.push('name = ' + f.name);
+  if (f.email) lines.push('email = ' + f.email);
+  if (f.instagram) lines.push('instagram = @' + f.instagram);
+  if (f.phone) lines.push('phone = ' + f.phone);
+  if (f.notes && f.notes.length) lines.push('notes: ' + f.notes.slice(0, 8).join('; '));
+  if (state.lastUrl && state.lastUrl !== f.website) lines.push('last URL mentioned = ' + state.lastUrl);
+  return lines.length ? ('REMEMBERED FACTS ABOUT THE USER (use these to resolve "it/my site/my email"):\n' + lines.join('\n')) : '';
+}
+function recentConvoBlock() {
+  if (!state.convo || state.convo.length < 2) return '';
+  return 'RECENT CONVERSATION (resolve "it/that/there/him" from this):\n' +
+    state.convo.slice(-8).map(c => (c.role === 'user' ? 'User: ' : 'O-AI: ') + (c.text || '').slice(0, 160)).join('\n');
+}
+
 // ───────────────────────── Message rendering ─────────────────────────
 function clearWelcome() { const w = document.querySelector('.welcome'); if (w) w.remove(); }
 function scrollDown() { const m = $('messages'); m.scrollTop = m.scrollHeight; }
@@ -134,6 +187,8 @@ function addMsg(role, text) {
   d.innerHTML = '<div class="av">' + (role === 'usr' ? 'You' : 'O') + '</div><div class="bubble"></div>';
   d.querySelector('.bubble').textContent = text;
   $('messages').appendChild(d); scrollDown();
+  // Record the turn in conversation memory (skip transient typing/system lines)
+  try { state.convo.push({ role: role === 'usr' ? 'user' : 'ai', text: String(text) }); if (state.convo.length > 24) state.convo = state.convo.slice(-24); persistMemory(); } catch (e) {}
   if (role !== 'usr') speak(text);
   return d.querySelector('.bubble');
 }
@@ -347,6 +402,9 @@ async function gatherContext(task) {
     const h = await getHistory(30);
     if (h.length) parts.push('RECENT BROWSING HISTORY:\n' + h.slice(0, 25).map(x => '• ' + (x.title || x.url) + ' — ' + x.url).join('\n'));
   }
+  // Always include remembered facts + recent conversation so references resolve
+  const fb = factsBlock(); if (fb) parts.push(fb);
+  const cb = recentConvoBlock(); if (cb) parts.push(cb);
   return parts.join('\n\n');
 }
 
@@ -957,9 +1015,11 @@ function isSmalltalk(t) {
 // Answer conversationally from the model itself — never search the web for this.
 async function answerConversation(task) {
   showTyping();
-  const ctx = (state.userProfile && state.userProfile.summary) ? ('\nAbout the user: ' + state.userProfile.summary.slice(0, 200)) : '';
+  let ctx = (state.userProfile && state.userProfile.summary) ? ('\nAbout the user: ' + state.userProfile.summary.slice(0, 200)) : '';
+  const fb = factsBlock(); if (fb) ctx += '\n' + fb;
+  const cb = recentConvoBlock(); if (cb) ctx += '\n\n' + cb;
   const res = await callModel([
-    { role: 'system', content: 'You are O-AI, a warm, sharp browser assistant created by Sankalp Kulkarni (a local AI, not Claude/GPT). Reply naturally and briefly like a friendly human — NO web search, NO JSON, no "let me look that up". If greeted, greet back warmly. If asked what you can do, mention you can: play music, send Gmail, DM on Instagram, read & summarize any page, pull real contacts off a site, audit a website / explain ranking, find competitors, change your IG bio, and run on autopilot while they\'re away.' + ctx },
+    { role: 'system', content: 'You are O-AI, a warm, sharp browser assistant created by Sankalp Kulkarni (a local AI, not Claude/GPT). Reply naturally and briefly like a friendly human — NO web search, NO JSON, no "let me look that up". Use the remembered facts and recent conversation to understand what the user means (e.g. resolve "it", "my site", "him"). If greeted, greet back warmly. If asked what you can do, mention you can: play music, send Gmail, DM on Instagram, read & summarize any page, pull real contacts off a site, audit a website / explain ranking, find competitors, change your IG bio, and run on autopilot while they\'re away.' + ctx },
     { role: 'user', content: task }
   ], 350);
   hideTyping();
@@ -973,6 +1033,30 @@ async function fastRoute(task) {
 
   // 0) SMALLTALK / GREETING / "who are you" → answer directly, never search.
   if (isSmalltalk(t)) { await answerConversation(t); return true; }
+
+  // 0-mem-a) RECALL → "what's my website/email/name?" → answer from memory, no search.
+  const recallM = tl.match(/\bwhat(?:'?s| is| was)?\s+my\s+(website|site|email|gmail|name|instagram|insta|ig|phone|number)\b/);
+  if (recallM) {
+    const f = state.facts || {}; const k = recallM[1];
+    const val = /web|site/.test(k) ? f.website : /mail/.test(k) ? f.email : /name/.test(k) ? f.name : /insta|ig/.test(k) ? (f.instagram && '@' + f.instagram) : /phone|number/.test(k) ? f.phone : '';
+    addMsg('ai', val ? ('Your ' + k.replace(/site|web/, 'website') + ' is ' + val + '.') : ('You haven\'t told me your ' + k + ' yet — tell me once (e.g. "my website is example.com") and I\'ll remember it.'));
+    return true;
+  }
+
+  // 0-mem-b) REFERENCE RESOLUTION → "visit it / open my site / go there" → use remembered URL.
+  const refVisit = /^(?:visit|open|go to|go|launch|navigate to|take me to|show me|pull up|bring up)\s+(?:it|that|this|there|the (?:site|website|page|link)|my (?:site|website|web\s?site|portfolio|page|blog))\s*$/i.test(t);
+  if (refVisit) {
+    const url = state.facts.website || state.lastUrl;
+    if (url) {
+      const card = addStepCard('Opening ' + url + '…');
+      await bg({ type: 'NAVIGATE', url });
+      card.ok('Opened ' + url);
+      addMsg('ai', 'Opened ' + url + ' for you. 👍');
+    } else {
+      addMsg('ai', 'I don\'t know which site you mean yet. Tell me once — e.g. "my website is example.com" — and then "visit it" will work every time.');
+    }
+    return true;
+  }
 
   // 0a) INSTAGRAM DM → message someone (by display name or @handle), or your top chat.
   // Don't hijack email: skip if the task is clearly email-ish (@address or the word mail/email).
@@ -1040,7 +1124,7 @@ async function fastRoute(task) {
   const emailBlock = /\bon (?:this|the) (?:page|site|tab)\b|\b(?:find|check|read|open|search)\b[\s\S]{0,20}\b(?:e?mail|inbox)\b|\bmy inbox\b/i.test(tl);
   if (emailSend && !emailBlock) {
     let addr = (t.match(/[\w.+-]+@[\w-]+\.[\w.-]+/) || [])[0] || '';
-    if (!addr && /\b(?:to\s+)?(?:me|myself)\b/i.test(tl) && state.profileEmail) addr = state.profileEmail;
+    if (!addr && /\b(?:to\s+)?(?:me|myself)\b/i.test(tl)) addr = state.facts.email || state.profileEmail || '';
     await draftEmailFromTask(t, addr);
     return true;
   }
@@ -1066,6 +1150,23 @@ async function handleTask(task) {
   state.busy = true; $('send-btn').disabled = true;
   addMsg('usr', task);
   await refreshTab();
+
+  // Remember any facts the user just stated (website, name, email, etc.)
+  const captured = captureMemory(task);
+  // If the message is PURELY a statement of fact (no action), just acknowledge & remember it.
+  const isStatement = /^(?:my |remember|note that|fyi|just so you know|i am |i'?m |here'?s my )/i.test(task.trim())
+    && !/\b(visit|open|go to|play|email|mail|dm|message|send|search|google|audit|find|read|summari|change|update|set|edit)\b/i.test(task);
+  if (Object.keys(captured).length && isStatement) {
+    let bits = [];
+    if (captured.website) bits.push('your website is ' + captured.website);
+    if (captured.name) bits.push('your name is ' + captured.name);
+    if (captured.email) bits.push('your email is ' + captured.email);
+    if (captured.instagram) bits.push('your Instagram is @' + captured.instagram);
+    if (captured.phone) bits.push('your number');
+    if (captured.note) bits.push('"' + captured.note + '"');
+    addMsg('ai', 'Got it 👍 I\'ll remember ' + (bits.join(', ') || 'that') + '. Just say "visit it", "email me at it", etc. and I\'ll use it.');
+    state.busy = false; $('send-btn').disabled = false; return;
+  }
 
   // AFK detection: "I'm going afk / do this till I'm back" → unattended mode this session
   if (/\b(afk|brb|be right back|going (?:out|away|afk)|stepping away|i'?m (?:away|gone|leaving|heading out)|do (?:this|these|it|the rest)[^.]*\b(?:till|until|before) i('?m| am)? ?(?:back|return)|while i'?m (?:away|gone|out))\b/i.test(task)) {

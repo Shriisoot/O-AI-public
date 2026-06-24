@@ -15,6 +15,11 @@ function route(task) {
   const meta = /^(who are you|what are you|what can you do|what do you do|what (?:all )?can you help (?:me )?with|introduce yourself|what'?s your name|your name|are you (?:claude|gpt|chatgpt|ai))\??$/;
   if (greet.test(s) || meta.test(s)) return { route: 'chat' };
 
+  // 0-mem-a) RECALL
+  if (tl.match(/\bwhat(?:'?s| is| was)?\s+my\s+(website|site|email|gmail|name|instagram|insta|ig|phone|number)\b/)) return { route: 'recall' };
+  // 0-mem-b) REFERENCE RESOLUTION
+  if (/^(?:visit|open|go to|go|launch|navigate to|take me to|show me|pull up|bring up)\s+(?:it|that|this|there|the (?:site|website|page|link)|my (?:site|website|web\s?site|portfolio|page|blog))\s*$/i.test(t)) return { route: 'visit-mem' };
+
   // 0a) INSTAGRAM DM
   const igExplicit = /\binstagram\b|\binsta\b|\big\b/i.test(tl);
   const dmVerb = /^(?:dm|msg)\b/i.test(tl) || /\bdirect message\b/i.test(tl);
@@ -148,6 +153,15 @@ const cases = [
   ['how do i improve my seo', 'audit'],
   // greeting prefix to a command should NOT be smalltalk
   ['hey play despacito', 'play'],
+  // MEMORY: recall + reference resolution
+  ["what's my website", 'recall'],
+  ['what is my email', 'recall'],
+  ['visit it', 'visit-mem'],
+  ['open my website', 'visit-mem'],
+  ['go there', 'visit-mem'],
+  ['pull up my site', 'visit-mem'],
+  // a real URL is NOT a memory reference → planner/navigate
+  ['visit youtube.com', 'planner'],
 ];
 
 let pass = 0, fail = 0;
