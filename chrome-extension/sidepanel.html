@@ -42,6 +42,8 @@
 
   <!-- ── Quick actions ── -->
   <div id="quick-row">
+    <button class="chip" data-act="learn-me">🧠 Learn about me</button>
+    <button class="chip" data-act="music">🎵 My music taste</button>
     <button class="chip" data-q="Summarize this page for me">📄 Summarize page</button>
     <button class="chip" data-q="What can you tell me about my recent browsing?">🕑 My history</button>
     <button class="chip" data-q="What's on this tab right now?">👁️ Read tab</button>
@@ -103,6 +105,11 @@
       <div class="set-divider">Permissions</div>
       <label class="set-check"><input type="checkbox" id="set-history" checked> Let O-AI read my browsing history</label>
       <label class="set-check"><input type="checkbox" id="set-profile" checked> Let O-AI see my signed-in profile</label>
+      <label class="set-check"><input type="checkbox" id="set-learn" checked> Build a profile of me from my activity</label>
+
+      <div class="set-divider">⚡ Fast Mode (bypass step-by-step prompts)</div>
+      <label class="set-check"><input type="checkbox" id="set-fast"> Auto-run safe actions without asking each step</label>
+      <div class="set-help">Even with Fast Mode on, O-AI <b>always stops and asks you</b> before sending an email, entering a password, or anything it can't undo. It never types your passwords — you do that yourself.</div>
 
       <button id="settings-save" class="save-btn">Save</button>
     </div>

@@ -86,15 +86,56 @@ function _pageTypeText(args) {
   if (selector) field = document.querySelector(selector);
   if (!field) field = document.activeElement;
   if (!field || !('value' in field || field.isContentEditable)) {
-    field = document.querySelector('input[type="text"],input[type="search"],input:not([type]),textarea,[contenteditable="true"]');
+    field = document.querySelector('input[type="text"],input[type="search"],input[type="email"],input:not([type]),textarea,[contenteditable="true"]');
   }
   if (!field) return { ok: false, error: 'No input field found' };
+  // SAFETY: never type into a password / secret field. The user must do that themselves.
+  const ftype = (field.type || '').toLowerCase();
+  const fname = ((field.name || '') + ' ' + (field.id || '') + ' ' + (field.autocomplete || '')).toLowerCase();
+  if (ftype === 'password' || /pass|pwd|otp|cvv|card|secret/.test(fname)) {
+    return { ok: false, password: true, error: 'That is a password/secret field — O-AI will not type it. Please enter it yourself.' };
+  }
   field.focus();
   if (field.isContentEditable) { field.textContent = text; }
   else { field.value = text; }
   field.dispatchEvent(new Event('input', { bubbles: true }));
   field.dispatchEvent(new Event('change', { bubbles: true }));
   return { ok: true, typed: text.slice(0, 60) };
+}
+
+// Fill a login form's IDENTIFIER (email/username) only, then report whether a
+// password field exists so the agent can hand off to the user for the secret.
+function _pageFillLogin(args) {
+  const { identifier } = args;
+  const idField = document.querySelector(
+    'input[type="email"],input[autocomplete="username"],input[name*="email" i],input[name*="user" i],input[id*="email" i],input[id*="user" i],input[type="text"]'
+  );
+  let filledId = false;
+  if (idField && identifier) {
+    idField.focus();
+    idField.value = identifier;
+    idField.dispatchEvent(new Event('input', { bubbles: true }));
+    idField.dispatchEvent(new Event('change', { bubbles: true }));
+    filledId = true;
+  }
+  const pwField = document.querySelector('input[type="password"]');
+  if (pwField) { try { pwField.focus(); pwField.scrollIntoView({ block: 'center' }); } catch (e) {} }
+  return { ok: true, filledId, hasPassword: !!pwField };
+}
+
+// Read a page's form fields (labels + types) so the agent can help set up a profile.
+function _pageDetectForm() {
+  const fields = [];
+  document.querySelectorAll('input,select,textarea').forEach((el, i) => {
+    if (i > 60) return;
+    const type = (el.type || el.tagName || '').toLowerCase();
+    if (type === 'hidden') return;
+    let label = el.getAttribute('aria-label') || el.placeholder || el.name || el.id || '';
+    const lblEl = el.id ? document.querySelector('label[for="' + el.id + '"]') : null;
+    if (lblEl) label = lblEl.innerText || label;
+    fields.push({ label: (label || '').slice(0, 60).trim(), type, secret: (type === 'password') });
+  });
+  return { url: location.href, title: document.title, fields };
 }
 
 function _pageSubmit() {
@@ -140,6 +181,26 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         case 'GET_HISTORY': {
           const items = await chrome.history.search({ text: '', maxResults: msg.limit || 40, startTime: 0 });
           sendResponse({ ok: true, history: items.map(h => ({ title: h.title, url: h.url, visits: h.visitCount, last: h.lastVisitTime })) });
+          break;
+        }
+        case 'GET_HISTORY_DEEP': {
+          // Pull a large window of history for profiling (titles + urls + visit counts).
+          const days = msg.days || 120;
+          const start = Date.now() - days * 86400000;
+          const items = await chrome.history.search({ text: '', maxResults: msg.limit || 1500, startTime: start });
+          sendResponse({ ok: true, history: items.map(h => ({ title: h.title || '', url: h.url || '', visits: h.visitCount || 1, last: h.lastVisitTime || 0 })) });
+          break;
+        }
+        case 'FILL_LOGIN': {
+          const tab = await getActiveTab();
+          const r = await runInTab(tab.id, _pageFillLogin, [{ identifier: msg.identifier }]);
+          sendResponse(r || { ok: false, error: 'No result' });
+          break;
+        }
+        case 'DETECT_FORM': {
+          const tab = await getActiveTab();
+          const r = await runInTab(tab.id, _pageDetectForm);
+          sendResponse(r ? { ok: true, form: r } : { ok: false, error: 'No form found' });
           break;
         }
         case 'READ_PAGE': {

@@ -996,6 +996,45 @@ function startOaiBridge() {
       });
       return;
     }
+
+    // Send a real email through the app's configured SMTP account.
+    // The extension only calls this AFTER the user clicks "Send" on a drafted email.
+    if (req.method === 'POST' && url === '/email') {
+      let body = '';
+      req.on('data', c => { body += c; if (body.length > 1e6) req.destroy(); });
+      req.on('end', async () => {
+        try {
+          const d = JSON.parse(body || '{}');
+          const r = await sendEmailSmtp({ to: d.to, subject: d.subject, body: d.body });
+          sendJson(res, r.ok ? 200 : 400, r);
+        } catch (err) { sendJson(res, 500, { ok:false, error: err.message }); }
+      });
+      return;
+    }
+
+    // Shared user profile: the extension builds a rich profile from browser
+    // activity and stores it here so the desktop app and extension agree on
+    // "what O-AI knows about the user". Local-only.
+    if (req.method === 'GET' && url === '/profile') {
+      try { const s = readStore(); sendJson(res, 200, { ok:true, profile: s.userProfile || null }); }
+      catch (err) { sendJson(res, 500, { ok:false, error: err.message }); }
+      return;
+    }
+    if (req.method === 'POST' && url === '/profile') {
+      let body = '';
+      req.on('data', c => { body += c; if (body.length > 2e6) req.destroy(); });
+      req.on('end', () => {
+        try {
+          const incoming = JSON.parse(body || '{}');
+          const s = readStore();
+          s.userProfile = Object.assign({}, s.userProfile || {}, incoming.profile || {}, { updated: Date.now() });
+          writeStore(s);
+          sendJson(res, 200, { ok:true, profile: s.userProfile });
+        } catch (err) { sendJson(res, 500, { ok:false, error: err.message }); }
+      });
+      return;
+    }
+
     sendJson(res, 404, { ok:false, error:'Not found' });
   });
   oaiBridge.on('error', e => log('[bridge] ' + e.message + (e.code === 'EADDRINUSE' ? ' (another O-AI instance is already running the bridge)' : '')));
@@ -1452,7 +1491,7 @@ function getSmtpTransport() {
     return { ok:true, transporter, smtp };
   } catch (e) { return { ok:false, error: e.message }; }
 }
-ipcMain.handle('send-email', async (_, { to, subject, body }) => {
+async function sendEmailSmtp({ to, subject, body }) {
   if (!to) return { ok:false, error:'No recipient address given.' };
   const t = getSmtpTransport();
   if (!t.ok) return t;
@@ -1467,7 +1506,8 @@ ipcMain.handle('send-email', async (_, { to, subject, body }) => {
     log('[send-email] failed: ' + e.message);
     return { ok:false, error: e.message };
   }
-});
+}
+ipcMain.handle('send-email', async (_, args) => sendEmailSmtp(args || {}));
 ipcMain.handle('verify-smtp', async () => {
   const t = getSmtpTransport();
   if (!t.ok) return t;

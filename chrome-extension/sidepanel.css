@@ -113,6 +113,32 @@ body {
 .step-txt { flex: 1; color: var(--text2); }
 .step-card.ok .step-txt { color: var(--text); }
 
+/* Email draft card */
+.email-card { background: var(--bg2); border: 1px solid var(--border2); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+.email-card .ec-head { font-size: 11px; font-weight: 700; letter-spacing: .5px; color: var(--accent2); display: flex; align-items: center; gap: 6px; }
+.email-card label { font-size: 9.5px; color: var(--text3); font-weight: 600; letter-spacing: .3px; }
+.email-card input, .email-card textarea { width: 100%; background: var(--panel); border: 1px solid var(--border); border-radius: 7px; color: var(--text); font-size: 12px; padding: 7px 9px; outline: none; font-family: inherit; }
+.email-card input:focus, .email-card textarea:focus { border-color: var(--accent); }
+.email-card textarea { resize: vertical; min-height: 110px; line-height: 1.55; }
+.email-actions { display: flex; gap: 7px; margin-top: 3px; }
+.email-actions button { flex: 1; border: none; border-radius: 8px; padding: 9px; font-size: 12px; font-weight: 600; cursor: pointer; }
+.btn-send { background: linear-gradient(135deg, #7c3aed, #4f1d96); color: #fff; }
+.btn-send:disabled { opacity: .5; cursor: default; }
+.btn-cancel { background: var(--panel); color: var(--text2); border: 1px solid var(--border2) !important; }
+
+/* Inline confirm prompt (sensitive actions) */
+.confirm-card { background: rgba(251,191,36,.08); border: 1px solid rgba(251,191,36,.35); border-radius: 11px; padding: 11px 13px; display: flex; flex-direction: column; gap: 9px; }
+.confirm-card .cc-txt { font-size: 12px; color: var(--text); line-height: 1.5; }
+.confirm-card .cc-row { display: flex; gap: 7px; }
+.confirm-card button { flex: 1; border: none; border-radius: 8px; padding: 8px; font-size: 11.5px; font-weight: 600; cursor: pointer; }
+.cc-yes { background: var(--accent); color: #fff; }
+.cc-no { background: var(--panel); color: var(--text2); border: 1px solid var(--border2) !important; }
+
+/* Profile summary card */
+.profile-card { background: var(--bg2); border: 1px solid var(--border2); border-left: 3px solid var(--accent); border-radius: 10px; padding: 12px 14px; }
+.profile-card h4 { font-size: 12px; color: var(--accent2); margin-bottom: 7px; letter-spacing: .3px; }
+.profile-card .pc-body { font-size: 12px; line-height: 1.6; color: var(--text); white-space: pre-wrap; }
+
 .typing { display: flex; gap: 4px; padding: 10px 13px; }
 .typing span { width: 6px; height: 6px; border-radius: 50%; background: var(--text3); animation: blink 1.4s infinite; }
 .typing span:nth-child(2) { animation-delay: .2s; }

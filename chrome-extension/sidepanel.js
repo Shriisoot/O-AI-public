@@ -13,27 +13,35 @@ const state = {
   apiKey: '',
   allowHistory: true,
   allowProfile: true,
+  allowLearn: true,
+  fastMode: false,
   modelLoaded: false,
   tab: null,
   profileEmail: '',
   history: [],
   busy: false,
-  convo: []  // running chat history for follow-ups
+  userProfile: null,   // { summary, interests, music, categories, askedFacts, updated }
+  convo: []            // running chat history for follow-ups
 };
 
 // ───────────────────────── Settings persistence ─────────────────────────
 async function loadSettings() {
-  const s = await chrome.storage.local.get(['bridgeUrl', 'provider', 'apiKey', 'allowHistory', 'allowProfile']);
+  const s = await chrome.storage.local.get(['bridgeUrl', 'provider', 'apiKey', 'allowHistory', 'allowProfile', 'allowLearn', 'fastMode', 'userProfile']);
   if (s.bridgeUrl) state.bridgeUrl = s.bridgeUrl;
   state.provider = s.provider || '';
   state.apiKey = s.apiKey || '';
   state.allowHistory = s.allowHistory !== false;
   state.allowProfile = s.allowProfile !== false;
+  state.allowLearn = s.allowLearn !== false;
+  state.fastMode = !!s.fastMode;
+  state.userProfile = s.userProfile || null;
   $('set-bridge').value = state.bridgeUrl;
   $('set-provider').value = state.provider;
   $('set-key').value = state.apiKey;
   $('set-history').checked = state.allowHistory;
   $('set-profile').checked = state.allowProfile;
+  $('set-learn').checked = state.allowLearn;
+  $('set-fast').checked = state.fastMode;
 }
 async function saveSettings() {
   state.bridgeUrl = $('set-bridge').value.trim() || 'http://127.0.0.1:7421';
@@ -41,9 +49,12 @@ async function saveSettings() {
   state.apiKey = ($('set-key').value || '').replace(/[^\x21-\x7E]/g, '').trim(); // strip hidden chars
   state.allowHistory = $('set-history').checked;
   state.allowProfile = $('set-profile').checked;
+  state.allowLearn = $('set-learn').checked;
+  state.fastMode = $('set-fast').checked;
   await chrome.storage.local.set({
     bridgeUrl: state.bridgeUrl, provider: state.provider, apiKey: state.apiKey,
-    allowHistory: state.allowHistory, allowProfile: state.allowProfile
+    allowHistory: state.allowHistory, allowProfile: state.allowProfile,
+    allowLearn: state.allowLearn, fastMode: state.fastMode
   });
   $('settings-overlay').classList.add('hidden');
   connectBridge();
@@ -227,18 +238,24 @@ function buildSystemPrompt() {
     '• {"action":"new_tab","url":"https://..."}    — open a URL in a new tab',
     '• {"action":"search","query":"..."}            — Google search in the current tab',
     '• {"action":"click","target":"visible button or link text"}',
-    '• {"action":"type","text":"...","selector":"OPTIONAL css selector"} — type into a field',
+    '• {"action":"type","text":"...","selector":"OPTIONAL css selector"} — type into a NON-secret field',
     '• {"action":"submit"}                          — submit the focused form / press Enter',
     '• {"action":"scroll","direction":"down"|"up"}',
     '• {"action":"read","goal":"what to find or summarize from the page"} — read the page text, then answer the goal',
+    '• {"action":"email","to":"addr@x.com","subject":"...","body":"the FULL warm human email"} — draft an email for the user to review and send. Write a complete, natural, warm, well-structured message — never placeholders.',
+    '• {"action":"login","identifier":"the user\'s email/username"} — fill the login id on a sign-in page. You NEVER type the password; the user does that.',
+    '• {"action":"fill_profile"} — fill a sign-up / profile form with what is known about the user (stops at password fields).',
     '• {"action":"done","text":"friendly summary of what you did"}',
     '',
     'RULES:',
-    '1. If the user just asked a question and the answer is in CURRENT PAGE or HISTORY below, put it in "answer" — no steps needed.',
+    '1. If the user just asked a question and the answer is in CURRENT PAGE, HISTORY, or WHAT I KNOW ABOUT THE USER below, put it in "answer" — no steps needed.',
     '2. Use REAL urls only (https://...). Never placeholders like "the website" or "<url>".',
     '3. After a navigate/search, the next steps run on the new page.',
     '4. Keep steps minimal. End multi-step plans with a "done" step.',
-    '5. Never invent facts — only state what the page/history actually shows.'
+    '5. Never invent facts — only state what the page/history/profile actually shows.',
+    '6. NEVER try to type a password, OTP, card number, or any secret. For logins use the "login" action and let the user enter the secret. For sign-ups use "fill_profile".',
+    '7. To send a message to someone, ALWAYS use the "email" action so the user can review it before it sends — never claim you sent something you didn\'t.',
+    '8. Personalize using WHAT I KNOW ABOUT THE USER when it helps (tone, interests, their name/email).'
   ].join('\n');
 }
 
@@ -247,6 +264,14 @@ async function gatherContext(task) {
   const parts = [];
   if (state.tab) parts.push('CURRENT TAB:\nTitle: ' + (state.tab.title || '') + '\nURL: ' + (state.tab.url || ''));
   if (state.allowProfile && state.profileEmail) parts.push('SIGNED-IN PROFILE: ' + state.profileEmail);
+  // Inject what O-AI knows about the user so it can personalize everything
+  if (state.userProfile && (state.userProfile.summary || state.userProfile.askedFacts)) {
+    let p = 'WHAT I KNOW ABOUT THE USER:\n';
+    if (state.userProfile.summary) p += state.userProfile.summary + '\n';
+    if (state.userProfile.music && state.userProfile.music.topArtists && state.userProfile.music.topArtists.length) p += 'Music taste: ' + state.userProfile.music.topArtists.slice(0, 8).join(', ') + '\n';
+    if (state.userProfile.askedFacts) p += 'Known facts: ' + JSON.stringify(state.userProfile.askedFacts) + '\n';
+    parts.push(p.trim());
+  }
 
   const tl = task.toLowerCase();
   // Page content when the task is about "this page"
@@ -263,6 +288,192 @@ async function gatherContext(task) {
     if (h.length) parts.push('RECENT BROWSING HISTORY:\n' + h.slice(0, 25).map(x => '• ' + (x.title || x.url) + ' — ' + x.url).join('\n'));
   }
   return parts.join('\n\n');
+}
+
+// ═══════════════════════════════════════════════════════════════════
+// USER PROFILING — "know everything about the user" from their activity
+// ═══════════════════════════════════════════════════════════════════
+const MUSIC_HOSTS = /(?:music\.youtube|open\.spotify|spotify\.com|soundcloud|gaana|jiosaavn|wynk|hungama|deezer|music\.apple|audiomack|bandcamp|saavn)/i;
+const SONG_HINTS = /(official\s*(video|audio)|lyric|\bft\.?\b|\bfeat\.?\b|\(audio\)|\bremix\b|\bcover\b|music\s*video|\bMV\b|- topic|full song|\bsong\b|live performance|acoustic|slowed|reverb)/i;
+const NONMUSIC_HINTS = /(how to|tutorial|review|vlog|gameplay|walkthrough|podcast|episode|trailer|reaction|unboxing|\bnews\b|explained|documentary|interview|highlights|full match|recipe|workout|lecture|course)/i;
+
+function classifyMusic(history) {
+  const tracks = [];
+  const artistCount = {};
+  const platformCount = {};
+  for (const h of history) {
+    const title = (h.title || '').trim();
+    const url = h.url || '';
+    let isMusic = false, platform = '';
+    if (MUSIC_HOSTS.test(url)) { isMusic = true; platform = (url.match(MUSIC_HOSTS) || [''])[0]; }
+    else if (/youtube\.com\/watch|youtu\.be\//.test(url)) {
+      // YouTube: decide song vs video by title hints
+      if (SONG_HINTS.test(title) && !NONMUSIC_HINTS.test(title)) { isMusic = true; platform = 'youtube'; }
+    }
+    if (!isMusic) continue;
+    platformCount[platform] = (platformCount[platform] || 0) + 1;
+    // Clean the track title and guess artist (pattern "Artist - Track")
+    let clean = title.replace(/\s*[-–|(].*$/, '').trim() || title;
+    const dash = title.split(/\s+[-–]\s+/);
+    if (dash.length >= 2) { const artist = dash[0].replace(/\(.*?\)/g, '').trim(); if (artist && artist.length < 40) artistCount[artist] = (artistCount[artist] || 0) + (h.visits || 1); }
+    tracks.push({ title: title.slice(0, 90), visits: h.visits || 1, platform });
+  }
+  const topArtists = Object.entries(artistCount).sort((a, b) => b[1] - a[1]).slice(0, 12).map(x => x[0]);
+  return { tracks: tracks.slice(0, 60), topArtists, platformCount, count: tracks.length };
+}
+
+function categorizeHistory(history) {
+  const cats = {
+    'Video / YouTube': /youtube\.com|youtu\.be|netflix|primevideo|hotstar|twitch/i,
+    'Music': MUSIC_HOSTS,
+    'Social': /facebook|instagram|twitter|x\.com|reddit|tiktok|linkedin|snapchat|threads/i,
+    'Coding / Tech': /github|stackoverflow|gitlab|npmjs|dev\.to|medium|codepen|vercel|replit|huggingface/i,
+    'Shopping': /amazon|flipkart|ebay|myntra|aliexpress|etsy|meesho/i,
+    'News': /news|bbc|cnn|ndtv|nytimes|guardian|reuters|times of india/i,
+    'Learning': /wikipedia|coursera|udemy|khanacademy|w3schools|geeksforgeeks|brilliant/i,
+    'AI Tools': /chatgpt|claude\.ai|gemini|perplexity|midjourney|openai/i,
+    'Email / Work': /mail\.google|outlook|gmail|notion|slack|trello|asana|docs\.google/i,
+    'Gaming': /steampowered|epicgames|roblox|ign|chess\.com|miniclip/i
+  };
+  const counts = {}; const topByCat = {};
+  for (const h of history) {
+    for (const [name, rx] of Object.entries(cats)) {
+      if (rx.test(h.url || '')) {
+        counts[name] = (counts[name] || 0) + (h.visits || 1);
+        (topByCat[name] = topByCat[name] || []).push((h.title || h.url || '').slice(0, 60));
+        break;
+      }
+    }
+  }
+  return { counts, topByCat };
+}
+
+async function buildUserProfile(opts) {
+  opts = opts || {};
+  if (!state.allowLearn && !opts.force) { addMsg('ai', 'Profiling is turned off — enable it in Settings to let me learn about you.'); return; }
+  const card = addStepCard('Reading your browsing activity…');
+  const r = await bg({ type: 'GET_HISTORY_DEEP', days: 180, limit: 1500 });
+  const history = (r && r.ok) ? r.history : [];
+  if (!history.length) { card.fail('No history available (is history permission on?)'); return; }
+  card.ok('Read ' + history.length + ' history entries');
+
+  const music = classifyMusic(history);
+  const cat = categorizeHistory(history);
+  const topSites = {};
+  history.forEach(h => { try { const host = new URL(h.url).hostname.replace(/^www\./, ''); topSites[host] = (topSites[host] || 0) + (h.visits || 1); } catch (e) {} });
+  const topSitesList = Object.entries(topSites).sort((a, b) => b[1] - a[1]).slice(0, 20);
+
+  // Build a compact digest for the model
+  const digest = [
+    'TOP SITES (visits): ' + topSitesList.map(x => x[0] + '(' + x[1] + ')').join(', '),
+    'CATEGORY ACTIVITY: ' + Object.entries(cat.counts).sort((a, b) => b[1] - a[1]).map(x => x[0] + '=' + x[1]).join(', '),
+    'MUSIC: ' + music.count + ' music items. Top artists: ' + (music.topArtists.join(', ') || 'unknown') + '. Sample tracks: ' + music.tracks.slice(0, 18).map(t => t.title).join(' | '),
+    'PROFILE EMAIL: ' + (state.profileEmail || 'unknown'),
+    state.userProfile && state.userProfile.askedFacts ? 'KNOWN FACTS: ' + JSON.stringify(state.userProfile.askedFacts) : ''
+  ].filter(Boolean).join('\n');
+
+  const typing = addStepCard('Building your profile…');
+  const res = await callModel([
+    { role: 'system', content: 'You are O-AI building a private, local profile of YOUR OWN user from their browsing activity. Write a warm, insightful 2nd-person summary ("You seem to...") covering: their main interests, what they do (work/study), their music taste and listening vibe, content they watch, and daily habits. Be specific and use the data. 120-160 words. Then on a new line after "QUESTIONS:" list up to 3 short questions that would help you know them better (only if genuinely useful).' },
+    { role: 'user', content: 'Build my profile from this activity:\n\n' + digest }
+  ], 600);
+  typing.ok('Profile built');
+
+  if (!res.ok) { addMsg('ai', '⚠️ ' + res.error); return; }
+  let summary = res.text.trim(), questions = [];
+  const qm = summary.split(/QUESTIONS:/i);
+  if (qm.length > 1) { summary = qm[0].trim(); questions = qm[1].split('\n').map(s => s.replace(/^[\d.\-•\s]+/, '').trim()).filter(Boolean).slice(0, 3); }
+
+  state.userProfile = Object.assign({}, state.userProfile, {
+    summary, interests: Object.keys(cat.counts), music: { topArtists: music.topArtists, count: music.count, sampleTracks: music.tracks.slice(0, 25) },
+    categories: cat.counts, topSites: topSitesList, updated: Date.now()
+  });
+  await chrome.storage.local.set({ userProfile: state.userProfile });
+  // Share with the desktop app so its memory and the extension agree
+  try { await fetch(state.bridgeUrl + '/profile', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ profile: state.userProfile }) }); } catch (e) {}
+
+  renderProfileCard('🧠 Here\'s what I\'ve learned about you', summary);
+  if (questions.length) askProfileQuestions(questions);
+}
+
+async function analyzeMusicTaste() {
+  const card = addStepCard('Mining your music from history…');
+  const r = await bg({ type: 'GET_HISTORY_DEEP', days: 365, limit: 2000 });
+  const history = (r && r.ok) ? r.history : [];
+  const music = classifyMusic(history);
+  if (!music.count) { card.fail('I couldn\'t find music in your history yet. Play a few songs and try again.'); return; }
+  card.ok('Found ' + music.count + ' songs across your history');
+  const res = await callModel([
+    { role: 'system', content: 'You are O-AI analyzing the user\'s music taste. From the tracks and artists, infer genres, mood/vibe, languages, and what kind of listener they are. Be specific and fun but accurate. 90-130 words. Plain text.' },
+    { role: 'user', content: 'My top artists: ' + (music.topArtists.join(', ') || 'unknown') + '\nMy tracks:\n' + music.tracks.slice(0, 40).map(t => '• ' + t.title).join('\n') }
+  ], 450);
+  if (res.ok) {
+    renderProfileCard('🎵 Your music taste', res.text.trim());
+    state.userProfile = Object.assign({}, state.userProfile, { music: { topArtists: music.topArtists, count: music.count, sampleTracks: music.tracks.slice(0, 25), analysis: res.text.trim() }, updated: Date.now() });
+    await chrome.storage.local.set({ userProfile: state.userProfile });
+  } else addMsg('ai', '⚠️ ' + res.error);
+}
+
+function renderProfileCard(title, body) {
+  clearWelcome();
+  const d = document.createElement('div');
+  d.className = 'profile-card';
+  d.innerHTML = '<h4></h4><div class="pc-body"></div>';
+  d.querySelector('h4').textContent = title;
+  d.querySelector('.pc-body').textContent = body;
+  $('messages').appendChild(d); scrollDown();
+}
+
+function askProfileQuestions(questions) {
+  addMsg('ai', 'A few quick things would help me know you better:\n\n' + questions.map((q, i) => (i + 1) + '. ' + q).join('\n') + '\n\nJust type your answers and I\'ll remember them.');
+  state._pendingQuestions = questions;
+}
+
+// ── Confirm prompt for sensitive actions (returns a Promise<boolean>) ──
+function confirmAction(text) {
+  return new Promise((resolve) => {
+    clearWelcome();
+    const d = document.createElement('div');
+    d.className = 'confirm-card';
+    d.innerHTML = '<div class="cc-txt"></div><div class="cc-row"><button class="cc-yes">Yes, go ahead</button><button class="cc-no">No</button></div>';
+    d.querySelector('.cc-txt').textContent = text;
+    d.querySelector('.cc-yes').addEventListener('click', () => { d.remove(); resolve(true); });
+    d.querySelector('.cc-no').addEventListener('click', () => { d.remove(); resolve(false); });
+    $('messages').appendChild(d); scrollDown();
+  });
+}
+
+// ── Editable email draft card → sends via the desktop bridge on "Send" ──
+function renderEmailDraft(to, subject, body) {
+  clearWelcome();
+  const d = document.createElement('div');
+  d.className = 'email-card';
+  d.innerHTML =
+    '<div class="ec-head">✉️ Review &amp; send — I\'ll only send when you click Send</div>' +
+    '<label>To</label><input class="ec-to" />' +
+    '<label>Subject</label><input class="ec-subj" />' +
+    '<label>Message</label><textarea class="ec-body"></textarea>' +
+    '<div class="email-actions"><button class="btn-cancel">Cancel</button><button class="btn-send">Send email</button></div>' +
+    '<div class="ec-status" style="font-size:11px;color:var(--text3);"></div>';
+  d.querySelector('.ec-to').value = to || '';
+  d.querySelector('.ec-subj').value = subject || '';
+  d.querySelector('.ec-body').value = body || '';
+  const statusEl = d.querySelector('.ec-status');
+  d.querySelector('.btn-cancel').addEventListener('click', () => { d.remove(); addMsg('ai', 'Okay, I won\'t send it.'); });
+  d.querySelector('.btn-send').addEventListener('click', async () => {
+    const sendBtn = d.querySelector('.btn-send');
+    sendBtn.disabled = true; statusEl.textContent = 'Sending…';
+    try {
+      const r = await fetch(state.bridgeUrl + '/email', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ to: d.querySelector('.ec-to').value, subject: d.querySelector('.ec-subj').value, body: d.querySelector('.ec-body').value })
+      });
+      const j = await r.json();
+      if (j.ok) { statusEl.style.color = 'var(--green)'; statusEl.textContent = '✓ Sent to ' + d.querySelector('.ec-to').value; }
+      else { sendBtn.disabled = false; statusEl.style.color = 'var(--red)'; statusEl.textContent = '✕ ' + (j.error || 'Failed') + (/SMTP/i.test(j.error || '') ? ' — set up Email in the O-AI app first.' : ''); }
+    } catch (e) { sendBtn.disabled = false; statusEl.style.color = 'var(--red)'; statusEl.textContent = '✕ O-AI app offline — can\'t send. Start the desktop app.'; }
+  });
+  $('messages').appendChild(d); scrollDown();
 }
 
 // ───────────────────────── Execute one step ─────────────────────────
@@ -286,6 +497,38 @@ async function executeStep(step) {
     if (ans.ok) addMsg('ai', ans.text);
     return { ok: ans.ok, answer: ans.text };
   }
+  if (a === 'email') {
+    // Draft is shown for review; sending requires the user to click Send.
+    renderEmailDraft(step.to, step.subject, step.body);
+    return { ok: true, drafted: true };
+  }
+  if (a === 'login') {
+    // Fill the email/username, then STOP — the user enters the password.
+    const r = await bg({ type: 'FILL_LOGIN', identifier: step.identifier || state.profileEmail || '' });
+    if (r && r.hasPassword) {
+      addMsg('ai', '🔐 I\'ve filled in your ' + (r.filledId ? 'email/username' : 'login') + '. For your security I won\'t type your password — please enter it yourself (or let your password manager fill it), then tell me to continue.');
+    }
+    return { ok: !!(r && r.ok), loginPaused: !!(r && r.hasPassword) };
+  }
+  if (a === 'fill_profile' || a === 'setup_profile') {
+    // Read the form, fill non-secret fields from what we know, stop at passwords.
+    const f = await bg({ type: 'DETECT_FORM' });
+    if (!f || !f.ok) return { ok: false, error: 'No form found on this page' };
+    const known = (state.userProfile && state.userProfile.askedFacts) || {};
+    let filled = 0, hitSecret = false;
+    for (const field of f.form.fields) {
+      if (field.secret) { hitSecret = true; continue; }
+      const label = (field.label || '').toLowerCase();
+      let val = '';
+      if (/email/.test(label)) val = state.profileEmail || known.email || '';
+      else if (/name/.test(label)) val = known.name || '';
+      else if (/phone|mobile/.test(label)) val = known.phone || '';
+      else if (/city|location/.test(label)) val = known.city || '';
+      if (val) { const r = await bg({ type: 'TYPE', text: val, selector: 'input[name*="' + label.split(' ')[0] + '" i]' }); if (r && r.ok) filled++; }
+    }
+    if (hitSecret) addMsg('ai', '🔐 I filled what I could. There\'s a password field — please set that yourself.');
+    return { ok: true, filled };
+  }
   if (a === 'done') { return { ok: true, done: true, text: step.text }; }
   return { ok: false, error: 'Unknown action: ' + a };
 }
@@ -300,6 +543,9 @@ function stepLabel(step) {
   if (a === 'submit') return 'Submitting';
   if (a === 'scroll') return 'Scrolling ' + (step.direction || 'down');
   if (a === 'read') return 'Reading the page…';
+  if (a === 'email') return 'Drafting an email to ' + (step.to || '…');
+  if (a === 'login') return 'Filling your login (not the password)';
+  if (a === 'fill_profile' || a === 'setup_profile') return 'Filling the profile form';
   if (a === 'done') return step.text || 'Done';
   return a;
 }
@@ -332,9 +578,20 @@ async function handleTask(task) {
     const steps = plan.steps || [];
     if (!steps.length && plan.answer) { addMsg('ai', plan.answer); return; }
 
+    // ── Fast Mode gate ──
+    // When Fast Mode is OFF, ask once before running a plan that changes things
+    // (anything beyond read). Email/login keep their own review regardless.
+    const changesThings = steps.some(s => !['read', 'done'].includes((s.action || '').toLowerCase()));
+    if (!state.fastMode && changesThings && steps.length) {
+      const list = steps.map((s, i) => (i + 1) + '. ' + stepLabel(s)).join('\n');
+      const go = await confirmAction('Here\'s my plan — run it?\n\n' + list);
+      if (!go) { addMsg('ai', 'No problem, I\'ll hold off. (Tip: turn on Fast Mode in Settings to skip this.)'); return; }
+    }
+
     // Mark the controlled tab visually
     bg({ type: 'SET_BADGE', on: true, text: 'O-AI is working…' });
 
+    let paused = false;
     for (const step of steps) {
       const card = addStepCard(stepLabel(step));
       let r;
@@ -342,11 +599,13 @@ async function handleTask(task) {
       catch (e) { r = { ok: false, error: e.message }; }
 
       if (r && r.done) { card.ok(r.text || 'Done'); addMsg('ai', r.text || '✅ All done!'); break; }
+      if (r && r.drafted) { card.ok('Email drafted — review it above'); continue; }
+      if (r && r.loginPaused) { card.ok('Filled login — waiting for your password'); paused = true; break; }
       if (r && r.ok) card.ok();
       else {
         card.fail(stepLabel(step) + ' — ' + ((r && r.error) || 'failed'));
-        // one smart retry for click (page may not have been ready)
-        if ((step.action === 'click' || step.action === 'type') ) {
+        // one smart retry for click/type (page may not have been ready)
+        if ((step.action === 'click' || step.action === 'type')) {
           await wait(1200);
           const retry = await executeStep(step);
           if (retry && retry.ok) card.ok(stepLabel(step) + ' (recovered)');
@@ -356,7 +615,8 @@ async function handleTask(task) {
     }
 
     bg({ type: 'SET_BADGE', on: false });
-    if (!steps.some(s => (s.action || '') === 'done')) addMsg('ai', '✅ Done.');
+    const hasOwnClosing = steps.some(s => ['done', 'email'].includes((s.action || '').toLowerCase()));
+    if (!paused && !hasOwnClosing) addMsg('ai', '✅ Done.');
   } catch (err) {
     hideTyping(); addMsg('ai', '⚠️ ' + err.message);
     bg({ type: 'SET_BADGE', on: false });
@@ -365,12 +625,34 @@ async function handleTask(task) {
   }
 }
 
+// ── Save the user's answers to profile questions ──
+async function saveProfileAnswers(text) {
+  addMsg('usr', text);
+  const qs = state._pendingQuestions || [];
+  state._pendingQuestions = null;
+  showTyping();
+  const res = await callModel([
+    { role: 'system', content: 'Extract durable facts about the user from their answer. Return ONLY a JSON object of key:value pairs (keys like name, email, phone, city, job, hobby, etc.). No prose.' },
+    { role: 'user', content: 'Questions asked:\n' + qs.join('\n') + '\n\nUser answered: ' + text }
+  ], 300);
+  hideTyping();
+  let facts = {};
+  if (res.ok) { try { const m = res.text.match(/\{[\s\S]*\}/); if (m) facts = JSON.parse(m[0]); } catch (e) {} }
+  state.userProfile = state.userProfile || {};
+  state.userProfile.askedFacts = Object.assign({}, state.userProfile.askedFacts, facts);
+  state.userProfile.updated = Date.now();
+  await chrome.storage.local.set({ userProfile: state.userProfile });
+  try { await fetch(state.bridgeUrl + '/profile', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ profile: state.userProfile }) }); } catch (e) {}
+  addMsg('ai', 'Got it — I\'ll remember that. ' + (Object.keys(facts).length ? '(' + Object.keys(facts).join(', ') + ')' : ''));
+}
+
 // ───────────────────────── Events ─────────────────────────
 function send() {
   const inp = $('task-inp');
   const t = inp.value.trim();
   if (!t || state.busy) return;
   inp.value = ''; inp.style.height = 'auto';
+  if (state._pendingQuestions && state._pendingQuestions.length) { saveProfileAnswers(t); return; }
   handleTask(t);
 }
 
@@ -378,9 +660,12 @@ $('send-btn').addEventListener('click', send);
 $('task-inp').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } });
 $('task-inp').addEventListener('input', function () { this.style.height = 'auto'; this.style.height = Math.min(this.scrollHeight, 100) + 'px'; });
 
-document.querySelectorAll('.chip').forEach(c => c.addEventListener('click', () => {
+document.querySelectorAll('.chip').forEach(c => c.addEventListener('click', async () => {
   if (state.busy) return;
-  handleTask(c.dataset.q);
+  const act = c.dataset.act;
+  if (act === 'learn-me') { state.busy = true; $('send-btn').disabled = true; try { await buildUserProfile({ force: true }); } finally { state.busy = false; $('send-btn').disabled = false; } return; }
+  if (act === 'music') { state.busy = true; $('send-btn').disabled = true; try { await analyzeMusicTaste(); } finally { state.busy = false; $('send-btn').disabled = false; } return; }
+  if (c.dataset.q) handleTask(c.dataset.q);
 }));
 
 $('settings-btn').addEventListener('click', () => $('settings-overlay').classList.remove('hidden'));
@@ -402,5 +687,11 @@ chrome.runtime.onMessage.addListener((msg) => {
   await connectBridge();
   await refreshTab();
   await refreshProfile();
+  // Merge any profile the desktop app already has (so app + extension agree)
+  try {
+    const r = await fetch(state.bridgeUrl + '/profile');
+    const j = await r.json();
+    if (j && j.ok && j.profile) state.userProfile = Object.assign({}, j.profile, state.userProfile);
+  } catch (e) {}
   setInterval(connectBridge, 8000); // keep the connection status fresh
 })();
