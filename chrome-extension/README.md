@@ -17,6 +17,14 @@ Built by **Sankalp Kulkarni** and the O-AI team.
 - 🕑 **Reads your history** — "what have I been browsing", "open my most-visited site".
 - 👤 **Knows your profile** — sees the Google account you're signed into.
 - 🦾 **Acts for you** — navigate, Google search, click links/buttons by their text, fill fields, submit forms, scroll.
+- 📨 **Sends real email via Gmail** — drafts a warm human email, then automates Gmail's compose + Send (no SMTP setup needed). "Send (SMTP)" is there too if you configured it in the app.
+- 🎵 **Plays music** — "play <song>" navigates YouTube and clicks the first result so it actually plays.
+- 📇 **Extracts real contacts** — "give me all contacts on this site" scans the whole DOM (text + mailto/tel/social links). Returns only real data, or honestly says there are none.
+- 🧠 **Knows your taste** — "recommend songs based on my music taste" uses your real listening profile, not generic guesses.
+- 💬 **Instagram DMs / profile setup** — best-effort automation on your logged-in sessions.
+- 🛫 **Autopilot / AFK mode** — say "I'm going AFK, do X" (or toggle it in Settings) and it runs unattended. Irreversible sends still get a 6-second cancel countdown.
+- ⤢ **Full-browser mode** — the ⤢ button opens the same UI as a full tab.
+- 🔒 **Identity-locked** — can't be jailbroken into another identity, and never types your passwords.
 - ☁️ **Optional fallback AI** — if the desktop app is offline, you can add a Grok / Claude / OpenAI / Gemini key in Settings.
 
 ---

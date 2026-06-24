@@ -156,6 +156,58 @@ function _pageScroll(direction) {
   return { ok: true, scrollY: window.scrollY };
 }
 
+// Deep-read the WHOLE page (not just the viewport): clean text, headings, links.
+function _pageDeepRead() {
+  let text = '';
+  if (document.body) {
+    const clone = document.body.cloneNode(true);
+    clone.querySelectorAll('script,style,noscript,svg').forEach(e => e.remove());
+    text = (clone.innerText || '').replace(/\n{3,}/g, '\n\n').trim();
+  }
+  const headings = [...document.querySelectorAll('h1,h2,h3')].map(h => (h.innerText || '').trim()).filter(Boolean).slice(0, 50);
+  const links = [...document.querySelectorAll('a[href]')].map(a => ({ t: (a.innerText || '').trim().slice(0, 70), h: a.href })).filter(l => l.t).slice(0, 100);
+  return { title: document.title, url: location.href, headings, links, text: text.slice(0, 30000), length: text.length };
+}
+
+// Extract REAL contacts from the entire DOM — never invented. Emails/phones/socials.
+function _pageExtractContacts() {
+  const emails = new Set(), phones = new Set(), socials = new Set();
+  // mailto: / tel: links are the highest-confidence source
+  document.querySelectorAll('a[href^="mailto:"]').forEach(a => { const e = decodeURIComponent(a.getAttribute('href').replace(/^mailto:/i, '').split('?')[0]).trim(); if (/@/.test(e)) emails.add(e); });
+  document.querySelectorAll('a[href^="tel:"]').forEach(a => { const p = a.getAttribute('href').replace(/^tel:/i, '').trim(); if (p.replace(/\D/g, '').length >= 7) phones.add(p); });
+  // Text scan
+  const text = (document.body ? document.body.innerText : '') + ' ' + [...document.querySelectorAll('[content],[data-email]')].map(e => e.getAttribute('content') || e.getAttribute('data-email') || '').join(' ');
+  (text.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g) || []).forEach(e => emails.add(e));
+  // Conservative phone patterns (avoid matching random number runs)
+  (text.match(/\+\d[\d\s().-]{8,}\d/g) || []).forEach(p => { if (p.replace(/\D/g, '').length >= 9 && p.replace(/\D/g, '').length <= 15) phones.add(p.trim()); });
+  (text.match(/\(?\d{3}\)?[\s.-]\d{3}[\s.-]\d{4}/g) || []).forEach(p => phones.add(p.trim()));
+  // Social profile links
+  document.querySelectorAll('a[href]').forEach(a => { const h = a.href; if (/(?:instagram|twitter|x|facebook|linkedin|youtube|github|t\.me|wa\.me|whatsapp|tiktok)\.com?\//i.test(h)) socials.add(h.split('?')[0]); });
+  return { url: location.href, title: document.title, emails: [...emails].slice(0, 60), phones: [...phones].slice(0, 40), socials: [...socials].slice(0, 50) };
+}
+
+// Click Gmail's Send button on an open compose window (real send, no SMTP).
+function _pageGmailClickSend() {
+  const btn = document.querySelector('[aria-label^="Send"][role="button"], div[role="button"][data-tooltip^="Send"], div[role="button"][aria-label*="Send"]');
+  if (btn) { btn.click(); return { ok: true, via: 'button' }; }
+  const body = document.querySelector('div[aria-label="Message Body"], div[role="textbox"][aria-label*="Message"]');
+  if (body) { body.focus(); body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, ctrlKey: true, bubbles: true })); return { ok: true, via: 'ctrl-enter' }; }
+  return { ok: false, error: 'Gmail Send button not found (is the compose window open?)' };
+}
+
+// Type into an Instagram / chat message box and send it (Enter). Best-effort.
+function _pageChatTypeSend(args) {
+  const box = document.querySelector('div[role="textbox"][contenteditable="true"], textarea[placeholder*="Message" i], div[aria-label*="Message" i][contenteditable="true"]');
+  if (!box) return { ok: false, error: 'No message box found — open the chat with the person first.' };
+  box.focus();
+  const text = args.text || '';
+  if (box.tagName === 'TEXTAREA') { box.value = text; box.dispatchEvent(new Event('input', { bubbles: true })); }
+  else { document.execCommand && document.execCommand('insertText', false, text); if (!box.innerText) box.textContent = text; box.dispatchEvent(new Event('input', { bubbles: true })); }
+  // Press Enter to send
+  setTimeout(() => { box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true })); box.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true })); }, 120);
+  return { ok: true, typed: text.slice(0, 60) };
+}
+
 // Click the first real video on a YouTube results page (actually plays the song).
 function _pageClickFirstVideo() {
   const sels = ['a#video-title', 'a#video-title-link', 'ytd-video-renderer a#thumbnail', 'ytd-rich-item-renderer a#thumbnail', 'a.ytd-video-renderer'];
@@ -268,6 +320,30 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         case 'CLICK_FIRST_VIDEO': {
           const tab = await getActiveTab();
           const r = await runInTab(tab.id, _pageClickFirstVideo);
+          sendResponse(r || { ok: false, error: 'No result' });
+          break;
+        }
+        case 'DEEP_READ': {
+          const tab = await getActiveTab();
+          const r = await runInTab(tab.id, _pageDeepRead);
+          sendResponse(r ? { ok: true, page: r } : { ok: false, error: 'Could not read page' });
+          break;
+        }
+        case 'EXTRACT_CONTACTS': {
+          const tab = await getActiveTab();
+          const r = await runInTab(tab.id, _pageExtractContacts);
+          sendResponse(r ? { ok: true, contacts: r } : { ok: false, error: 'Could not scan page' });
+          break;
+        }
+        case 'GMAIL_SEND_CLICK': {
+          const tab = await getActiveTab();
+          const r = await runInTab(tab.id, _pageGmailClickSend);
+          sendResponse(r || { ok: false, error: 'No result' });
+          break;
+        }
+        case 'CHAT_TYPE_SEND': {
+          const tab = await getActiveTab();
+          const r = await runInTab(tab.id, _pageChatTypeSend, [{ text: msg.text }]);
           sendResponse(r || { ok: false, error: 'No result' });
           break;
         }

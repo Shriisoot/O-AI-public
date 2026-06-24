@@ -9,6 +9,17 @@ function route(task) {
   const t = task.trim();
   const tl = t.toLowerCase();
 
+  // 0a) INSTAGRAM DM
+  if ((/\binstagram\b|\binsta\b|\big\b/i.test(tl) && /\b(dm|message|msg|text|send)\b/i.test(tl))
+      || /^dm\s+@?\w/i.test(tl)) return { route: 'instagram' };
+  // 0b) CONTACTS
+  if (/\b(contacts?|emails?|phone numbers?|phone no|reach (?:them|him|her|out))\b/i.test(tl)
+      && /\b(all|every|list|find|get|extract|scrape|give|show|grab|fetch)\b/i.test(tl)) return { route: 'contacts' };
+  // 0c) MUSIC RECOMMENDATIONS
+  if (/\b(recommend|suggest|suggestions?|what should i (?:listen|hear)|any (?:song|music))\b/i.test(tl)
+      && /\b(song|songs|music|track|artist|listen|playlist|tune)\b/i.test(tl)) return { route: 'music' };
+  if (/\b(as per|based on|according to|from) my music taste\b/i.test(tl)) return { route: 'music' };
+
   // 1) PLAY
   if (/\bplay\b/.test(tl) && !/\bplaylist\b|\bplay (?:store|games?)\b|how (?:do|to)/.test(tl)) {
     let q = t.replace(/^.*?\bplay\s+/i, '')
@@ -62,9 +73,24 @@ const cases = [
   ['seo for coffee shops', 'search'],
   ['find me cheap flights', 'search'],
   // NOT search (page-scoped → planner/read)
-  ['find the contact email on this page', 'planner'],
+  ['find the contact email on this page', 'contacts'],
   ['summarize this page', 'planner'],
   ['what is on this tab', 'planner'],
+  // INSTAGRAM
+  ['dm @john_doe saying hey', 'instagram'],
+  ['message someone on instagram', 'instagram'],
+  ['send a msg to @sara on insta', 'instagram'],
+  // CONTACTS
+  ['give me all the contacts on this website', 'contacts'],
+  ['extract all emails from this page', 'contacts'],
+  ['list every phone number here', 'contacts'],
+  // MUSIC RECOMMENDATIONS
+  ['recommend me some songs', 'music'],
+  ['suggest music based on my taste', 'music'],
+  ['what should i listen to', 'music'],
+  ['give me song suggestions as per my music taste', 'music'],
+  // NOT music-rec (this is a play command)
+  ['play despacito', 'play'],
 ];
 
 let pass = 0, fail = 0;

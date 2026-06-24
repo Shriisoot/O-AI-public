@@ -27,7 +27,10 @@
         <div class="brand-sub" id="conn-status"><span class="dot off"></span> connecting…</div>
       </div>
     </div>
-    <button id="settings-btn" class="icon-btn" title="Settings">⚙️</button>
+    <div style="display:flex;gap:2px;">
+      <button id="expand-btn" class="icon-btn" title="Open in full browser tab">⤢</button>
+      <button id="settings-btn" class="icon-btn" title="Settings">⚙️</button>
+    </div>
   </header>
 
   <!-- ── Controlled-tab banner (like Claude: shows which tab is in control) ── -->
@@ -110,6 +113,9 @@
       <div class="set-divider">⚡ Fast Mode (bypass step-by-step prompts)</div>
       <label class="set-check"><input type="checkbox" id="set-fast"> Auto-run safe actions without asking each step</label>
       <div class="set-help">Even with Fast Mode on, O-AI <b>always stops and asks you</b> before sending an email, entering a password, or anything it can't undo. It never types your passwords — you do that yourself.</div>
+
+      <label class="set-check" style="margin-top:12px;"><input type="checkbox" id="set-autopilot"> 🛫 Autopilot — work unattended while I'm AFK</label>
+      <div class="set-help">Runs everything without prompts. Sends (email/DM) still show a <b>6-second "Cancel" countdown</b> so a wrong recipient can be caught — then they go automatically. You can also just tell O-AI "I'm going AFK, do X" to switch this on for one session.</div>
 
       <button id="settings-save" class="save-btn">Save</button>
     </div>
