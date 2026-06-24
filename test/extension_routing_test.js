@@ -10,8 +10,11 @@ function route(task) {
   const tl = t.toLowerCase();
 
   // 0a) INSTAGRAM DM
-  if ((/\binstagram\b|\binsta\b|\big\b/i.test(tl) && /\b(dm|message|msg|text|send)\b/i.test(tl))
-      || /^dm\s+@?\w/i.test(tl)) return { route: 'instagram' };
+  const igExplicit = /\binstagram\b|\binsta\b|\big\b/i.test(tl);
+  const dmVerb = /^(?:dm|msg)\b/i.test(tl) || /\bdirect message\b/i.test(tl);
+  const looseMsg = /^(?:message|text|msg|dm)\s+[@a-z0-9]/i.test(tl) || /\bmessage the (?:one|person|guy|girl)\b/i.test(tl);
+  const emailish = /\b(?:e?mail|gmail)\b/i.test(tl) || /[\w.+-]+@[\w-]+\.\w+/.test(t);
+  if ((igExplicit && /\b(dm|message|msg|text|send)\b/i.test(tl)) || dmVerb || (looseMsg && !emailish)) return { route: 'instagram' };
   // 0b) CONTACTS
   if (/\b(contacts?|emails?|phone numbers?|phone no|reach (?:them|him|her|out))\b/i.test(tl)
       && /\b(all|every|list|find|get|extract|scrape|give|show|grab|fetch)\b/i.test(tl)) return { route: 'contacts' };
@@ -80,6 +83,14 @@ const cases = [
   ['dm @john_doe saying hey', 'instagram'],
   ['message someone on instagram', 'instagram'],
   ['send a msg to @sara on insta', 'instagram'],
+  ['message muhammad saying hi', 'instagram'],          // display name, no @, no "instagram"
+  ['msg muhammad i will be there at 5', 'instagram'],
+  ['text sara hey', 'instagram'],
+  ['message the one i talk to most', 'instagram'],
+  // NOT instagram (email wins)
+  ['email john@x.com that i will be late', 'email'],
+  ['send an email to sara', 'email'],
+  ['write a mail to muhammad', 'email'],
   // CONTACTS
   ['give me all the contacts on this website', 'contacts'],
   ['extract all emails from this page', 'contacts'],

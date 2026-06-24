@@ -541,7 +541,13 @@ async function executeStep(step) {
     return { ok: ans.ok, answer: ans.text };
   }
   if (a === 'extract_contacts') { await extractContactsTask(); return { ok: true }; }
-  if (a === 'dm' || a === 'instagram_dm') { await instagramDM((step.handle ? '@' + step.handle + ' ' : '') + 'saying ' + (step.text || step.message || '')); return { ok: true }; }
+  if (a === 'dm' || a === 'instagram_dm') {
+    const nm = (step.handle || step.name || step.to || '').replace(/^@/, '');
+    const tx = step.text || step.message || '';
+    if (tx) await igSendTo({ name: nm, topMost: !nm, message: tx });
+    else { state._pendingDm = { name: nm, topMost: !nm }; addMsg('ai', 'What should I say to ' + (nm || 'them') + '?'); }
+    return { ok: true };
+  }
   if (a === 'play' || a === 'play_youtube') {
     await playYoutube(step.query || step.song || step.text || '');
     return { ok: true, played: true };
@@ -610,7 +616,7 @@ function stepLabel(step) {
   if (a === 'play' || a === 'play_youtube') return 'Playing "' + (step.query || step.song || '') + '" on YouTube';
   if (a === 'research') return 'Researching: ' + (step.query || step.topic || '');
   if (a === 'extract_contacts') return 'Scanning the page for contacts';
-  if (a === 'dm' || a === 'instagram_dm') return 'Messaging @' + (step.handle || '') + ' on Instagram';
+  if (a === 'dm' || a === 'instagram_dm') return 'Messaging ' + (step.handle || step.name || step.to || 'your top chat') + ' on Instagram';
   if (a === 'email') return 'Drafting an email to ' + (step.to || '…');
   if (a === 'login') return 'Filling your login (not the password)';
   if (a === 'fill_profile' || a === 'setup_profile') return 'Filling the profile form';
@@ -698,29 +704,84 @@ async function recommendMusic(task) {
   return true;
 }
 
-// Best-effort Instagram DM via the user's logged-in session.
+// Parse "who" + "what" out of a DM request, accepting a DISPLAY NAME (not just @handle).
+function parseDmRequest(task) {
+  let message = '';
+  // message after a connector word
+  const mm = task.match(/(?:saying|that says|tell(?:ing)?(?:\s+(?:him|her|them))?(?:\s+that)?|message[: ]|msg[: ]|:)\s+["']?(.+?)["']?\s*$/i);
+  if (mm) message = mm[1].trim();
+
+  // "the one/person I talk to most", "my top chat" → no name, use top thread
+  const topMost = /\b(?:one|person|guy|girl|friend)\b[^.]*\b(?:i\s+)?(?:talk|chat|message|dm)\b[^.]*\bmost\b/i.test(task)
+    || /\b(?:my\s+)?(?:top|most[\s-]?(?:recent|active|talked))\b[^.]*\b(?:dm|chat|conversation)\b/i.test(task)
+    || /\btalk\s+to\s+(?:the\s+)?most\b/i.test(task);
+
+  let name = (task.match(/@([a-zA-Z0-9_.]+)/) || [])[1] || '';
+  if (!name && !topMost) {
+    // strip the leading verb, then take the words before any connector as the name
+    let rest = task.replace(/^.*?\b(?:dm|message|msg|text|send (?:a |an )?(?:message|msg|dm|text)?\s*(?:to)?)\s+/i, '');
+    rest = rest.replace(/\s+(?:on\s+(?:insta|instagram|ig))\b.*$/i, '');
+    const cut = rest.split(/\s+(?:saying|that says|that|tell(?:ing)?|:)\s+/i)[0];
+    // if there was no connector and no explicit message yet, the rest after the first 1-3 words is the message
+    if (!message && cut === rest) {
+      const toks = rest.trim().split(/\s+/);
+      // heuristic: first token (or two if they look like a name) = recipient; rest = message
+      name = toks.slice(0, 1).join(' ').replace(/[^a-zA-Z0-9_. ]/g, '').trim();
+      message = toks.slice(1).join(' ').trim();
+    } else {
+      name = cut.replace(/[^a-zA-Z0-9_. ]/g, '').trim();
+    }
+  }
+  // clean filler words sometimes captured as a name
+  if (/^(?:him|her|them|someone|somebody|a friend|my friend)$/i.test(name)) name = '';
+  return { name, message, topMost };
+}
+
+// Message someone on Instagram BY NAME (display name works) via the DM inbox.
 async function instagramDM(task) {
-  const handle = (task.match(/@([a-zA-Z0-9_.]+)/) || [])[1] || (task.match(/\b(?:to|dm|message|msg|text)\s+([a-zA-Z0-9_.]{2,30})\b/i) || [])[1] || '';
-  let message = (task.match(/(?:saying|message[: ]|msg[: ]|that says|tell(?:ing)?(?:\s+(?:him|her|them))?(?:\s+that)?|:)\s+["']?(.+?)["']?\s*$/i) || [])[1] || '';
-  if (!handle) { addMsg('ai', 'Who on Instagram? Give me their @username — e.g. "dm @username saying hey, long time!".'); return true; }
-  if (!message) { addMsg('ai', 'What should I say to @' + handle + '? Try: "dm @' + handle + ' saying <your message>".'); return true; }
+  const { name, message, topMost } = parseDmRequest(task);
+  let msgText = message;
+  if (!msgText) {
+    // Asking WHAT to say is fine (it's content, not command syntax). Remember who, so the
+    // user can just reply with the message and we'll send it.
+    state._pendingDm = { name, topMost };
+    addMsg('ai', 'Sure — what should I say to ' + (name || 'them') + '? Just type the message.');
+    return true;
+  }
+  return igSendTo({ name, topMost, message: msgText });
+}
 
-  const card = addStepCard('Opening @' + handle + ' on Instagram…');
+// Open the right DM thread (by name or top chat) and send the message.
+async function igSendTo({ name, topMost, message }) {
+  const who = name || (topMost ? 'your top chat' : 'them');
+  const card = addStepCard('Opening your Instagram DMs…');
   await bg({ type: 'SET_BADGE', on: true, text: 'O-AI is messaging on Instagram…' });
-  await bg({ type: 'NAVIGATE', url: 'https://www.instagram.com/' + handle + '/' });
-  await wait(3800); card.ok('Opened @' + handle);
-  const mc = addStepCard('Opening the chat…');
-  const clickR = await bg({ type: 'CLICK', target: 'Message' });
-  await wait(3000);
-  mc[(clickR && clickR.ok) ? 'ok' : 'fail']((clickR && clickR.ok) ? 'Chat opened' : 'Couldn\'t find the Message button (make sure you\'re logged into Instagram)');
+  await bg({ type: 'NAVIGATE', url: 'https://www.instagram.com/direct/inbox/' });
+  await wait(4000);
+  card.ok('Opened your DMs');
 
-  const go = await confirmSend('Send this Instagram DM to @' + handle + ':\n\n"' + message + '"');
+  const oc = addStepCard('Finding your chat with ' + who + '…');
+  let thread = await bg({ type: 'IG_OPEN_THREAD', name: topMost ? '' : name });
+  if (!thread || !thread.ok) {
+    oc.fail('Couldn\'t find that chat');
+    await bg({ type: 'SET_BADGE', on: false });
+    if (thread && thread.available && thread.available.length) {
+      addMsg('ai', 'I don\'t see a chat with "' + name + '" in your DMs. The people you have open chats with are:\n' + thread.available.map(n => '• ' + n).join('\n') + '\n\nTell me which one (the display name is fine).');
+    } else {
+      addMsg('ai', 'I opened your Instagram DMs but couldn\'t read your conversation list — make sure you\'re logged into Instagram in this Chrome profile, then try again.');
+    }
+    return true;
+  }
+  oc.ok('Opened chat with ' + (thread.opened || who));
+  await wait(1500);
+
+  const go = await confirmSend('Send this to ' + (thread.opened || who) + ' on Instagram:\n\n"' + message + '"');
   if (!go) { addMsg('ai', 'Okay, I won\'t send it.'); await bg({ type: 'SET_BADGE', on: false }); return true; }
   const sc = addStepCard('Typing & sending…');
   const r = await bg({ type: 'CHAT_TYPE_SEND', text: message });
   await bg({ type: 'SET_BADGE', on: false });
-  if (r && r.ok) { sc.ok('✓ Sent to @' + handle); addMsg('ai', 'Sent your message to @' + handle + ' on Instagram. ✅'); }
-  else { sc.fail(r && r.error || 'Could not send'); addMsg('ai', 'I opened @' + handle + '\'s chat but couldn\'t auto-type — Instagram\'s editor can be finicky. The chat is open for you to send it.'); }
+  if (r && r.ok) { sc.ok('✓ Sent to ' + (thread.opened || who)); addMsg('ai', 'Sent your message to ' + (thread.opened || who) + ' on Instagram. ✅'); }
+  else { sc.fail(r && r.error || 'Could not send'); addMsg('ai', 'The chat with ' + (thread.opened || who) + ' is open, but Instagram\'s editor blocked auto-typing this time — your message box is ready for you.'); }
   return true;
 }
 
@@ -766,9 +827,13 @@ async function fastRoute(task) {
   const t = task.trim();
   const tl = t.toLowerCase();
 
-  // 0a) INSTAGRAM DM → message someone on Instagram
-  if ((/\binstagram\b|\binsta\b|\big\b/i.test(tl) && /\b(dm|message|msg|text|send)\b/i.test(tl))
-      || /^dm\s+@?\w/i.test(tl)) {
+  // 0a) INSTAGRAM DM → message someone (by display name or @handle), or your top chat.
+  // Don't hijack email: skip if the task is clearly email-ish (@address or the word mail/email).
+  const igExplicit = /\binstagram\b|\binsta\b|\big\b/i.test(tl);
+  const dmVerb = /^(?:dm|msg)\b/i.test(tl) || /\bdirect message\b/i.test(tl);
+  const looseMsg = /^(?:message|text|msg|dm)\s+[@a-z0-9]/i.test(tl) || /\bmessage the (?:one|person|guy|girl)\b/i.test(tl);
+  const emailish = /\b(?:e?mail|gmail)\b/i.test(tl) || /[\w.+-]+@[\w-]+\.\w+/.test(t);
+  if ((igExplicit && /\b(dm|message|msg|text|send)\b/i.test(tl)) || dmVerb || (looseMsg && !emailish)) {
     await instagramDM(t); return true;
   }
 
@@ -943,6 +1008,14 @@ function send() {
   if (!t || state.busy) return;
   inp.value = ''; inp.style.height = 'auto';
   if (state._pendingQuestions && state._pendingQuestions.length) { saveProfileAnswers(t); return; }
+  // If O-AI asked "what should I say to X?", treat this reply as the DM message.
+  if (state._pendingDm) {
+    const pd = state._pendingDm; state._pendingDm = null;
+    addMsg('usr', t);
+    state.busy = true; $('send-btn').disabled = true;
+    igSendTo({ name: pd.name, topMost: pd.topMost, message: t }).finally(() => { state.busy = false; $('send-btn').disabled = false; });
+    return;
+  }
   handleTask(t);
 }
 

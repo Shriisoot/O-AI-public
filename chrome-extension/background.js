@@ -195,6 +195,34 @@ function _pageGmailClickSend() {
   return { ok: false, error: 'Gmail Send button not found (is the compose window open?)' };
 }
 
+// Open an Instagram DM thread by display name (or the top/most-recent chat).
+// Works on the Instagram inbox page; matches the name the user actually sees.
+function _pageIgOpenThread(name) {
+  const threads = [...document.querySelectorAll('a[href^="/direct/t/"]')];
+  const list = threads.length ? threads : [...document.querySelectorAll('div[role="listitem"]')];
+  if (!list.length) return { ok: false, error: 'No conversations visible yet (still loading or not logged in)' };
+  // No name → the top conversation (Instagram lists most-recent first)
+  if (!name) {
+    const el = list[0];
+    const target = el.closest('a,div[role="button"],div[role="listitem"]') || el;
+    target.click();
+    const label = (el.innerText || '').split('\n')[0] || 'your top chat';
+    return { ok: true, opened: label.slice(0, 40) };
+  }
+  const n = name.toLowerCase().trim();
+  // Exact-ish first, then contains
+  let target = list.find(el => ((el.innerText || '').split('\n')[0] || '').toLowerCase().trim() === n)
+            || list.find(el => (el.innerText || '').toLowerCase().includes(n));
+  if (target) {
+    const click = target.closest('a,div[role="button"],div[role="listitem"]') || target;
+    click.click();
+    return { ok: true, opened: name };
+  }
+  // List who IS there so the agent can be honest / pick the closest
+  const names = list.slice(0, 12).map(el => ((el.innerText || '').split('\n')[0] || '').trim()).filter(Boolean);
+  return { ok: false, notFound: true, available: names, error: 'No chat named "' + name + '" in your DM list' };
+}
+
 // Type into an Instagram / chat message box and send it (Enter). Best-effort.
 function _pageChatTypeSend(args) {
   const box = document.querySelector('div[role="textbox"][contenteditable="true"], textarea[placeholder*="Message" i], div[aria-label*="Message" i][contenteditable="true"]');
@@ -344,6 +372,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         case 'CHAT_TYPE_SEND': {
           const tab = await getActiveTab();
           const r = await runInTab(tab.id, _pageChatTypeSend, [{ text: msg.text }]);
+          sendResponse(r || { ok: false, error: 'No result' });
+          break;
+        }
+        case 'IG_OPEN_THREAD': {
+          const tab = await getActiveTab();
+          const r = await runInTab(tab.id, _pageIgOpenThread, [msg.name || '']);
           sendResponse(r || { ok: false, error: 'No result' });
           break;
         }
