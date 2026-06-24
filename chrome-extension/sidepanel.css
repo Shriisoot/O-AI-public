@@ -48,8 +48,15 @@ body {
 /* ── Controlled-tab banner ── */
 #control-bar {
   display: flex; align-items: center; gap: 9px;
-  padding: 9px 14px; background: var(--accent-soft);
-  border-bottom: 1px solid var(--border); flex-shrink: 0;
+  margin: 9px 12px; padding: 9px 12px;
+  background: linear-gradient(180deg, var(--accent-soft), rgba(124,58,237,.05));
+  border: 1.5px solid var(--accent); border-radius: 11px;
+  box-shadow: 0 0 0 3px rgba(124,58,237,.10), 0 4px 14px rgba(124,58,237,.12);
+  flex-shrink: 0; position: relative; overflow: hidden;
+}
+#control-bar::before {
+  content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 3px;
+  background: var(--accent2);
 }
 #ctrl-fav { width: 16px; height: 16px; border-radius: 3px; flex-shrink: 0; background: var(--panel); }
 .ctrl-meta { flex: 1; min-width: 0; }

@@ -1026,8 +1026,38 @@ function startOaiBridge() {
       req.on('end', () => {
         try {
           const incoming = JSON.parse(body || '{}');
+          const p = incoming.profile || {};
           const s = readStore();
-          s.userProfile = Object.assign({}, s.userProfile || {}, incoming.profile || {}, { updated: Date.now() });
+          s.userProfile = Object.assign({}, s.userProfile || {}, p, { updated: Date.now() });
+
+          // Feed the extension's memory into the app's OWN memory structures so the
+          // desktop assistant automatically knows what was said/learned in the extension.
+          if (p.extFacts && typeof p.extFacts === 'object') {
+            s.agentNotes = Array.isArray(s.agentNotes) ? s.agentNotes : [];
+            const f = p.extFacts;
+            const factLines = [];
+            if (f.website) factLines.push('ext: website is ' + f.website);
+            if (f.name) factLines.push('ext: name is ' + f.name);
+            if (f.email) factLines.push('ext: email is ' + f.email);
+            if (f.instagram) factLines.push('ext: instagram is @' + f.instagram);
+            if (f.phone) factLines.push('ext: phone is ' + f.phone);
+            (f.notes || []).slice(0, 8).forEach(n => factLines.push('ext: ' + n));
+            // Replace previous ext-facts, keep everything else
+            s.agentNotes = s.agentNotes.filter(n => !String((n && n.text) || n).startsWith('ext: '));
+            factLines.forEach(t => s.agentNotes.unshift({ text: t, at: Date.now() }));
+            s.agentNotes = s.agentNotes.slice(0, 100);
+          }
+          if (Array.isArray(p.extConvo) && p.extConvo.length) {
+            s.conversationHistory = Array.isArray(s.conversationHistory) ? s.conversationHistory : [];
+            const existing = new Set(s.conversationHistory.map(c => (c.role || '') + '|' + (c.text || '').slice(0, 60)));
+            p.extConvo.slice(-12).forEach(c => {
+              const role = c.role === 'ai' ? 'assistant' : (c.role || 'user');
+              const text = String(c.text || '').slice(0, 300);
+              const key = role + '|' + text.slice(0, 60);
+              if (text && !existing.has(key)) { s.conversationHistory.push({ role, text, at: Date.now(), src: 'ext' }); existing.add(key); }
+            });
+            if (s.conversationHistory.length > 60) s.conversationHistory = s.conversationHistory.slice(-60);
+          }
           writeStore(s);
           sendJson(res, 200, { ok:true, profile: s.userProfile });
         } catch (err) { sendJson(res, 500, { ok:false, error: err.message }); }

@@ -278,6 +278,20 @@ function _pageSeoAudit() {
 
 // Click the first real video on a YouTube results page (actually plays the song).
 
+// On a Google/Bing results page, click the result matching a target domain/keyword
+// (or the first organic result if no target). Powers "search X and open Y".
+function _pageClickResultByDomain(target) {
+  const tgt = (target || '').toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').split('/')[0].trim();
+  const all = [...document.querySelectorAll('a[href^="http"]')].filter(a =>
+    !/google\.[a-z]|gstatic|googleusercontent|youtube\.com\/redirect|accounts\.google|policies\.google|support\.google|webcache|translate\.google|bing\.com\/(?!ck)|microsoft\.com\/.*bing/.test(a.href)
+  );
+  let pick = null;
+  if (tgt) pick = all.find(a => a.href.toLowerCase().includes(tgt));
+  if (!pick) pick = all.find(a => a.querySelector('h3')) || all[0];
+  if (pick) { pick.scrollIntoView({ block: 'center' }); pick.click(); return { ok: true, url: pick.href }; }
+  return { ok: false, error: 'No clickable result found on this page' };
+}
+
 // Click the first real video on a YouTube results page (actually plays the song).
 function _pageClickFirstVideo() {
   const sels = ['a#video-title', 'a#video-title-link', 'ytd-video-renderer a#thumbnail', 'ytd-rich-item-renderer a#thumbnail', 'a.ytd-video-renderer'];
@@ -390,6 +404,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         case 'CLICK_FIRST_VIDEO': {
           const tab = await getActiveTab();
           const r = await runInTab(tab.id, _pageClickFirstVideo);
+          sendResponse(r || { ok: false, error: 'No result' });
+          break;
+        }
+        case 'CLICK_RESULT': {
+          const tab = await getActiveTab();
+          const r = await runInTab(tab.id, _pageClickResultByDomain, [msg.target || '']);
           sendResponse(r || { ok: false, error: 'No result' });
           break;
         }

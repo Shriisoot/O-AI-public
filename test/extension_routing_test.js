@@ -15,6 +15,11 @@ function route(task) {
   const meta = /^(who are you|what are you|what can you do|what do you do|what (?:all )?can you help (?:me )?with|introduce yourself|what'?s your name|your name|are you (?:claude|gpt|chatgpt|ai))\??$/;
   if (greet.test(s) || meta.test(s)) return { route: 'chat' };
 
+  // 0-gh) GITHUB
+  if (/\bgithub\b/i.test(tl) || (/\brepo(?:sitory)?s?\b/i.test(tl) && /\b(list|show|create|make|new|delete|remove|my|edit|update)\b/i.test(tl))) return { route: 'github' };
+  // 0-sc) SEARCH X AND OPEN/CLICK Y
+  if (/^(?:search|google|look up|find)\s+(?:for\s+)?(.+?)\s+(?:and\s+)?(?:then\s+)?(?:and\s+)?(?:click|open|visit|go to|select|tap)\b(.+)$/i.test(t)) return { route: 'search-open' };
+
   // 0-mem-a) RECALL
   if (tl.match(/\bwhat(?:'?s| is| was)?\s+my\s+(website|site|email|gmail|name|instagram|insta|ig|phone|number)\b/)) return { route: 'recall' };
   // 0-mem-b) REFERENCE RESOLUTION
@@ -162,6 +167,15 @@ const cases = [
   ['pull up my site', 'visit-mem'],
   // a real URL is NOT a memory reference → planner/navigate
   ['visit youtube.com', 'planner'],
+  // SEARCH → CLICK RESULT
+  ['search sankalp kulkarni and click and open example.com', 'search-open'],
+  ['google best laptops and open amazon.com', 'search-open'],
+  ['search for headphones', 'search'],   // plain search, no click
+  // GITHUB
+  ['list my github repos', 'github'],
+  ['create a repo called test on github', 'github'],
+  ['delete file readme.md in repo test', 'github'],
+  ['connect github', 'github'],
 ];
 
 let pass = 0, fail = 0;

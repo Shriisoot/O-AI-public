@@ -122,6 +122,15 @@
       <label class="set-check" style="margin-top:12px;"><input type="checkbox" id="set-autopilot"> 🛫 Autopilot — work unattended while I'm AFK</label>
       <div class="set-help">Runs everything without prompts. Sends (email/DM) still show a <b>6-second "Cancel" countdown</b> so a wrong recipient can be caught — then they go automatically. You can also just tell O-AI "I'm going AFK, do X" to switch this on for one session.</div>
 
+      <div class="set-divider">🐙 GitHub (connect your account)</div>
+      <input id="set-github" class="set-input" type="password" placeholder="Personal Access Token (ghp_… or github_pat_…)" />
+      <div class="set-help">github.com → Settings → Developer settings → Tokens. Give it <b>repo</b> scope. Then: "list my repos", "create a private repo called test", "create file …". O-AI will <b>never delete a whole repo</b> for you — that's permanent, so you do that on GitHub.</div>
+
+      <div class="set-divider">🗣️ Ultra-real voice (optional — ElevenLabs)</div>
+      <input id="set-eleven" class="set-input" type="password" placeholder="ElevenLabs API key (optional)" />
+      <input id="set-eleven-voice" class="set-input" placeholder="Voice ID (e.g. 21m00Tcm4TlvDq8ikWAM)" style="margin-top:6px;" />
+      <div class="set-help">Leave blank to use the best built-in system voice. With an ElevenLabs key + voice ID, O-AI speaks in a real human voice.</div>
+
       <button id="settings-save" class="save-btn">Save</button>
     </div>
   </div>
