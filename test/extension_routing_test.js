@@ -1,0 +1,79 @@
+// ─────────────────────────────────────────────────────────────────────────
+// O-AI Chrome Extension — fast-path routing test
+// Mirrors the intent regexes in chrome-extension/sidepanel.js (fastRoute) and
+// asserts each phrasing routes to the right deterministic handler. Guards
+// against over-triggering (e.g. "display", "play store", "check my mail").
+// ─────────────────────────────────────────────────────────────────────────
+
+function route(task) {
+  const t = task.trim();
+  const tl = t.toLowerCase();
+
+  // 1) PLAY
+  if (/\bplay\b/.test(tl) && !/\bplaylist\b|\bplay (?:store|games?)\b|how (?:do|to)/.test(tl)) {
+    let q = t.replace(/^.*?\bplay\s+/i, '')
+      .replace(/\b(?:on|in|from|using)\s+youtube\b/ig, '')
+      .replace(/\b(?:the\s+)?(?:song|video|music|track|audio)\b/ig, '')
+      .replace(/\bfor me\b/ig, '').replace(/\bplease\b/ig, '').trim();
+    if (q) return { route: 'play', query: q };
+  }
+
+  // 2) EMAIL — requires real send intent (verb + mail), not just the word "email"
+  const emailSend =
+    /\b(?:write|send|compose|draft|shoot|drop)\b[\s\S]{0,30}\b(?:e?mail|message)\b/i.test(t) ||
+    /\b(?:e?mail|mail)\s+[\w.+-]+@/i.test(t) ||
+    /\b(?:e?mail|mail)\s+to\s+\w+/i.test(t) ||
+    /^(?:e?mail|mail)\s+\w+/i.test(tl);
+  const emailBlock = /\bon (?:this|the) (?:page|site|tab)\b|\b(?:find|check|read|open|search)\b[\s\S]{0,20}\b(?:e?mail|inbox)\b|\bmy inbox\b/i.test(tl);
+  if (emailSend && !emailBlock) return { route: 'email' };
+
+  // 3) SEARCH / SEO
+  const sm = t.match(/^(?:search(?: for| up)?|google|look up|find(?: me)?|seo(?: for| of| search)?)\s+(.+)/i);
+  if (sm && !/\bon (?:this|the) (?:page|site)\b/i.test(tl)) return { route: 'search', query: sm[1].trim() };
+
+  return { route: 'planner' };
+}
+
+const cases = [
+  // PLAY
+  ['play believer by imagine dragons', 'play'],
+  ['play despacito on youtube', 'play'],
+  ['play me some lofi music', 'play'],
+  ['can you play shape of you', 'play'],
+  // NOT play
+  ['display my history', 'planner'],
+  ['open play store', 'planner'],
+  ['how do i play chess', 'planner'],
+  ['make a playlist', 'planner'],
+  // EMAIL
+  ['email john@x.com that i will be late', 'email'],
+  ['write a mail to my boss about leave', 'email'],
+  ['send an email to sara', 'email'],
+  ['shoot an email to the team', 'email'],
+  ['compose a mail to hr', 'email'],
+  // NOT email
+  ['check my mail', 'planner'],
+  ['read my inbox', 'planner'],
+  ['open my email', 'planner'],
+  // SEARCH / SEO
+  ['search for best headphones', 'search'],
+  ['google python tutorials', 'search'],
+  ['look up the weather in mumbai', 'search'],
+  ['seo for coffee shops', 'search'],
+  ['find me cheap flights', 'search'],
+  // NOT search (page-scoped → planner/read)
+  ['find the contact email on this page', 'planner'],
+  ['summarize this page', 'planner'],
+  ['what is on this tab', 'planner'],
+];
+
+let pass = 0, fail = 0;
+for (const [task, expected] of cases) {
+  const got = route(task).route;
+  const ok = got === expected;
+  console.log((ok ? '✓' : '✗') + '  "' + task + '" → ' + got + (ok ? '' : '  (expected ' + expected + ')'));
+  ok ? pass++ : fail++;
+}
+console.log('\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+console.log('RESULT: ' + pass + ' passed, ' + fail + ' failed');
+process.exit(fail ? 1 : 0);

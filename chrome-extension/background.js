@@ -156,6 +156,20 @@ function _pageScroll(direction) {
   return { ok: true, scrollY: window.scrollY };
 }
 
+// Click the first real video on a YouTube results page (actually plays the song).
+function _pageClickFirstVideo() {
+  const sels = ['a#video-title', 'a#video-title-link', 'ytd-video-renderer a#thumbnail', 'ytd-rich-item-renderer a#thumbnail', 'a.ytd-video-renderer'];
+  let link = null;
+  for (const s of sels) {
+    const cands = [...document.querySelectorAll(s)];
+    link = cands.find(a => a.href && /\/watch\?v=/.test(a.href));
+    if (link) break;
+  }
+  if (!link) { const any = [...document.querySelectorAll('a[href*="/watch?v="]')]; link = any.find(a => a.offsetParent !== null) || any[0]; }
+  if (link) { link.scrollIntoView({ block: 'center' }); link.click(); return { ok: true, title: (link.title || link.getAttribute('aria-label') || link.innerText || 'video').slice(0, 90) }; }
+  return { ok: false, error: 'No video result found yet (page may still be loading)' };
+}
+
 // ── Central message router ──
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   (async () => {
@@ -248,6 +262,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         case 'SCROLL': {
           const tab = await getActiveTab();
           const r = await runInTab(tab.id, _pageScroll, [msg.direction || 'down']);
+          sendResponse(r || { ok: false, error: 'No result' });
+          break;
+        }
+        case 'CLICK_FIRST_VIDEO': {
+          const tab = await getActiveTab();
+          const r = await runInTab(tab.id, _pageClickFirstVideo);
           sendResponse(r || { ok: false, error: 'No result' });
           break;
         }

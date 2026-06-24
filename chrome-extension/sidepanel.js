@@ -242,6 +242,8 @@ function buildSystemPrompt() {
     '• {"action":"submit"}                          — submit the focused form / press Enter',
     '• {"action":"scroll","direction":"down"|"up"}',
     '• {"action":"read","goal":"what to find or summarize from the page"} — read the page text, then answer the goal',
+    '• {"action":"play","query":"song or video name"} — search YouTube AND auto-play the first result. Use for any "play X" request.',
+    '• {"action":"research","query":"topic"} — Google a topic, read the results, and summarize. Use for "research X", "look up X", SEO/keyword checks.',
     '• {"action":"email","to":"addr@x.com","subject":"...","body":"the FULL warm human email"} — draft an email for the user to review and send. Write a complete, natural, warm, well-structured message — never placeholders.',
     '• {"action":"login","identifier":"the user\'s email/username"} — fill the login id on a sign-in page. You NEVER type the password; the user does that.',
     '• {"action":"fill_profile"} — fill a sign-up / profile form with what is known about the user (stops at password fields).',
@@ -255,7 +257,15 @@ function buildSystemPrompt() {
     '5. Never invent facts — only state what the page/history/profile actually shows.',
     '6. NEVER try to type a password, OTP, card number, or any secret. For logins use the "login" action and let the user enter the secret. For sign-ups use "fill_profile".',
     '7. To send a message to someone, ALWAYS use the "email" action so the user can review it before it sends — never claim you sent something you didn\'t.',
-    '8. Personalize using WHAT I KNOW ABOUT THE USER when it helps (tone, interests, their name/email).'
+    '8. To play any song/video, use the "play" action (NOT navigate) — it auto-plays. To research/look something up, use "research".',
+    '9. Personalize using WHAT I KNOW ABOUT THE USER when it helps (tone, interests, their name/email).',
+    '',
+    'EXAMPLES:',
+    'Task: "play believer by imagine dragons" → {"summary":"Playing Believer","steps":[{"action":"play","query":"believer imagine dragons"}]}',
+    'Task: "email john@x.com that I\'ll be late" → {"summary":"Drafting email to John","steps":[{"action":"email","to":"john@x.com","subject":"Running a little late","body":"Hi John,\\n\\nJust a quick heads up that I\'m running a bit behind and will be late. Sorry for any inconvenience — I\'ll be there as soon as I can.\\n\\nThanks for understanding!"}]}',
+    'Task: "research best SEO keywords for coffee shops" → {"summary":"Researching SEO keywords","steps":[{"action":"research","query":"best SEO keywords for coffee shops 2025"}]}',
+    'Task: "summarize this page" → {"summary":"Summarizing the page","steps":[{"action":"read","goal":"summarize the page in 3-5 bullets"}]}',
+    'Task: "go to amazon and search for headphones" → {"summary":"Searching Amazon","steps":[{"action":"navigate","url":"https://www.amazon.com"},{"action":"type","text":"headphones","selector":"#twotabsearchtextbox"},{"action":"submit"},{"action":"done","text":"Searched Amazon for headphones"}]}'
   ].join('\n');
 }
 
@@ -449,29 +459,37 @@ function renderEmailDraft(to, subject, body) {
   const d = document.createElement('div');
   d.className = 'email-card';
   d.innerHTML =
-    '<div class="ec-head">✉️ Review &amp; send — I\'ll only send when you click Send</div>' +
+    '<div class="ec-head">✉️ Review &amp; send — I\'ll only send when you click a button</div>' +
     '<label>To</label><input class="ec-to" />' +
     '<label>Subject</label><input class="ec-subj" />' +
     '<label>Message</label><textarea class="ec-body"></textarea>' +
-    '<div class="email-actions"><button class="btn-cancel">Cancel</button><button class="btn-send">Send email</button></div>' +
+    '<div class="email-actions"><button class="btn-cancel">Cancel</button><button class="btn-gmail">Open in Gmail</button><button class="btn-send">Send now</button></div>' +
     '<div class="ec-status" style="font-size:11px;color:var(--text3);"></div>';
   d.querySelector('.ec-to').value = to || '';
   d.querySelector('.ec-subj').value = subject || '';
   d.querySelector('.ec-body').value = body || '';
   const statusEl = d.querySelector('.ec-status');
+  const getF = () => ({ to: d.querySelector('.ec-to').value, subject: d.querySelector('.ec-subj').value, body: d.querySelector('.ec-body').value });
   d.querySelector('.btn-cancel').addEventListener('click', () => { d.remove(); addMsg('ai', 'Okay, I won\'t send it.'); });
+
+  // Primary: send through the desktop app's SMTP
   d.querySelector('.btn-send').addEventListener('click', async () => {
-    const sendBtn = d.querySelector('.btn-send');
-    sendBtn.disabled = true; statusEl.textContent = 'Sending…';
+    const sendBtn = d.querySelector('.btn-send'); const f = getF();
+    sendBtn.disabled = true; statusEl.style.color = 'var(--text3)'; statusEl.textContent = 'Sending…';
     try {
-      const r = await fetch(state.bridgeUrl + '/email', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ to: d.querySelector('.ec-to').value, subject: d.querySelector('.ec-subj').value, body: d.querySelector('.ec-body').value })
-      });
+      const r = await fetch(state.bridgeUrl + '/email', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(f) });
       const j = await r.json();
-      if (j.ok) { statusEl.style.color = 'var(--green)'; statusEl.textContent = '✓ Sent to ' + d.querySelector('.ec-to').value; }
-      else { sendBtn.disabled = false; statusEl.style.color = 'var(--red)'; statusEl.textContent = '✕ ' + (j.error || 'Failed') + (/SMTP/i.test(j.error || '') ? ' — set up Email in the O-AI app first.' : ''); }
-    } catch (e) { sendBtn.disabled = false; statusEl.style.color = 'var(--red)'; statusEl.textContent = '✕ O-AI app offline — can\'t send. Start the desktop app.'; }
+      if (j.ok) { statusEl.style.color = 'var(--green)'; statusEl.textContent = '✓ Sent to ' + f.to; }
+      else { sendBtn.disabled = false; statusEl.style.color = 'var(--red)'; statusEl.textContent = '✕ ' + (j.error || 'Failed') + ' — try "Open in Gmail" instead.'; }
+    } catch (e) { sendBtn.disabled = false; statusEl.style.color = 'var(--red)'; statusEl.textContent = '✕ O-AI app offline — use "Open in Gmail".'; }
+  });
+
+  // Fallback: open Gmail compose prefilled (works without SMTP; user clicks Send in Gmail)
+  d.querySelector('.btn-gmail').addEventListener('click', async () => {
+    const f = getF();
+    const url = 'https://mail.google.com/mail/?view=cm&fs=1&tf=1&to=' + encodeURIComponent(f.to) + '&su=' + encodeURIComponent(f.subject) + '&body=' + encodeURIComponent(f.body);
+    await bg({ type: 'NAVIGATE', url, newTab: true });
+    statusEl.style.color = 'var(--green)'; statusEl.textContent = '✓ Opened in Gmail — review and hit Send there.';
   });
   $('messages').appendChild(d); scrollDown();
 }
@@ -496,6 +514,25 @@ async function executeStep(step) {
     ], 700);
     if (ans.ok) addMsg('ai', ans.text);
     return { ok: ans.ok, answer: ans.text };
+  }
+  if (a === 'play' || a === 'play_youtube') {
+    await playYoutube(step.query || step.song || step.text || '');
+    return { ok: true, played: true };
+  }
+  if (a === 'research') {
+    // Google the topic, read the results page, summarize — lightweight SEO/research.
+    await bg({ type: 'SEARCH', query: step.query || step.topic || '' });
+    await wait(1700);
+    const page = await readPage();
+    if (page) {
+      const ans = await callModel([
+        { role: 'system', content: 'You are O-AI doing quick research. Summarize the key findings/answer from these search results. Be concrete and cite the sources by name. Plain text.' },
+        { role: 'user', content: 'TOPIC: ' + (step.query || step.topic) + '\n\nRESULTS PAGE:\n' + (page.text || '').slice(0, 8000) }
+      ], 600);
+      if (ans.ok) addMsg('ai', ans.text);
+      return { ok: ans.ok, answer: ans.text };
+    }
+    return { ok: false, error: 'Could not read results' };
   }
   if (a === 'email') {
     // Draft is shown for review; sending requires the user to click Send.
@@ -543,11 +580,99 @@ function stepLabel(step) {
   if (a === 'submit') return 'Submitting';
   if (a === 'scroll') return 'Scrolling ' + (step.direction || 'down');
   if (a === 'read') return 'Reading the page…';
+  if (a === 'play' || a === 'play_youtube') return 'Playing "' + (step.query || step.song || '') + '" on YouTube';
+  if (a === 'research') return 'Researching: ' + (step.query || step.topic || '');
   if (a === 'email') return 'Drafting an email to ' + (step.to || '…');
   if (a === 'login') return 'Filling your login (not the password)';
   if (a === 'fill_profile' || a === 'setup_profile') return 'Filling the profile form';
   if (a === 'done') return step.text || 'Done';
   return a;
+}
+
+// ═══════════════════════════════════════════════════════════════════
+// FAST-PATH ROUTER — deterministic handling of essential intents so they
+// ALWAYS work regardless of how well the small local model emits JSON.
+// Returns true if it fully handled the task.
+// ═══════════════════════════════════════════════════════════════════
+async function playYoutube(query) {
+  const card = addStepCard('Opening YouTube for "' + query + '"…');
+  await bg({ type: 'SET_BADGE', on: true, text: 'O-AI is playing music…' });
+  await bg({ type: 'NAVIGATE', url: 'https://www.youtube.com/results?search_query=' + encodeURIComponent(query) });
+  await wait(2400); // let results render
+  card.ok('Found results for "' + query + '"');
+  const click = addStepCard('Clicking the first video…');
+  let r = await bg({ type: 'CLICK_FIRST_VIDEO' });
+  if (!r || !r.ok) { await wait(1600); r = await bg({ type: 'CLICK_FIRST_VIDEO' }); } // retry once after more load time
+  await bg({ type: 'SET_BADGE', on: false });
+  if (r && r.ok) { click.ok('▶ Playing: ' + (r.title || query)); addMsg('ai', '▶ Now playing **' + (r.title || query) + '** on YouTube. Enjoy! 🎵'); return true; }
+  click.fail('Couldn\'t auto-click the result — the search is open for you.');
+  addMsg('ai', 'I opened the YouTube search for "' + query + '" but couldn\'t auto-play it. Click the top video to start.');
+  return true;
+}
+
+async function draftEmailFromTask(task, to) {
+  showTyping();
+  let profileCtx = '';
+  if (state.userProfile && state.userProfile.summary) profileCtx = '\nAbout the sender (the user): ' + state.userProfile.summary.slice(0, 300);
+  if (state.profileEmail) profileCtx += '\nSender email: ' + state.profileEmail;
+  const senderName = (state.userProfile && state.userProfile.askedFacts && state.userProfile.askedFacts.name) || '';
+  const res = await callModel([
+    { role: 'system', content: 'You are O-AI, writing a real email on behalf of the user. Write a COMPLETE, warm, natural, human email — not a template, no [placeholders], no "[Your Name]" unless you sign with the known name. Sound like a thoughtful person, not a robot. Reply ONLY as JSON: {"subject":"...","body":"..."} with \\n for line breaks.' + (senderName ? ' Sign off as "' + senderName + '".' : '') },
+    { role: 'user', content: 'Write this email. Request: ' + task + profileCtx }
+  ], 900);
+  hideTyping();
+  if (!res.ok) { addMsg('ai', '⚠️ ' + res.error); return true; }
+  let subject = '', body = '';
+  const parsed = parsePlan(res.text);
+  if (parsed && (parsed.subject || parsed.body)) { subject = parsed.subject || ''; body = parsed.body || ''; }
+  else { body = res.text.trim(); subject = (task.match(/about\s+(.+)$/i) || [, 'Quick note'])[1]; }
+  addMsg('ai', 'I\'ve written this for you — tweak anything, then hit Send and I\'ll actually send it. ✍️');
+  renderEmailDraft(to || '', subject, body);
+  return true;
+}
+
+async function fastRoute(task) {
+  const t = task.trim();
+  const tl = t.toLowerCase();
+
+  // 1) PLAY <something> [on youtube] → actually play it
+  if (/\bplay\b/.test(tl) && !/\bplaylist\b|\bplay (?:store|games?)\b|how (?:do|to)/.test(tl)) {
+    let q = t.replace(/^.*?\bplay\s+/i, '')
+      .replace(/\b(?:on|in|from|using)\s+youtube\b/ig, '')
+      .replace(/\b(?:the\s+)?(?:song|video|music|track|audio)\b/ig, '')
+      .replace(/\bfor me\b/ig, '').replace(/\bplease\b/ig, '').trim();
+    if (q) { await playYoutube(q); return true; }
+  }
+
+  // 2) EMAIL / MAIL someone → write + show send card.
+  // Requires real SEND intent (verb + mail) — NOT just the word "email" appearing
+  // (so "find the contact email on this page" goes to the planner instead).
+  const emailSend =
+    /\b(?:write|send|compose|draft|shoot|drop)\b[\s\S]{0,30}\b(?:e?mail|message)\b/i.test(t) ||
+    /\b(?:e?mail|mail)\s+[\w.+-]+@/i.test(t) ||
+    /\b(?:e?mail|mail)\s+to\s+\w+/i.test(t) ||
+    /^(?:e?mail|mail)\s+\w+/i.test(tl);
+  const emailBlock = /\bon (?:this|the) (?:page|site|tab)\b|\b(?:find|check|read|open|search)\b[\s\S]{0,20}\b(?:e?mail|inbox)\b|\bmy inbox\b/i.test(tl);
+  if (emailSend && !emailBlock) {
+    let addr = (t.match(/[\w.+-]+@[\w-]+\.[\w.-]+/) || [])[0] || '';
+    if (!addr && /\b(?:to\s+)?(?:me|myself)\b/i.test(tl) && state.profileEmail) addr = state.profileEmail;
+    await draftEmailFromTask(t, addr);
+    return true;
+  }
+
+  // 3) SEARCH / GOOGLE / LOOK UP / SEO → real search in the tab
+  const sm = t.match(/^(?:search(?: for| up)?|google|look up|find(?: me)?|seo(?: for| of| search)?)\s+(.+)/i);
+  if (sm && !/\bon (?:this|the) (?:page|site)\b/i.test(tl)) {
+    const q = sm[1].trim();
+    const card = addStepCard('Searching: ' + q);
+    await bg({ type: 'SEARCH', query: q });
+    await wait(900);
+    card.ok('Searched Google for "' + q + '"');
+    addMsg('ai', 'Here are the results for **' + q + '**. Want me to open or summarize any of them?');
+    return true;
+  }
+
+  return false;
 }
 
 // ───────────────────────── Main agent flow ─────────────────────────
@@ -556,6 +681,13 @@ async function handleTask(task) {
   state.busy = true; $('send-btn').disabled = true;
   addMsg('usr', task);
   await refreshTab();
+
+  // Deterministic fast-path for essential tasks (play, email, search)
+  try {
+    const handled = await fastRoute(task);
+    if (handled) { state.busy = false; $('send-btn').disabled = false; return; }
+  } catch (e) { /* fall through to the planner */ }
+
   showTyping();
 
   try {
@@ -600,6 +732,7 @@ async function handleTask(task) {
 
       if (r && r.done) { card.ok(r.text || 'Done'); addMsg('ai', r.text || '✅ All done!'); break; }
       if (r && r.drafted) { card.ok('Email drafted — review it above'); continue; }
+      if (r && r.played) { card.ok('▶ Playing'); continue; }
       if (r && r.loginPaused) { card.ok('Filled login — waiting for your password'); paused = true; break; }
       if (r && r.ok) card.ok();
       else {
@@ -615,7 +748,7 @@ async function handleTask(task) {
     }
 
     bg({ type: 'SET_BADGE', on: false });
-    const hasOwnClosing = steps.some(s => ['done', 'email'].includes((s.action || '').toLowerCase()));
+    const hasOwnClosing = steps.some(s => ['done', 'email', 'play', 'play_youtube', 'research', 'read'].includes((s.action || '').toLowerCase()));
     if (!paused && !hasOwnClosing) addMsg('ai', '✅ Done.');
   } catch (err) {
     hideTyping(); addMsg('ai', '⚠️ ' + err.message);
