@@ -47,4 +47,42 @@
     if (!msg || msg.type !== 'OAI_BADGE') return;
     if (msg.on) showBadge(msg.text); else hideBadge();
   });
+
+  // ── Claude-style virtual cursor: glides to the element O-AI is about to act on ──
+  let cursor = null;
+  function ensureCursor() {
+    if (cursor) return cursor;
+    cursor = document.createElement('div');
+    cursor.id = '__oai_cursor';
+    cursor.style.cssText = [
+      'position:fixed', 'left:0', 'top:0', 'z-index:2147483646', 'width:22px', 'height:22px',
+      'pointer-events:none', 'opacity:0', 'transition:transform .45s cubic-bezier(.5,0,.2,1),opacity .2s',
+      'will-change:transform'
+    ].join(';');
+    cursor.innerHTML =
+      '<svg width="22" height="22" viewBox="0 0 24 24" style="filter:drop-shadow(0 1px 2px rgba(0,0,0,.5))">' +
+      '<path d="M4 2l6 16 2.5-6.5L19 9z" fill="#7c3aed" stroke="#fff" stroke-width="1.4"/></svg>' +
+      '<span id="__oai_cursor_lbl" style="position:absolute;left:24px;top:6px;white-space:nowrap;' +
+      'background:#7c3aed;color:#fff;font:600 10px/1 system-ui;padding:3px 6px;border-radius:5px;opacity:.95">O-AI</span>';
+    document.documentElement.appendChild(cursor);
+    return cursor;
+  }
+  function moveCursor(d) {
+    const c = ensureCursor();
+    c.style.opacity = '1';
+    c.style.transform = 'translate(' + Math.round(d.x) + 'px,' + Math.round(d.y) + 'px)';
+    if (d.click) {
+      setTimeout(() => {
+        const ring = document.createElement('div');
+        ring.style.cssText = 'position:fixed;left:' + (d.x - 14) + 'px;top:' + (d.y - 14) + 'px;width:28px;height:28px;border:2.5px solid #7c3aed;border-radius:50%;z-index:2147483645;pointer-events:none;animation:__oaiRing .5s ease-out forwards';
+        document.documentElement.appendChild(ring);
+        setTimeout(() => ring.remove(), 520);
+      }, 430);
+    }
+  }
+  const cs = document.createElement('style');
+  cs.textContent = '@keyframes __oaiRing{from{transform:scale(.4);opacity:.9}to{transform:scale(1.6);opacity:0}}';
+  document.documentElement.appendChild(cs);
+  // Injected action functions dispatch this event right before they click/type
+  document.addEventListener('oai-cursor', (e) => { try { moveCursor(e.detail || {}); } catch (x) {} });
 })();

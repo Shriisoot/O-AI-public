@@ -12,7 +12,8 @@
     "history",
     "sidePanel",
     "identity",
-    "contextMenus"
+    "contextMenus",
+    "tabGroups"
   ],
   "host_permissions": [
     "<all_urls>",

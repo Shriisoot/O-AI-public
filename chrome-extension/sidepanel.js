@@ -914,6 +914,25 @@ async function auditWebsite(question) {
   return true;
 }
 
+// "O-AI is debugging the browser" — scans the live page for real problems.
+async function debugBrowser() {
+  await bg({ type: 'SET_BADGE', on: true, text: 'O-AI is debugging the browser' });
+  const card = addStepCard('Inspecting the page for problems…');
+  const r = await bg({ type: 'DEBUG_SCAN' });
+  await bg({ type: 'SET_BADGE', on: false });
+  if (!r || !r.ok) { card.fail('Could not inspect this page'); return true; }
+  const s = r.scan;
+  card.ok('Scanned: ' + s.images + ' imgs, ' + s.jsErrors.length + ' JS errors, ' + s.brokenImages.length + ' broken');
+  showTyping();
+  const res = await callModel([
+    { role: 'system', content: 'You are O-AI debugging a live web page from REAL signals. Call out concrete problems (broken images, JS errors, mixed-content, empty/# links, missing viewport meta) with the likely cause and a fix for each. If it looks clean, say so honestly. Use ONLY the data, never invent. Plain text, conversational.' },
+    { role: 'user', content: 'Debug signals from the page:\n' + JSON.stringify(s, null, 1) }
+  ], 750);
+  hideTyping();
+  addMsg('ai', res.ok ? res.text : ('⚠️ ' + res.error));
+  return true;
+}
+
 // Parse "who" + "what" from a DM request — supports @handle, display name, or "top chat".
 function parseDmRequest(task) {
   let message = '';
@@ -1250,6 +1269,17 @@ async function fastRoute(task) {
   // 0-gh) GITHUB → anything mentioning github/repo with an action verb
   if (/\bgithub\b/i.test(tl) || (/\brepo(?:sitory)?s?\b/i.test(tl) && /\b(list|show|create|make|new|delete|remove|my|edit|update)\b/i.test(tl))) {
     await githubCommand(t); return true;
+  }
+
+  // 0-dbg) DEBUG → "O-AI is debugging the browser"
+  if (/\bdebug\b/i.test(tl) && /\b(page|site|browser|this|tab|website|errors?|issues?)\b/i.test(tl)) {
+    await debugBrowser(); return true;
+  }
+  // 0-grp) GROUP TABS
+  if (/\b(group|organi[sz]e|tidy|arrange|stack)\b[\s\S]*\btabs?\b/i.test(tl)) {
+    const r = await bg({ type: 'GROUP_TABS' });
+    addMsg('ai', r && r.ok ? ('Grouped your ' + r.count + ' tabs under "O-AI". 🗂️') : ('Couldn’t group tabs: ' + ((r && r.error) || 'unknown')));
+    return true;
   }
 
   // 0-sc) SEARCH X AND OPEN/CLICK Y → search then click the matching result

@@ -15,6 +15,10 @@ function route(task) {
   const meta = /^(who are you|what are you|what can you do|what do you do|what (?:all )?can you help (?:me )?with|introduce yourself|what'?s your name|your name|are you (?:claude|gpt|chatgpt|ai))\??$/;
   if (greet.test(s) || meta.test(s)) return { route: 'chat' };
 
+  // 0-dbg) DEBUG
+  if (/\bdebug\b/i.test(tl) && /\b(page|site|browser|this|tab|website|errors?|issues?)\b/i.test(tl)) return { route: 'debug' };
+  // 0-grp) GROUP TABS
+  if (/\b(group|organi[sz]e|tidy|arrange|stack)\b[\s\S]*\btabs?\b/i.test(tl)) return { route: 'group' };
   // 0-gh) GITHUB
   if (/\bgithub\b/i.test(tl) || (/\brepo(?:sitory)?s?\b/i.test(tl) && /\b(list|show|create|make|new|delete|remove|my|edit|update)\b/i.test(tl))) return { route: 'github' };
   // 0-sc) SEARCH X AND OPEN/CLICK Y
@@ -183,6 +187,11 @@ const cases = [
   ['search sankalp kulkarni and click and open example.com', 'search-open'],
   ['google best laptops and open amazon.com', 'search-open'],
   ['search for headphones', 'search'],   // plain search, no click
+  // DEBUG + GROUP TABS (Claude-like browser control)
+  ['debug this page', 'debug'],
+  ['debug the browser', 'debug'],
+  ['group my tabs', 'group'],
+  ['organize these tabs', 'group'],
   // GITHUB
   ['list my github repos', 'github'],
   ['create a repo called test on github', 'github'],

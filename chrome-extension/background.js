@@ -77,7 +77,11 @@ function _pageClickByText(target) {
   // exact, then contains
   let el = els.find(e => ((e.innerText || e.value || '').toLowerCase().trim() === t));
   if (!el) el = els.find(e => ((e.innerText || e.value || e.getAttribute('aria-label') || '').toLowerCase().includes(t)));
-  if (el) { el.scrollIntoView({ block: 'center' }); el.click(); return { ok: true, clicked: (el.innerText || el.value || t).slice(0, 60) }; }
+  if (el) {
+    el.scrollIntoView({ block: 'center' });
+    try { var r = el.getBoundingClientRect(); document.dispatchEvent(new CustomEvent('oai-cursor', { detail: { x: r.left + r.width / 2, y: r.top + r.height / 2, click: true } })); } catch (e) {}
+    el.click(); return { ok: true, clicked: (el.innerText || el.value || t).slice(0, 60) };
+  }
   return { ok: false, error: 'No clickable element matching "' + target + '"' };
 }
 
@@ -157,7 +161,10 @@ function _pageSmartFill(data) {
     else if (type === 'tel' || /phone|mobile|cell|contact number|whatsapp/.test(lbl + ' ' + idn)) val = data.phone;
     else if (type === 'url' || /website|portfolio|url|\bsite\b|linkedin|github/.test(lbl + ' ' + idn)) val = data.website;
     else if (/city|town/.test(lbl + ' ' + idn)) val = data.city;
-    if (val) { setVal(el, val); filled.push((lbl || type).slice(0, 30)); }
+    if (val) {
+      try { const r = el.getBoundingClientRect(); document.dispatchEvent(new CustomEvent('oai-cursor', { detail: { x: r.left + r.width / 2, y: r.top + r.height / 2, click: true } })); } catch (e) {}
+      setVal(el, val); filled.push((lbl || type).slice(0, 30));
+    }
   }
   return { ok: true, filled, hitSecret };
 }
@@ -327,8 +334,34 @@ function _pageClickResultByDomain(target) {
   let pick = null;
   if (tgt) pick = all.find(a => a.href.toLowerCase().includes(tgt));
   if (!pick) pick = all.find(a => a.querySelector('h3')) || all[0];
-  if (pick) { pick.scrollIntoView({ block: 'center' }); pick.click(); return { ok: true, url: pick.href }; }
+  if (pick) {
+    pick.scrollIntoView({ block: 'center' });
+    try { var r = pick.getBoundingClientRect(); document.dispatchEvent(new CustomEvent('oai-cursor', { detail: { x: r.left + r.width / 2, y: r.top + r.height / 2, click: true } })); } catch (e) {}
+    pick.click(); return { ok: true, url: pick.href };
+  }
   return { ok: false, error: 'No clickable result found on this page' };
+}
+
+// Scan the page for problems — broken images, JS errors, structural issues.
+function _pageDebugScan() {
+  if (!window.__oaiErrHook) {
+    window.__oaiErrHook = true; window.__oaiErrors = window.__oaiErrors || [];
+    window.addEventListener('error', e => { try { window.__oaiErrors.push((e.message || 'error') + (e.filename ? ' @ ' + e.filename.split('/').pop() : '')); } catch (x) {} });
+    window.addEventListener('unhandledrejection', e => { try { window.__oaiErrors.push('promise: ' + ((e.reason && e.reason.message) || e.reason || '')); } catch (x) {} });
+  }
+  const imgs = [...document.querySelectorAll('img')];
+  const broken = imgs.filter(i => i.complete && i.naturalWidth === 0).map(i => i.currentSrc || i.src).slice(0, 20);
+  const mixed = location.protocol === 'https:' && [...document.querySelectorAll('[src]')].some(e => /^http:\/\//.test(e.getAttribute('src') || ''));
+  return {
+    url: location.href, title: document.title,
+    images: imgs.length, brokenImages: broken,
+    jsErrors: (window.__oaiErrors || []).slice(-30),
+    links: document.querySelectorAll('a[href]').length,
+    emptyLinks: [...document.querySelectorAll('a[href="#"],a[href=""],a:not([href])')].length,
+    forms: document.querySelectorAll('form').length,
+    mixedContent: mixed,
+    viewport: !!document.querySelector('meta[name="viewport"]')
+  };
 }
 
 // Click the first real video on a YouTube results page (actually plays the song).
@@ -456,6 +489,23 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           const tab = await getActiveTab();
           const r = await runInTab(tab.id, _pageClickResultByDomain, [msg.target || '']);
           sendResponse(r || { ok: false, error: 'No result' });
+          break;
+        }
+        case 'GROUP_TABS': {
+          try {
+            const tabs = await chrome.tabs.query({ currentWindow: true });
+            const ids = tabs.map(t => t.id).filter(id => id != null);
+            if (!ids.length) { sendResponse({ ok: false, error: 'No tabs' }); break; }
+            const groupId = await chrome.tabs.group({ tabIds: ids });
+            try { await chrome.tabGroups.update(groupId, { title: msg.title || 'O-AI', color: 'purple' }); } catch (e) {}
+            sendResponse({ ok: true, count: ids.length });
+          } catch (e) { sendResponse({ ok: false, error: e.message }); }
+          break;
+        }
+        case 'DEBUG_SCAN': {
+          const tab = await getActiveTab();
+          const r = await runInTab(tab.id, _pageDebugScan);
+          sendResponse(r ? { ok: true, scan: r } : { ok: false, error: 'Could not scan' });
           break;
         }
         case 'DEEP_READ': {

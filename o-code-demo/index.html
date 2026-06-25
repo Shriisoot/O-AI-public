@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>O-CODE LAB — Neo-Brutalist Demo</title>
+<style>
+  :root{
+    --ink:#111;--paper:#f4f1e9;--lime:#c6f24e;--pink:#ff5da2;--blue:#4e7dff;
+    --amber:#ffb800;--shadow:6px 6px 0 var(--ink);
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{font-family:'Space Mono','Courier New',monospace;background:var(--paper);color:var(--ink);overflow-x:hidden}
+
+  /* ── Loading screen ── */
+  #loader{position:fixed;inset:0;z-index:999;background:var(--ink);display:flex;flex-direction:column;
+    align-items:center;justify-content:center;gap:24px;transition:opacity .5s,visibility .5s}
+  #loader.gone{opacity:0;visibility:hidden}
+  .load-logo{font-size:clamp(40px,9vw,90px);font-weight:900;color:var(--lime);letter-spacing:-3px;
+    text-transform:uppercase;animation:flick 1.4s steps(2) infinite}
+  @keyframes flick{50%{opacity:.78;transform:translate(2px,-2px)}}
+  .load-bar{width:min(70vw,360px);height:26px;border:3px solid var(--lime);background:#000;position:relative}
+  .load-fill{height:100%;width:0;background:var(--lime);animation:fill 2.1s cubic-bezier(.6,.05,.3,1) forwards}
+  @keyframes fill{to{width:100%}}
+  .load-pct{color:var(--lime);font-size:13px;letter-spacing:3px}
+
+  /* ── Nav ── */
+  nav{display:flex;justify-content:space-between;align-items:center;padding:18px 28px;
+    border-bottom:4px solid var(--ink);position:sticky;top:0;background:var(--paper);z-index:50}
+  .brand{font-weight:900;font-size:24px;letter-spacing:-1px;text-transform:uppercase}
+  .brand span{background:var(--lime);padding:0 6px;border:3px solid var(--ink);box-shadow:3px 3px 0 var(--ink)}
+  .nav-links{display:flex;gap:10px;flex-wrap:wrap}
+  .nav-links a{text-decoration:none;color:var(--ink);font-weight:700;font-size:13px;padding:8px 14px;
+    border:3px solid var(--ink);background:#fff;box-shadow:3px 3px 0 var(--ink);transition:.1s}
+  .nav-links a:hover{transform:translate(2px,2px);box-shadow:1px 1px 0 var(--ink)}
+  .nav-links a:nth-child(1){background:var(--pink)}
+  .nav-links a:nth-child(2){background:var(--blue);color:#fff}
+  .nav-links a:nth-child(3){background:var(--amber)}
+
+  /* ── Hero ── */
+  .hero{padding:72px 28px;max-width:1100px;margin:0 auto;display:grid;grid-template-columns:1.4fr 1fr;
+    gap:40px;align-items:center}
+  .hero h1{font-size:clamp(38px,7vw,82px);line-height:.95;letter-spacing:-3px;text-transform:uppercase}
+  .hero h1 em{font-style:normal;background:var(--lime);padding:0 10px;border:4px solid var(--ink);
+    box-shadow:var(--shadow);display:inline-block;transform:rotate(-2deg)}
+  .hero p{margin-top:22px;font-size:16px;line-height:1.6;max-width:46ch}
+  .hero .cta{margin-top:28px;display:inline-block;background:var(--ink);color:var(--lime);
+    font-weight:900;padding:16px 28px;border:4px solid var(--ink);box-shadow:var(--shadow);
+    text-decoration:none;text-transform:uppercase;letter-spacing:1px;transition:.1s}
+  .hero .cta:hover{transform:translate(3px,3px);box-shadow:2px 2px 0 var(--ink)}
+  .hero-card{border:4px solid var(--ink);background:#fff;box-shadow:var(--shadow);padding:0;overflow:hidden}
+  .hero-card .top{background:var(--ink);color:var(--lime);padding:10px 14px;font-size:12px;
+    display:flex;justify-content:space-between}
+  .hero-card pre{padding:18px;font-size:12.5px;line-height:1.7;white-space:pre-wrap}
+  .hero-card .k{color:var(--pink)} .hero-card .s{color:var(--blue)} .hero-card .c{color:#888}
+
+  /* ── Lab projects ── */
+  .lab{padding:40px 28px 90px;max-width:1100px;margin:0 auto}
+  .lab h2{font-size:clamp(28px,5vw,52px);text-transform:uppercase;letter-spacing:-2px;margin-bottom:6px}
+  .lab .sub{font-size:14px;margin-bottom:34px;border-left:6px solid var(--pink);padding-left:12px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:24px}
+  .proj{border:4px solid var(--ink);background:#fff;box-shadow:var(--shadow);padding:20px;
+    transition:.12s;cursor:pointer;position:relative}
+  .proj:hover{transform:translate(4px,4px) rotate(-1deg);box-shadow:2px 2px 0 var(--ink)}
+  .proj .tag{position:absolute;top:-14px;right:14px;font-size:11px;font-weight:900;padding:4px 8px;
+    border:3px solid var(--ink)}
+  .proj:nth-child(3n+1) .tag{background:var(--lime)}
+  .proj:nth-child(3n+2) .tag{background:var(--pink)}
+  .proj:nth-child(3n) .tag{background:var(--amber)}
+  .proj .num{font-size:13px;color:#888}
+  .proj h3{font-size:22px;text-transform:uppercase;margin:6px 0 10px;letter-spacing:-1px}
+  .proj p{font-size:13px;line-height:1.5}
+  .proj .stack{margin-top:14px;display:flex;gap:6px;flex-wrap:wrap}
+  .proj .stack span{font-size:10px;font-weight:700;background:var(--ink);color:#fff;padding:3px 7px}
+
+  footer{border-top:4px solid var(--ink);padding:24px 28px;display:flex;justify-content:space-between;
+    flex-wrap:wrap;gap:12px;font-size:12px}
+  @media(max-width:760px){.hero{grid-template-columns:1fr}.hero-card{order:-1}}
+</style>
+</head>
+<body>
+  <div id="loader">
+    <div class="load-logo">O-CODE</div>
+    <div class="load-bar"><div class="load-fill"></div></div>
+    <div class="load-pct" id="pct">BOOTING 0%</div>
+  </div>
+
+  <nav>
+    <div class="brand">O<span>CODE</span>LAB</div>
+    <div class="nav-links"><a href="#lab">LAB</a><a href="#build">BUILD</a><a href="#contact">CONTACT</a></div>
+  </nav>
+
+  <section class="hero">
+    <div>
+      <h1>SHIP <em>WEIRD</em> SOFTWARE.</h1>
+      <p>O-Code is a local AI builder that scaffolds, edits, and ships real code — fast, opinionated, and a little bit feral. Neo-brutalism by default.</p>
+      <a href="#lab" class="cta">▶ ENTER THE LAB</a>
+    </div>
+    <div class="hero-card">
+      <div class="top"><span>~/oai/build.js</span><span>● ● ●</span></div>
+      <pre><span class="c">// generated by O-Code</span>
+<span class="k">const</span> app = <span class="s">create</span>({
+  theme: <span class="s">'neo-brutalism'</span>,
+  loader: <span class="k">true</span>,
+  lab: [<span class="s">'boids'</span>, <span class="s">'ascii'</span>, <span class="s">'galaxy'</span>],
+});
+app.<span class="s">ship</span>();</pre>
+    </div>
+  </section>
+
+  <section class="lab" id="lab">
+    <h2>THE LAB</h2>
+    <div class="sub">EXPERIMENTS // half-finished // proudly broken</div>
+    <div class="grid" id="grid"></div>
+  </section>
+
+  <footer id="contact">
+    <div>© <span id="yr"></span> O-CODE LAB — built by O-AI</div>
+    <div>STATUS: <b style="background:var(--lime);padding:2px 6px;border:2px solid var(--ink)">SHIPPING</b></div>
+  </footer>
+
+<script>
+  // Loading screen → reveal
+  (function(){
+    var pct=document.getElementById('pct'),n=0;
+    var iv=setInterval(function(){n=Math.min(100,n+Math.ceil(Math.random()*9));pct.textContent='BOOTING '+n+'%';
+      if(n>=100){clearInterval(iv);setTimeout(function(){document.getElementById('loader').classList.add('gone');},350);}},120);
+  })();
+  document.getElementById('yr').textContent=new Date().getFullYear();
+
+  // Lab projects (original demo content)
+  var projects=[
+    {n:'01',t:'BOIDS',d:'Flocking simulation with 800 agents on canvas. Cohesion, alignment, separation.',s:['canvas','vanilla-js']},
+    {n:'02',t:'ASCII CAM',d:'Live webcam rendered as brutalist ASCII glyphs in real time.',s:['webrtc','shaders']},
+    {n:'03',t:'GALAXY',d:'Procedural particle galaxy you can fling around with your cursor.',s:['three.js','glsl']},
+    {n:'04',t:'KONAMI',d:'Hidden easter-egg engine. Up-up-down-down and the page goes feral.',s:['events','css']},
+    {n:'05',t:'TYPE RIOT',d:'A variable-font playground that screams when you scroll.',s:['fonts','scroll']},
+    {n:'06',t:'GRID GREMLIN',d:'Self-rearranging bento grid that never sits still.',s:['grid','motion']},
+  ];
+  var grid=document.getElementById('grid');
+  grid.innerHTML=projects.map(function(p){
+    return '<div class="proj"><div class="tag">LAB</div><div class="num">'+p.n+'</div>'+
+      '<h3>'+p.t+'</h3><p>'+p.d+'</p><div class="stack">'+
+      p.s.map(function(x){return '<span>'+x+'</span>';}).join('')+'</div></div>';
+  }).join('');
+  // Brutalist hover: random tiny rotation
+  document.querySelectorAll('.proj').forEach(function(el){
+    el.addEventListener('mouseenter',function(){el.style.setProperty('--r',(Math.random()*3-1.5)+'deg');});
+  });
+</script>
+</body>
+</html>
