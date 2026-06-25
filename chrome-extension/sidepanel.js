@@ -1078,33 +1078,64 @@ async function researchQuiet(query) {
 }
 
 // Fill the current form CORRECTLY from remembered facts (right value in right field).
-async function fillFormSmart() {
+function fillData() {
   const name = (state.facts.name || (state.userProfile && state.userProfile.askedFacts && state.userProfile.askedFacts.name) || '').trim();
   const parts = name.split(/\s+/);
-  const data = {
+  return {
     fullName: name,
     firstName: parts[0] || '',
     lastName: parts.slice(1).join(' ') || '',
     email: state.facts.email || state.profileEmail || '',
     phone: state.facts.phone || '',
     website: state.facts.website || '',
-    city: state.facts.city || ''
+    city: state.facts.city || '',
+    coverLetter: state.facts.coverLetter || ''
   };
-  const have = Object.entries(data).filter(([k, v]) => v).map(([k]) => k);
-  if (!have.length) {
-    addMsg('ai', 'I don’t know your details yet, so I won’t put random text in the form. Tell me a few things first — e.g. "my name is Sankalp Kulkarni", "my email is user-456c688d@example.com", "my phone is …" — then say "fill this form".');
-    return { ok: false };
-  }
-  const card = addStepCard('Filling the form with your real details…');
+}
+async function fillFormSmart() {
+  const data = fillData();
+  const card = addStepCard('Reading the form…');
   const r = await bg({ type: 'SMART_FILL', data });
-  if (!r || !r.ok) { card.fail('No fillable fields found'); addMsg('ai', 'I couldn’t find a fillable form on this page.'); return { ok: false }; }
-  card.ok('Filled: ' + (r.filled.length ? r.filled.join(', ') : 'nothing matched'));
-  let msg = r.filled.length ? ('Filled in ' + r.filled.length + ' field' + (r.filled.length > 1 ? 's' : '') + ' with your real info — only the ones I could match, nothing made up.') : 'I didn’t find fields matching what I know about you, so I left it blank rather than guess.';
-  if (r.hitSecret) msg += ' 🔐 There’s a password field — please type that yourself.';
-  const missing = ['name', 'email', 'phone'].filter(k => !state.facts[k] && !(k === 'email' && state.profileEmail));
-  if (missing.length) msg += ' (I still don’t know your ' + missing.join(' / ') + ' — tell me and I’ll use it next time.)';
+  if (!r || !r.ok) { card.fail('No fillable fields found'); addMsg('ai', 'I couldn’t find a fillable form on this page — make sure the application form is actually open on screen.'); return { ok: false }; }
+  card.ok(r.filled.length ? ('Filled: ' + r.filled.join(', ')) : 'Read the form');
+
+  let msg = '';
+  if (r.filled.length) msg = '✅ Filled ' + r.filled.length + ' field' + (r.filled.length > 1 ? 's' : '') + ' with your real info (' + r.filled.slice(0, 6).join(', ') + ') — nothing made up.';
+  else msg = 'I read the form but couldn’t match any fields to what I currently know about you.';
+  if (r.hitSecret) msg += ' 🔐 Password field skipped — type that yourself.';
+
+  // Figure out what the form still needs that we DON'T know, and ask for it once.
+  const need = [];
+  if (!data.fullName) need.push('full name');
+  if (!data.email) need.push('email');
+  if (/phone|mobile|tel|contact number/i.test((r.unmatched || []).join(' ')) && !data.phone) need.push('phone');
+  // Any leftover unmatched fields that look like personal info
+  const leftover = (r.unmatched || []).filter(l => /name|phone|mobile|city|address|company|college|university|experience|portfolio|linkedin|github/.test(l) && !/email/.test(l));
+  if (need.length || leftover.length) {
+    state._pendingFill = true;
+    msg += '\n\n📝 To finish, I just need: ' + [...new Set(need.concat(leftover.slice(0, 4)))].join(', ') + '.\nJust type them (e.g. "name Sankalp Kulkarni, phone 98765 43210") and I’ll fill the rest and remember them.';
+  } else if (r.filled.length) {
+    msg += ' Review it and submit when you’re happy — I’ll never auto-submit a job application without you.';
+  }
   addMsg('ai', msg);
   return { ok: true };
+}
+// When the user replies with the missing details, capture + re-fill.
+async function completePendingFill(reply) {
+  state._pendingFill = false;
+  addMsg('usr', reply);
+  // pull structured facts out of the reply
+  const grab = (re) => { const m = reply.match(re); return m ? m[1].trim() : ''; };
+  const name = grab(/\bname[:\s]+([a-z][a-z .'-]{1,40}?)(?=,|;|\.|$)/i) || (/^[A-Z][a-z]+ [A-Z][a-z]+$/.test(reply.trim()) ? reply.trim() : '');
+  const email = grab(/([\w.+-]+@[\w-]+\.[\w.-]+)/);
+  const phone = grab(/\b(?:phone|mobile|tel|number)?[:\s]*(\+?\d[\d\s()-]{7,})/i);
+  const city = grab(/\bcity[:\s]+([a-z .'-]{2,30}?)(?=,|;|\.|$)/i);
+  if (name) state.facts.name = name;
+  if (email) state.facts.email = email;
+  if (phone) state.facts.phone = phone.trim();
+  if (city) state.facts.city = city;
+  persistMemory();
+  await fillFormSmart();
 }
 
 // ── GitHub integration (uses the user's Personal Access Token, stored locally) ──
@@ -1583,6 +1614,11 @@ function send() {
     addMsg('usr', t);
     state.busy = true; $('send-btn').disabled = true;
     setInstagramBio(t).finally(() => { state.busy = false; $('send-btn').disabled = false; });
+    return;
+  }
+  if (state._pendingFill) {
+    state.busy = true; $('send-btn').disabled = true;
+    completePendingFill(t).finally(() => { state.busy = false; $('send-btn').disabled = false; });
     return;
   }
   handleTask(t);

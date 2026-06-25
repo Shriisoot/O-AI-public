@@ -130,43 +130,69 @@ function _pageFillLogin(args) {
 
 // Fill a form INTELLIGENTLY: match each field to the right value by its label/type,
 // fill ONLY what we actually know, never invent, never touch secrets, never overwrite.
+// Works with React/Vue/Angular (native setter + full event sequence) and same-origin iframes.
 function _pageSmartFill(data) {
   function labelOf(el) {
-    let l = el.getAttribute('aria-label') || el.placeholder || '';
-    if (!l && el.id) { try { const le = document.querySelector('label[for="' + (window.CSS && CSS.escape ? CSS.escape(el.id) : el.id) + '"]'); if (le) l = le.innerText; } catch (e) {} }
+    let l = el.getAttribute('aria-label') || '';
+    const lb = el.getAttribute('aria-labelledby');
+    if (!l && lb) { try { l = lb.split(/\s+/).map(id => { const e = document.getElementById(id); return e ? e.innerText : ''; }).join(' '); } catch (e) {} }
+    if (!l && el.id) { try { const le = (el.getRootNode() || document).querySelector('label[for="' + (window.CSS && CSS.escape ? CSS.escape(el.id) : el.id) + '"]'); if (le) l = le.innerText; } catch (e) {} }
     if (!l) { const p = el.closest && el.closest('label'); if (p) l = p.innerText; }
-    if (!l) l = (el.name || '') + ' ' + (el.id || '') + ' ' + (el.getAttribute('autocomplete') || '');
-    return (l || '').replace(/\s+/g, ' ').trim().toLowerCase();
+    // preceding label-ish text node / sibling
+    if (!l) { let s = el.previousElementSibling; let hops = 0; while (s && hops < 2) { if (/label|span|div|p/i.test(s.tagName) && (s.innerText || '').trim().length < 50) { l = s.innerText; break; } s = s.previousElementSibling; hops++; } }
+    if (!l) l = el.placeholder || '';
+    l = (l + ' ' + (el.name || '') + ' ' + (el.id || '') + ' ' + (el.getAttribute('autocomplete') || '') + ' ' + (el.getAttribute('data-testid') || ''));
+    return l.replace(/\s+/g, ' ').trim().toLowerCase();
   }
   function setVal(el, val) {
-    const proto = el.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
-    const setter = Object.getOwnPropertyDescriptor(proto, 'value').set;
-    el.focus(); try { setter.call(el, val); } catch (e) { el.value = val; }
-    el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true }));
+    const tag = el.tagName;
+    const proto = tag === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : (tag === 'SELECT' ? window.HTMLSelectElement.prototype : window.HTMLInputElement.prototype);
+    el.focus();
+    el.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true }));
+    try { const setter = Object.getOwnPropertyDescriptor(proto, 'value').set; setter.call(el, val); } catch (e) { try { el.value = val; } catch (x) {} }
+    if (el.isContentEditable) { el.textContent = val; }
+    el.dispatchEvent(new InputEvent('input', { bubbles: true, data: val, inputType: 'insertText' }));
+    el.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+    el.dispatchEvent(new Event('blur', { bubbles: true }));
   }
-  const fields = [...document.querySelectorAll('input, textarea')];
-  const filled = []; let hitSecret = false;
+  function valueFor(el) {
+    const type = (el.type || '').toLowerCase();
+    const lbl = labelOf(el);
+    if (type === 'email' || /e-?mail/.test(lbl)) return data.email;
+    if (/first[\s_]*name|given[\s_]*name|\bfname\b|\bfirst\b/.test(lbl)) return data.firstName;
+    if (/last[\s_]*name|sur[\s_]*name|family[\s_]*name|\blname\b|\blast\b/.test(lbl)) return data.lastName;
+    if (/full[\s_]*name|your name|\bname\b|applicant/.test(lbl)) return data.fullName;
+    if (type === 'tel' || /phone|mobile|cell|contact number|whatsapp/.test(lbl)) return data.phone;
+    if (type === 'url' || /website|portfolio|\burl\b|\bsite\b|linkedin|github/.test(lbl)) return data.website;
+    if (/city|town/.test(lbl)) return data.city;
+    if (el.tagName === 'TEXTAREA' && /cover|message|about you|why|tell us|introduce|note/.test(lbl)) return data.coverLetter;
+    return '';
+  }
+  function collectFields(root) {
+    let out = [...root.querySelectorAll('input, textarea, [contenteditable="true"]')];
+    root.querySelectorAll('iframe').forEach(f => { try { if (f.contentDocument) out = out.concat(collectFields(f.contentDocument)); } catch (e) {} });
+    return out;
+  }
+  const fields = collectFields(document);
+  const filled = []; const unmatched = []; let hitSecret = false;
   for (const el of fields) {
     const type = (el.type || '').toLowerCase();
     if (['hidden', 'submit', 'button', 'file', 'checkbox', 'radio', 'image', 'reset', 'range', 'color'].includes(type)) continue;
+    if (el.disabled || el.readOnly || el.offsetParent === null && !el.isContentEditable) { /* skip hidden/disabled */ if (el.offsetParent === null) continue; }
     const idn = ((el.name || '') + ' ' + (el.id || '') + ' ' + (el.getAttribute('autocomplete') || '')).toLowerCase();
-    if (type === 'password' || /pass|pwd|otp|cvv|cvc|card|ssn|secret|security code/.test(idn)) { hitSecret = true; continue; }
-    if (el.value && el.value.trim()) continue; // never overwrite what the user already typed
-    const lbl = labelOf(el);
-    let val = '';
-    if (type === 'email' || /e-?mail/.test(lbl) || /email/.test(idn)) val = data.email;
-    else if (/first[\s_]*name|given[\s_]*name|\bfname\b|\bfirst\b/.test(lbl + ' ' + idn)) val = data.firstName;
-    else if (/last[\s_]*name|sur[\s_]*name|family[\s_]*name|\blname\b|\blast\b/.test(lbl + ' ' + idn)) val = data.lastName;
-    else if (/full[\s_]*name|your name|^name$|\bname\b/.test(lbl) || /(^|[\s_])name([\s_]|$)/.test(idn)) val = data.fullName;
-    else if (type === 'tel' || /phone|mobile|cell|contact number|whatsapp/.test(lbl + ' ' + idn)) val = data.phone;
-    else if (type === 'url' || /website|portfolio|url|\bsite\b|linkedin|github/.test(lbl + ' ' + idn)) val = data.website;
-    else if (/city|town/.test(lbl + ' ' + idn)) val = data.city;
+    if (type === 'password' || /pass|pwd|otp|cvv|cvc|\bcard\b|ssn|secret|security code/.test(idn)) { hitSecret = true; continue; }
+    if ((el.value && el.value.trim()) || (el.isContentEditable && (el.innerText || '').trim())) continue; // never overwrite
+    const val = valueFor(el);
     if (val) {
       try { const r = el.getBoundingClientRect(); document.dispatchEvent(new CustomEvent('oai-cursor', { detail: { x: r.left + r.width / 2, y: r.top + r.height / 2, click: true } })); } catch (e) {}
-      setVal(el, val); filled.push((lbl || type).slice(0, 30));
+      setVal(el, val); filled.push((labelOf(el) || type).slice(0, 30));
+    } else {
+      const lbl = labelOf(el);
+      if (lbl && lbl.length < 40) unmatched.push(lbl);
     }
   }
-  return { ok: true, filled, hitSecret };
+  return { ok: true, filled, unmatched: [...new Set(unmatched)].slice(0, 12), hitSecret };
 }
 
 // Read a page's form fields (labels + types) so the agent can help set up a profile.
