@@ -1365,6 +1365,9 @@ button, .ni, .ibtn, .sbtn, .btn, .pi, .tb-dot,
 
 </div><!-- /app -->
 
+<!-- O-AI Core: Planner state machine + plan graph (Vol 5). Shared with Node tests.
+     Served same-origin from project root (/core/) so it passes CSP script-src 'self'. -->
+<script src="/core/planner.js"></script>
 <script>
 /* O-AI v4.0 — Full Agent Edition Frontend */
 (function(){
@@ -4775,6 +4778,11 @@ async function runAgentTask(){
   var sb=document.getElementById('agent-start-btn');
   if(sb)sb.disabled=true;
   var _taskStart=Date.now();
+  // ── M2: Planner lifecycle state machine (Vol 5). Advisory/observability —
+  //    governs + validates the documented state flow without changing execution. ──
+  var _sm = (window.OAIPlanner) ? new OAIPlanner.PlannerStateMachine() : null;
+  var _planGraph = null;
+  function _smGo(s){ try{ if(_sm) _sm.tryTransition(s); }catch(_){} }
   agentLog('TASK: '+task,'step');
   // Learn from agent task input (picks up names, prefs, locations stated in agent panel)
   try{learnFromAgentChat(task);}catch(_){}
@@ -5171,7 +5179,7 @@ async function runAgentTask(){
       }
     }
 
-    agentLog('Planning…','info'); agentProgress(5,'Planning…');
+    _smGo('Planning'); agentLog('Planning…','info'); agentProgress(5,'Planning…');
 
     // Build user-name placeholder for examples (use real name if known, else generic)
     var _uname2=(DATA&&DATA.userName)||'';
@@ -5976,6 +5984,9 @@ async function runAgentTask(){
     // repeat: how many times to run the full step list (default 1, max 500)
     var _repeatCount=Math.max(1,Math.min(parseInt(plan.repeat)||1,500));
     var _repeatDelay=Math.max(500,parseInt(plan.delay_ms)||1200); // ms between iterations
+    // M2: build a dependency-aware plan graph (Vol 5 Ch4) + enter Executing state
+    try{ if(window.OAIPlanner) _planGraph=OAIPlanner.PlanGraph.fromSteps(steps); }catch(_){}
+    _smGo('Executing');
     for(var _iter=0;_iter<_repeatCount&&!agentStopReq;_iter++){
       if(_repeatCount>1) agentLog('Iteration '+(_iter+1)+' of '+_repeatCount,'info');
       for(var i=0;i<steps.length&&!agentStopReq;i++){
@@ -5993,6 +6004,7 @@ async function runAgentTask(){
         }
         // ── Adaptive self-correction: if the step failed, try ONE smart alternative ──
         if(res && res.ok===false && !res.stopped && !agentStopReq){
+          _smGo('Recovering');
           try{
             var _retry=await Promise.race([
               _retryStepSmart(steps[i], i+1, steps.length),
@@ -6000,7 +6012,10 @@ async function runAgentTask(){
             ]);
             if(_retry && _retry.ok){ res=_retry; agentLog('✓ Recovered on retry','ok'); }
           }catch(_){}
+          _smGo('Executing'); // resume execution after a recovery attempt
         }
+        // M2: reflect step outcome on the plan graph (Vol 5 Ch4) — first pass only
+        try{ if(_planGraph&&_iter===0) _planGraph.markStatus('n'+i, (res&&res.ok)?'done':'failed'); }catch(_){}
         _stepResults.push({ok:!!(res&&res.ok), type:(steps[i]&&steps[i].type)||'?', desc:(steps[i]&&steps[i].description)||(steps[i]&&steps[i].type)||'step', error:(res&&res.error)||''});
         if(el){el.style.background=(res&&res.ok)?'rgba(16,185,129,.08)':'rgba(248,113,113,.08)';el.style.color=(res&&res.ok)?'#10b981':'#f87171';el.style.borderColor=(res&&res.ok)?'rgba(16,185,129,.3)':'rgba(248,113,113,.3)';}
         if(res&&res.stopped)break;
@@ -6008,13 +6023,15 @@ async function runAgentTask(){
       // Pause between iterations (skip delay after the last one)
       if(_iter<_repeatCount-1&&!agentStopReq) await new Promise(r=>setTimeout(r,_repeatDelay));
     }
-    if(agentStopReq){agentLog('Stopped','warn');agentProgress(0,'Stopped');}
+    if(agentStopReq){_smGo('Cancelled');agentLog('Stopped','warn');agentProgress(0,'Stopped');}
     else{
       var _elapsed=((Date.now()-_taskStart)/1000).toFixed(1);
       // ── HONEST completion verdict ──────────────────────────────────
       // Never claim "done" unless the action steps actually succeeded.
       // complete/speak steps are cosmetic and excluded from the verdict.
+      _smGo('Verifying');
       var _verdict=summariseAgentOutcome(_stepResults, task, _elapsed);
+      _smGo(_verdict.level==='err' ? 'Failed' : 'Completed');
       agentLog(_verdict.log, _verdict.level);
       agentProgress(_verdict.level==='err'?0:100, _verdict.progress);
       // Speak the real outcome — speak() self-gates on voiceOutputOn (auto-speak)
