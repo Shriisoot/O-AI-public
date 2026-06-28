@@ -14,6 +14,11 @@ const auth     = require('./auth.js');
 const scanner  = require('./scanner.js');
 const imggen   = require('./imggen.js');
 const mediactrl= require('./mediactrl.js');
+// ── O-AI Core seams (Milestone M1 — Volumes 2/6/7). Additive, behavior-preserving. ──
+const { EventBus, CORE_EVENTS } = require('./core/event-bus');
+const { ToolRegistry } = require('./core/tool-registry');
+const { MemoryService } = require('./core/memory-service');
+let oaiBus = null, oaiTools = null, oaiMemory = null; // initialized in startOaiBridge()
 
 // ── Crash prevention: never let an unexpected error take the whole app down ──
 process.on('uncaughtException', (err) => {
@@ -963,6 +968,19 @@ let oaiBridge = null;
 const OAI_BRIDGE_PORT = 7421;
 function startOaiBridge() {
   if (oaiBridge) return;
+  // ── M1: initialize Core seams (once). Behavior-preserving wrappers. ──
+  if (!oaiBus) {
+    oaiBus = new EventBus();
+    oaiMemory = new MemoryService({ load: readStore, save: writeStore, bus: oaiBus });
+    oaiTools = new ToolRegistry({ bus: oaiBus });
+    // Register existing capabilities as first-class tools (Vol 2 Ch5 / Vol 7).
+    oaiTools.register({ id: 'web_search', name: 'Web Search', description: 'Background web search', permissions: ['network'],
+      run: (i) => runWebSearch(i.query || '', i.maxPages || 4) });
+    oaiTools.register({ id: 'send_email', name: 'Send Email', description: 'Send email via configured SMTP', permissions: ['network'],
+      validate: (i) => i && i.to ? true : 'recipient (to) required',
+      run: (i) => sendEmailSmtp({ to: i.to, subject: i.subject, body: i.body }) });
+    log('[core] M1 seams ready — EventBus, ToolRegistry(' + oaiTools.list().length + ' tools), MemoryService');
+  }
   const setCors = (res) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
@@ -981,6 +999,10 @@ function startOaiBridge() {
       return;
     }
 
+    // M1 observability: registered tools + recent event/audit log (read-only).
+    if (req.method === 'GET' && url === '/tools') { sendJson(res, 200, { ok:true, tools: oaiTools ? oaiTools.list() : [] }); return; }
+    if (req.method === 'GET' && url === '/events') { sendJson(res, 200, { ok:true, events: oaiBus ? oaiBus.history().slice(-50) : [], audit: oaiTools ? oaiTools.audit().slice(-50) : [] }); return; }
+
     if (req.method === 'POST' && (url === '/chat' || url === '/plan')) {
       let body = '';
       req.on('data', c => { body += c; if (body.length > 4e6) req.destroy(); });
@@ -991,6 +1013,7 @@ function startOaiBridge() {
           if (!e) return sendJson(res, 503, { ok:false, error:'O-AI engine not available' });
           if (!e.getStatus().loaded) return sendJson(res, 503, { ok:false, error:'No model loaded. Open the O-AI app and load a model first.' });
           const r = await e.chat(data.messages || [], data.maxTokens || 1024);
+          try { oaiBus && oaiBus.emit(CORE_EVENTS.MODEL_RESPONSE, { via: 'bridge', ok: !!(r && r.ok), chars: (r && r.content || '').length }); } catch (_) {}
           sendJson(res, 200, r);
         } catch (err) { sendJson(res, 500, { ok:false, error: err.message }); }
       });
@@ -1005,8 +1028,8 @@ function startOaiBridge() {
       req.on('end', async () => {
         try {
           const d = JSON.parse(body || '{}');
-          const r = await runWebSearch(d.query || '', d.maxPages || 4);
-          sendJson(res, 200, r);
+          const ex = await oaiTools.execute('web_search', { query: d.query || '', maxPages: d.maxPages || 4 }, { permissions: ['network'] });
+          sendJson(res, 200, ex.ok ? ex.result : { ok: false, error: ex.error });
         } catch (err) { sendJson(res, 500, { ok:false, error: err.message }); }
       });
       return;
@@ -1020,7 +1043,8 @@ function startOaiBridge() {
       req.on('end', async () => {
         try {
           const d = JSON.parse(body || '{}');
-          const r = await sendEmailSmtp({ to: d.to, subject: d.subject, body: d.body });
+          const ex = await oaiTools.execute('send_email', { to: d.to, subject: d.subject, body: d.body }, { permissions: ['network'] });
+          const r = ex.ok ? ex.result : { ok: false, error: ex.error };
           sendJson(res, r.ok ? 200 : 400, r);
         } catch (err) { sendJson(res, 500, { ok:false, error: err.message }); }
       });
