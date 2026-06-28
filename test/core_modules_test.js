@@ -85,6 +85,36 @@ async function main() {
   const mem2 = new MemoryService({ load: () => store, save: (o) => { store = o; } });
   ok('persistence across instances', mem2.getNotes().length === mem.getNotes().length);
 
+  // ── MemoryService: retrieval / ranking (M3) ──
+  let store3 = {};
+  const m3 = new MemoryService({ load: () => store3, save: (o) => { store3 = o; } });
+  m3.appendConversation('user', 'I love hiking in the mountains every weekend');
+  m3.appendConversation('user', 'my favorite programming language is rust');
+  m3.addNote('the user enjoys mountain trekking and nature');
+  const sim = m3.similarity('mountain hiking', 'hiking in the mountains');
+  ok('similarity > 0 for overlapping text', sim > 0);
+  ok('similarity = 0 for disjoint text', m3.similarity('quantum physics', 'banana smoothie recipe') === 0);
+  const ret = m3.retrieve('mountain hiking');
+  ok('retrieve returns ranked results', ret.length >= 1 && ret[0].relevance > 0);
+  ok('retrieve ranks the most relevant first', /mountain|hiking|trekking/.test(ret[0].text));
+  ok('retrieve filters out irrelevant', ret.every(r => r.relevance > 0));
+  ok('retrieve empty query → []', m3.retrieve('').length === 0);
+  // pluggable embedder is honored
+  const mE = new MemoryService({ load: () => ({ agentNotes: [{ text: 'x' }] }), save: () => {}, embedder: () => ({ TAG: 1 }) });
+  ok('custom embedder used (everything matches)', mE.retrieve('anything').length >= 1);
+  // replacePrefixNotes: one commit, replaces all matching
+  let store4 = { agentNotes: [{ text: 'keep me' }, { text: 'ext: old1' }, { text: 'ext: old2' }] };
+  const m4 = new MemoryService({ load: () => store4, save: (o) => { store4 = o; } });
+  m4.replacePrefixNotes('ext: ', ['ext: new1', 'ext: new2', 'ext: new3']);
+  ok('replacePrefixNotes clears old prefix notes', !m4.getNotes().some(n => /old/.test(n.text)));
+  ok('replacePrefixNotes adds new + keeps others', m4.getNotes().some(n => n.text === 'keep me') && m4.getNotes().filter(n => n.text.startsWith('ext: ')).length === 3);
+  // appendConversationDedup
+  let store5 = { conversationHistory: [{ role: 'user', text: 'hello there' }] };
+  const m5 = new MemoryService({ load: () => store5, save: (o) => { store5 = o; } });
+  m5.appendConversationDedup([{ role: 'user', text: 'hello there' }, { role: 'assistant', text: 'hi!' }]);
+  ok('appendConversationDedup skips dupes, adds new', m5.getConversation().length === 2);
+  ok('stats reports counts', m5.stats().conversation === 2);
+
   console.log('\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
   console.log('RESULT: ' + pass + ' passed, ' + fail + ' failed');
   process.exit(fail ? 1 : 0);
