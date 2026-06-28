@@ -18,7 +18,9 @@ const mediactrl= require('./mediactrl.js');
 const { EventBus, CORE_EVENTS } = require('./core/event-bus');
 const { ToolRegistry } = require('./core/tool-registry');
 const { MemoryService } = require('./core/memory-service');
-let oaiBus = null, oaiTools = null, oaiMemory = null; // initialized in startOaiBridge()
+const { PermissionEngine } = require('./core/permission-engine');
+const { AuditLog } = require('./core/audit-log');
+let oaiBus = null, oaiTools = null, oaiMemory = null, oaiPerms = null, oaiAudit = null; // initialized in startOaiBridge()
 
 // ── Crash prevention: never let an unexpected error take the whole app down ──
 process.on('uncaughtException', (err) => {
@@ -972,7 +974,9 @@ function startOaiBridge() {
   if (!oaiBus) {
     oaiBus = new EventBus();
     oaiMemory = new MemoryService({ load: readStore, save: writeStore, bus: oaiBus });
-    oaiTools = new ToolRegistry({ bus: oaiBus });
+    oaiPerms = new PermissionEngine({ load: readStore, save: writeStore });
+    oaiAudit = new AuditLog({ load: readStore, save: writeStore });
+    oaiTools = new ToolRegistry({ bus: oaiBus, permissionEngine: oaiPerms, auditLog: oaiAudit });
     // Register existing capabilities as first-class tools (Vol 2 Ch5 / Vol 7).
     oaiTools.register({ id: 'web_search', name: 'Web Search', description: 'Background web search', permissions: ['network'],
       run: (i) => runWebSearch(i.query || '', i.maxPages || 4) });
@@ -1086,6 +1090,24 @@ function startOaiBridge() {
       });
       return;
     }
+
+    // M5: permission governance + audit trail (Vol 16 Ch7/Ch12/Ch17).
+    if (req.method === 'GET' && url === '/permissions') { sendJson(res, 200, { ok:true, permissions: oaiPerms.list() }); return; }
+    if (req.method === 'POST' && url === '/permissions') {
+      let body = '';
+      req.on('data', c => { body += c; if (body.length > 1e5) req.destroy(); });
+      req.on('end', () => {
+        try {
+          const d = JSON.parse(body || '{}');
+          if (!d.permission || (d.action !== 'grant' && d.action !== 'revoke')) return sendJson(res, 400, { ok:false, error:'need {action:"grant|revoke", permission}' });
+          oaiPerms[d.action](d.permission);
+          oaiAudit.append({ actor: 'user', action: 'permission:' + d.action, target: d.permission, status: 'ok' });
+          sendJson(res, 200, { ok:true, permissions: oaiPerms.list() });
+        } catch (err) { sendJson(res, 500, { ok:false, error: err.message }); }
+      });
+      return;
+    }
+    if (req.method === 'GET' && url === '/audit') { sendJson(res, 200, { ok:true, audit: oaiAudit.recent(100), integrity: oaiAudit.verify() }); return; }
 
     // M3: memory observability + semantic retrieval (Vol 6 Ch8/Ch14/Ch15).
     if (req.method === 'GET' && url === '/memory') { sendJson(res, 200, { ok:true, stats: oaiMemory.stats() }); return; }

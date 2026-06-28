@@ -21,12 +21,15 @@ const { CORE_EVENTS, newCorrelationId } = require('./event-bus');
  */
 
 class ToolRegistry {
-  /** @param {{bus?:object, auditLimit?:number}} [opts] */
+  /** @param {{bus?:object, auditLimit?:number, permissionEngine?:object, auditLog?:object}} [opts] */
   constructor(opts = {}) {
     this._tools = new Map();
     this._bus = opts.bus || null;
     this._audit = [];
     this._auditLimit = opts.auditLimit || 1000;
+    // M5 (optional): zero-trust permission decisions + tamper-evident audit log.
+    this._perms = opts.permissionEngine || null;
+    this._auditLog = opts.auditLog || null;
   }
 
   register(def) {
@@ -54,11 +57,19 @@ class ToolRegistry {
     const tool = this._tools.get(id);
     if (!tool) return this._fail(id, 'Unknown tool: ' + id, correlationId, 0);
 
-    // Permission gate: caller must grant every permission the tool declares.
-    const granted = ctx.permissions || ctx.grantedPermissions || null; // null = trusted/local
-    if (granted && tool.permissions.length) {
-      const missing = tool.permissions.filter(p => !granted.includes(p));
-      if (missing.length) return this._fail(id, 'Permission denied: ' + missing.join(', '), correlationId, 0);
+    // Permission gate.
+    if (this._perms && tool.permissions.length) {
+      // Zero-trust engine (M5): allow / deny / needs-approval per permission.
+      const d = this._perms.checkAll(tool.permissions, ctx);
+      if (d.decision === 'deny') { this._logAudit(id, 'denied', ctx, { permission: d.permission, reason: d.reason }); return this._fail(id, 'Permission denied: ' + d.permission + ' (' + d.reason + ')', correlationId, 0); }
+      if (d.decision === 'approve') { this._logAudit(id, 'needs-approval', ctx, { permission: d.permission, risk: d.risk }); return { ok: false, needsApproval: true, permission: d.permission, risk: d.risk, reason: d.reason, correlationId, ms: 0 }; }
+    } else {
+      // Simple gate (no engine): caller must grant every declared permission.
+      const granted = ctx.permissions || ctx.grantedPermissions || null; // null = trusted/local
+      if (granted && tool.permissions.length) {
+        const missing = tool.permissions.filter(p => !granted.includes(p));
+        if (missing.length) return this._fail(id, 'Permission denied: ' + missing.join(', '), correlationId, 0);
+      }
     }
     // Input validation contract.
     if (typeof tool.validate === 'function') {
@@ -72,11 +83,13 @@ class ToolRegistry {
       const result = await _withTimeout(tool.run(input, Object.assign({ correlationId }, ctx)), tool.timeoutMs, id);
       const ms = Date.now() - started;
       this._record({ id, ok: true, ms, correlationId });
+      this._logAudit(id, 'ok', ctx, { ms, input: _redact(input) });
       this._emit(CORE_EVENTS.TOOL_FINISHED, { tool: id, ok: true, ms }, correlationId);
       return { ok: true, result, correlationId, ms };
     } catch (e) {
       const ms = Date.now() - started;
       this._record({ id, ok: false, ms, correlationId, error: e.message });
+      this._logAudit(id, 'error', ctx, { ms, error: e.message });
       this._emit(CORE_EVENTS.ERROR_RAISED, { tool: id, error: e.message }, correlationId);
       this._emit(CORE_EVENTS.TOOL_FINISHED, { tool: id, ok: false, ms, error: e.message }, correlationId);
       return { ok: false, error: e.message, correlationId, ms };
@@ -84,6 +97,10 @@ class ToolRegistry {
   }
 
   audit() { return this._audit.slice(); }
+  _logAudit(id, status, ctx, meta) {
+    if (!this._auditLog) return;
+    try { this._auditLog.append({ actor: (ctx && ctx.actor) || 'agent', action: 'tool:' + id, target: id, status, meta }); } catch (_) {}
+  }
 
   _fail(id, error, correlationId, ms) {
     this._record({ id, ok: false, ms, correlationId, error });
