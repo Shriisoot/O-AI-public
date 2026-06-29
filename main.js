@@ -20,7 +20,13 @@ const { ToolRegistry } = require('./core/tool-registry');
 const { MemoryService } = require('./core/memory-service');
 const { PermissionEngine } = require('./core/permission-engine');
 const { AuditLog } = require('./core/audit-log');
-let oaiBus = null, oaiTools = null, oaiMemory = null, oaiPerms = null, oaiAudit = null; // initialized in startOaiBridge()
+// M7 RAG (Vol 12) — interface-driven; concrete providers chosen here only.
+const { Chunker } = require('./core/rag/chunker');
+const { EmbeddingManager, BgeSmallProvider } = require('./core/rag/embedding-manager');
+const { MemoryVectorStore, SqliteVectorStore } = require('./core/rag/knowledge-store');
+const { LocalFileSource, WorkspaceSource, SourceRegistry } = require('./core/rag/sources');
+const { RAGService } = require('./core/rag/rag-service');
+let oaiBus = null, oaiTools = null, oaiMemory = null, oaiPerms = null, oaiAudit = null, oaiRag = null; // initialized in startOaiBridge()
 
 // ── Crash prevention: never let an unexpected error take the whole app down ──
 process.on('uncaughtException', (err) => {
@@ -968,6 +974,38 @@ function createTray() {
 // ════════════════════════════════════════════════════════════════════
 let oaiBridge = null;
 const OAI_BRIDGE_PORT = 7421;
+
+// ── M7: RAG init (Vol 12). Concrete providers chosen ONLY here; the RAG core
+//    depends on interfaces. Async (sql.js + embeddings load lazily); the app
+//    stays usable while it warms up. Graceful fallbacks keep it local-first. ──
+async function initRag() {
+  if (oaiRag) return;
+  const fsAdapter = {
+    readText: async (p) => fs.readFileSync(p, 'utf8'),
+    readdir: async (d) => fs.readdirSync(d, { withFileTypes: true }).map(e => ({ name: e.name, path: path.join(d, e.name), isDir: e.isDirectory() })),
+    stat: async (p) => { const s = fs.statSync(p); return { size: s.size, mtimeMs: s.mtimeMs }; },
+  };
+  // Embeddings: local bge-small default; built-in lexical fallback if unavailable.
+  const embeddings = new EmbeddingManager({ providers: [new BgeSmallProvider()], activeId: 'bge-small', bus: oaiBus });
+  // Store: durable SQLite if sql.js loads, else in-memory (still functional).
+  let store; const dbPath = path.join(DATA_DIR, 'rag.sqlite');
+  try {
+    const data = fs.existsSync(dbPath) ? new Uint8Array(fs.readFileSync(dbPath)) : null;
+    store = await SqliteVectorStore.open({ data, onSave: (buf) => { try { fs.writeFileSync(dbPath, Buffer.from(buf)); } catch (_) {} } });
+    log('[rag] store: SQLite (' + dbPath + ')');
+  } catch (e) { store = new MemoryVectorStore(); log('[rag] store: in-memory (sqlite unavailable: ' + e.message + ')'); }
+  const sources = new SourceRegistry();
+  sources.register(new LocalFileSource(fsAdapter));
+  sources.register(new WorkspaceSource(fsAdapter, {}));
+  oaiRag = new RAGService({ chunker: new Chunker(), embeddings, store, sources, bus: oaiBus, audit: oaiAudit });
+  // RAG as first-class, permission-gated, audited tools (planner-orchestrated).
+  oaiTools.register({ id: 'rag_query', name: 'RAG Query', description: 'Retrieve grounded context from indexed knowledge', permissions: ['rag:read'],
+    validate: (i) => i && i.query ? true : 'query required', run: (i) => oaiRag.query(i.query, i.opts || {}) });
+  oaiTools.register({ id: 'rag_index', name: 'RAG Index', description: 'Index documents/sources into knowledge (opt-in)', permissions: ['rag:index'],
+    run: (i) => i.source ? oaiRag.indexFromSource(i.source, i.selector, i.meta || {}) : oaiRag.indexDocument(i.doc || i) });
+  log('[rag] ready — embeddings=' + embeddings.model + ', tools=[rag_query, rag_index]');
+}
+
 function startOaiBridge() {
   if (oaiBridge) return;
   // ── M1: initialize Core seams (once). Behavior-preserving wrappers. ──
@@ -984,6 +1022,7 @@ function startOaiBridge() {
       validate: (i) => i && i.to ? true : 'recipient (to) required',
       run: (i) => sendEmailSmtp({ to: i.to, subject: i.subject, body: i.body }) });
     log('[core] M1 seams ready — EventBus, ToolRegistry(' + oaiTools.list().length + ' tools), MemoryService');
+    initRag().catch(e => log('[rag] init failed: ' + e.message));
   }
   const setCors = (res) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
@@ -1108,6 +1147,27 @@ function startOaiBridge() {
       return;
     }
     if (req.method === 'GET' && url === '/audit') { sendJson(res, 200, { ok:true, audit: oaiAudit.recent(100), integrity: oaiAudit.verify() }); return; }
+
+    // M7: RAG (Vol 12) — query / index (opt-in) / stats. Routed through the
+    // ToolRegistry so permission gating + audit apply.
+    if (url === '/rag/stats' && req.method === 'GET') { sendJson(res, 200, oaiRag ? Object.assign({ ok:true }, oaiRag.stats()) : { ok:false, error:'RAG still initializing' }); return; }
+    if ((url === '/rag/query' || url === '/rag/index') && req.method === 'POST') {
+      let body = '';
+      req.on('data', c => { body += c; if (body.length > 5e6) req.destroy(); });
+      req.on('end', async () => {
+        try {
+          if (!oaiRag) return sendJson(res, 503, { ok:false, error:'RAG still initializing — try again shortly' });
+          const d = JSON.parse(body || '{}');
+          if (url === '/rag/query') {
+            const ex = await oaiTools.execute('rag_query', { query: d.query, opts: d.opts || {} }, { permissions: ['rag:read'] });
+            return sendJson(res, 200, ex.ok ? ex.result : { ok:false, error: ex.error, needsApproval: ex.needsApproval });
+          }
+          const ex = await oaiTools.execute('rag_index', d, { permissions: ['rag:index'] });
+          return sendJson(res, 200, ex.ok ? ex.result : { ok:false, error: ex.error, needsApproval: ex.needsApproval });
+        } catch (err) { sendJson(res, 500, { ok:false, error: err.message }); }
+      });
+      return;
+    }
 
     // M3: memory observability + semantic retrieval (Vol 6 Ch8/Ch14/Ch15).
     if (req.method === 'GET' && url === '/memory') { sendJson(res, 200, { ok:true, stats: oaiMemory.stats() }); return; }

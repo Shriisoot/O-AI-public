@@ -16,12 +16,13 @@ const SUITES = [
   { id: 'planner', file: 'planner_test.js', area: 'Planner state machine + plan graph' },
   { id: 'ocode', file: 'ocode_test.js', area: 'O-Code diff/patch + repo index' },
   { id: 'security', file: 'security_test.js', area: 'Permission engine + audit log' },
+  { id: 'rag', file: 'rag_test.js', area: 'RAG: chunk/embed/store/retrieve/service' },
   { id: 'extension', file: 'extension_routing_test.js', area: 'Browser extension routing' },
   { id: 'desktop', file: 'agent_routing_test.js', area: 'Desktop agent routing + _planSane' },
 ];
 
 // Quality gates — release is blocked unless every one holds.
-const GATES = { requireAllPass: true, minSuites: 6, minTotalTests: 300 };
+const GATES = { requireAllPass: true, minSuites: 7, minTotalTests: 300 };
 
 function runSuite(s) {
   const p = path.join(__dirname, s.file);

@@ -22,6 +22,7 @@
   const RISK = {
     'read': 'low', 'filesystem:read': 'low', 'memory:read': 'low', 'browser:read': 'low',
     'network': 'medium', 'browser': 'medium', 'clipboard': 'medium',
+    'rag:read': 'low', 'rag:index': 'medium', 'rag:web': 'high',
     'filesystem:write': 'high', 'terminal': 'high', 'execute': 'high',
     'process': 'high', 'admin': 'high', 'administrator': 'high', 'system': 'high',
   };
