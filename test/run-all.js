@@ -1,0 +1,65 @@
+// ════════════════════════════════════════════════════════════════════
+// O-AI Test Runner & Quality Gates
+// Spec: Volume 19 Ch4 (Quality Gates), Ch13 (Test Automation), Ch18 (Release
+// Validation). Runs every suite in isolation, aggregates RESULT lines, and
+// enforces release gates. Exit 0 only if ALL gates pass → usable as a CI gate.
+// Run: node test/run-all.js   (or: npm test)
+// ════════════════════════════════════════════════════════════════════
+'use strict';
+const { spawnSync } = require('child_process');
+const path = require('path');
+const fs = require('fs');
+
+// Registered suites (Vol 19 — every subsystem under test).
+const SUITES = [
+  { id: 'core', file: 'core_modules_test.js', area: 'EventBus/ToolRegistry/MemoryService' },
+  { id: 'planner', file: 'planner_test.js', area: 'Planner state machine + plan graph' },
+  { id: 'ocode', file: 'ocode_test.js', area: 'O-Code diff/patch + repo index' },
+  { id: 'security', file: 'security_test.js', area: 'Permission engine + audit log' },
+  { id: 'extension', file: 'extension_routing_test.js', area: 'Browser extension routing' },
+  { id: 'desktop', file: 'agent_routing_test.js', area: 'Desktop agent routing + _planSane' },
+];
+
+// Quality gates — release is blocked unless every one holds.
+const GATES = { requireAllPass: true, minSuites: 6, minTotalTests: 300 };
+
+function runSuite(s) {
+  const p = path.join(__dirname, s.file);
+  if (!fs.existsSync(p)) return { ...s, present: false, pass: 0, fail: 0, code: -1 };
+  const r = spawnSync(process.execPath, [p], { encoding: 'utf8', timeout: 120000 });
+  const out = (r.stdout || '') + (r.stderr || '');
+  const m = out.match(/RESULT:\s*(\d+)\s*passed,\s*(\d+)\s*failed/);
+  const pass = m ? parseInt(m[1]) : 0;
+  const fail = m ? parseInt(m[2]) : (r.status ? 1 : 0);
+  return { ...s, present: true, pass, fail, code: r.status, parsed: !!m };
+}
+
+function main() {
+  console.log('O-AI Test Runner — Volume 19 quality gates\n' + '═'.repeat(52));
+  const results = SUITES.map(runSuite);
+  let totalP = 0, totalF = 0;
+  for (const r of results) {
+    totalP += r.pass; totalF += r.fail;
+    const status = !r.present ? '⨯ MISSING' : (r.fail === 0 && r.code === 0 ? '✓ pass' : '✗ FAIL');
+    console.log(`${status.padEnd(10)} ${r.id.padEnd(10)} ${String(r.pass).padStart(3)}p ${String(r.fail).padStart(2)}f   ${r.area}`);
+  }
+  const total = totalP + totalF;
+  console.log('═'.repeat(52));
+  console.log(`TOTAL: ${totalP} passed, ${totalF} failed across ${results.filter(r => r.present).length} suites (${total} tests)`);
+
+  // ── Evaluate gates ──
+  const present = results.filter(r => r.present).length;
+  const gateResults = [
+    { name: 'all tests pass', ok: !GATES.requireAllPass || totalF === 0 },
+    { name: 'all suites present', ok: present === SUITES.length },
+    { name: `>= ${GATES.minSuites} suites`, ok: present >= GATES.minSuites },
+    { name: `>= ${GATES.minTotalTests} tests`, ok: total >= GATES.minTotalTests },
+    { name: 'no suite crashed', ok: results.every(r => !r.present || r.code === 0) },
+  ];
+  console.log('\nQUALITY GATES');
+  gateResults.forEach(g => console.log(`  ${g.ok ? '✓' : '✗'} ${g.name}`));
+  const allGatesPass = gateResults.every(g => g.ok);
+  console.log('\n' + (allGatesPass ? '✅ RELEASE GATE: PASS' : '⛔ RELEASE GATE: BLOCKED'));
+  process.exit(allGatesPass ? 0 : 1);
+}
+main();
