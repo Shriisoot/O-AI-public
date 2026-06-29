@@ -26,7 +26,15 @@ const { EmbeddingManager, BgeSmallProvider } = require('./core/rag/embedding-man
 const { MemoryVectorStore, SqliteVectorStore } = require('./core/rag/knowledge-store');
 const { LocalFileSource, WorkspaceSource, SourceRegistry } = require('./core/rag/sources');
 const { RAGService } = require('./core/rag/rag-service');
+// M8: Multi-Agent (Vol 13). Orchestrator owns orchestration; agents act only via
+// the ToolRegistry/model and share context via the Blackboard (no agent↔agent).
+const { PlanGraph } = require('./core/planner');
+const { AgentRegistry } = require('./core/agents/agent-registry');
+const { ToolAgent, ModelAgent } = require('./core/agents/agent');
+const { HighestConfidenceStrategy, MajorityVoteStrategy, ConsensusRegistry } = require('./core/agents/consensus');
+const { Orchestrator } = require('./core/agents/orchestrator');
 let oaiBus = null, oaiTools = null, oaiMemory = null, oaiPerms = null, oaiAudit = null, oaiRag = null; // initialized in startOaiBridge()
+let oaiAgentReg = null, oaiAgents = null; // M8: agent registry + orchestrator
 
 // ── Crash prevention: never let an unexpected error take the whole app down ──
 process.on('uncaughtException', (err) => {
@@ -1004,6 +1012,51 @@ async function initRag() {
   oaiTools.register({ id: 'rag_index', name: 'RAG Index', description: 'Index documents/sources into knowledge (opt-in)', permissions: ['rag:index'],
     run: (i) => i.source ? oaiRag.indexFromSource(i.source, i.selector, i.meta || {}) : oaiRag.indexDocument(i.doc || i) });
   log('[rag] ready — embeddings=' + embeddings.model + ', tools=[rag_query, rag_index]');
+  // M8: now that rag_query exists, give the registry a RAG-grounded researcher
+  //     (capability 'research') so the orchestrator can prefer/fallback between
+  //     local-knowledge and web lookup. Idempotent guard.
+  if (oaiAgentReg && !oaiAgentReg.has('researcher-rag')) {
+    oaiAgentReg.register(new ToolAgent({
+      id: 'researcher-rag', role: 'researcher', capabilities: ['research'], permissions: ['rag:read'],
+      tools: oaiTools, toolId: 'rag_query', confidence: 0.72,
+      mapInput: (t) => ({ query: t.instruction || (t.input && t.input.query) || '', opts: {} }),
+    }));
+    log('[agents] researcher-rag registered (RAG-grounded research capability)');
+  }
+}
+
+// ── M8: Multi-Agent init (Vol 13). Concrete agents are wired ONLY here; the
+//    Orchestrator depends on the AgentRegistry + IAgent abstraction. Agents act
+//    through the (permission-gated, audited) ToolRegistry or a scoped model call.
+//    Default v1 roles: researcher (web/RAG), writer + verifier (model). The
+//    coder/browser roles live renderer-side and register there in a later pass. ──
+function initAgents() {
+  if (oaiAgents) return;
+  oaiAgentReg = new AgentRegistry({ bus: oaiBus });
+  // researcher → web_search tool (RAG lookup is added once initRag() registers rag_query).
+  oaiAgentReg.register(new ToolAgent({
+    id: 'researcher-web', role: 'researcher', capabilities: ['research'], permissions: ['network'],
+    tools: oaiTools, toolId: 'web_search', confidence: 0.7,
+    mapInput: (t) => ({ query: t.instruction || (t.input && t.input.query) || '', maxPages: 4 }),
+  }));
+  // A scoped model call shared by the model-backed roles. Throws if no model loaded
+  // → the agent reports ok:false and the orchestrator can reassign/escalate.
+  const scopedModel = async (prompt) => {
+    const e = await getEngine();
+    if (!e || !e.getStatus().loaded) throw new Error('no model loaded');
+    const r = await e.chat([{ role: 'user', content: String(prompt).slice(0, 8000) }], 512);
+    if (!r || r.ok === false) throw new Error((r && r.error) || 'model call failed');
+    return r.content || '';
+  };
+  oaiAgentReg.register(new ModelAgent({ id: 'writer-1', role: 'writer', capabilities: ['write'], model: scopedModel, confidence: 0.6 }));
+  oaiAgentReg.register(new ModelAgent({ id: 'verifier-1', role: 'verifier', capabilities: ['verify'], model: scopedModel, confidence: 0.65 }));
+
+  const consensus = new ConsensusRegistry().register(HighestConfidenceStrategy, true).register(MajorityVoteStrategy);
+  oaiAgents = new Orchestrator({
+    registry: oaiAgentReg, consensus, memory: oaiMemory, bus: oaiBus, audit: oaiAudit,
+    PlanGraph, maxConcurrency: 3, timeoutMs: 30000, maxRetries: 1,
+  });
+  log('[agents] ready — orchestrator + ' + oaiAgentReg.list().length + ' agents [' + oaiAgentReg.list().map(a => a.role).join(', ') + ']');
 }
 
 function startOaiBridge() {
@@ -1022,6 +1075,7 @@ function startOaiBridge() {
       validate: (i) => i && i.to ? true : 'recipient (to) required',
       run: (i) => sendEmailSmtp({ to: i.to, subject: i.subject, body: i.body }) });
     log('[core] M1 seams ready — EventBus, ToolRegistry(' + oaiTools.list().length + ' tools), MemoryService');
+    initAgents(); // M8: orchestrator + default agents (sync; RAG researcher added once RAG warms up)
     initRag().catch(e => log('[rag] init failed: ' + e.message));
   }
   const setCors = (res) => {
@@ -1147,6 +1201,12 @@ function startOaiBridge() {
       return;
     }
     if (req.method === 'GET' && url === '/audit') { sendJson(res, 200, { ok:true, audit: oaiAudit.recent(100), integrity: oaiAudit.verify() }); return; }
+
+    // M8: Multi-Agent observability (Vol 13 Ch17). Read-only — the registry +
+    // health, and recent orchestration traces. No external "spawn agent" endpoint
+    // in v1 (safety): orchestration is driven internally by the planner.
+    if (req.method === 'GET' && url === '/agents') { sendJson(res, 200, { ok:true, agents: oaiAgentReg ? oaiAgentReg.list() : [] }); return; }
+    if (req.method === 'GET' && url === '/agents/runs') { sendJson(res, 200, { ok:true, runs: oaiAgents ? oaiAgents.runs(20) : [] }); return; }
 
     // M7: RAG (Vol 12) — query / index (opt-in) / stats. Routed through the
     // ToolRegistry so permission gating + audit apply.
