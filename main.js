@@ -62,12 +62,22 @@ const { DocumentProcessor } = require('./core/vision/document');
 const { UIAnalyzer } = require('./core/vision/ui-understanding');
 const { MultimodalFusion } = require('./core/vision/fusion');
 const { VisionService } = require('./core/vision/vision-service');
+// M13: Voice & Audio (Vol 11). Provider-based, offline-capable; VAD/normalization/
+// output/barge-in logic in core, renderer Whisper/TTS back the seams.
+const { AudioInputPipeline, VAD } = require('./core/voice/audio-pipeline');
+const { STTManager, MockSTTProvider } = require('./core/voice/stt');
+const { TTSManager, UtterancePlanner } = require('./core/voice/tts');
+const { AudioOutputManager } = require('./core/voice/output-manager');
+const { SpeakerRegistry } = require('./core/voice/speaker');
+const { VoiceCommandFramework } = require('./core/voice/command-framework');
+const { VoiceService } = require('./core/voice/voice-service');
 let oaiBus = null, oaiTools = null, oaiMemory = null, oaiPerms = null, oaiAudit = null, oaiRag = null; // initialized in startOaiBridge()
 let oaiAgentReg = null, oaiAgents = null; // M8: agent registry + orchestrator
 let oaiSources = null, oaiPlugins = null; // M9: RAG source registry ref + plugin manager
 let oaiDevices = null, oaiSync = null; // M10: device registry + sync facade (opt-in)
 let oaiAuth = null, oaiApi = null; // M11: API key auth + transport-agnostic API registry
 let oaiVision = null; // M12: vision service
+let oaiVoice = null; // M13: voice service
 
 // ── Crash prevention: never let an unexpected error take the whole app down ──
 process.on('uncaughtException', (err) => {
@@ -1247,6 +1257,32 @@ function initVision() {
   log('[vision] ready — providers ' + JSON.stringify(manager.list().vision) + ', docs [' + new DocumentProcessor().formats().join(', ') + '], tools [vision_analyze, vision_ocr, vision_document]');
 }
 
+// ── M13: Voice init (Vol 11). Core owns the testable logic (VAD, transcript
+//    normalization, output queue, barge-in, speaker matching, command framework);
+//    the renderer's existing Whisper/vosk + neural TTS back the provider seams.
+//    Planner-controlled, permission-gated; nothing captures audio autonomously. ──
+function initVoice() {
+  if (oaiVoice) return;
+  // V1 default providers: a deterministic mock STT + the model-agnostic utterance
+  // planner. The renderer registers Delegating providers wrapping its real engines.
+  const stt = new STTManager({ providers: [new MockSTTProvider({ id: 'pending' })], activeId: 'pending' });
+  const tts = new TTSManager({ providers: [new UtterancePlanner()], activeId: 'planner' });
+  oaiVoice = new VoiceService({
+    pipeline: new AudioInputPipeline({ vad: new VAD() }), stt, tts,
+    output: new AudioOutputManager({ bus: oaiBus }),
+    speaker: new SpeakerRegistry({ load: readStore, save: writeStore }), // opt-in; gated by audio:profile
+    command: new VoiceCommandFramework(), bus: oaiBus, audit: oaiAudit,
+  });
+  oaiVoice.registerTools(oaiTools); // voice_speak (audio:speaker), voice_transcribe (audio:microphone)
+  if (oaiApi) {
+    oaiApi.register({ name: 'voice.transcribe', version: '1.0.0', scopes: ['audio:microphone'], response: { type: 'object' }, handler: async (i) => oaiVoice.transcribe(i.audio, i.opts || {}) });
+    oaiApi.register({ name: 'voice.speak', version: '1.0.0', scopes: ['audio:speaker'], request: { type: 'object', required: ['text'], properties: { text: { type: 'string' } } }, response: { type: 'object' }, handler: async (i) => oaiVoice.speak(i.text, i.opts || {}) });
+    oaiApi.register({ name: 'voice.interrupt', version: '1.0.0', scopes: ['audio:speaker'], response: { type: 'object' }, handler: async () => oaiVoice.interrupt() });
+    oaiApi.register({ name: 'voice.detectSpeaker', version: '1.0.0', scopes: ['audio:profile'], response: { type: 'object' }, handler: async (i) => oaiVoice.detectSpeaker(i.embedding || [], i.opts || {}) });
+  }
+  log('[voice] ready — tools [voice_speak, voice_transcribe], /api/v1 voice.* (renderer backs STT/TTS seams)');
+}
+
 function startOaiBridge() {
   if (oaiBridge) return;
   // ── M1: initialize Core seams (once). Behavior-preserving wrappers. ──
@@ -1268,6 +1304,7 @@ function startOaiBridge() {
     initSync(); // M10: device id + sync facade (opt-in; disabled until folder+passphrase configured)
     initSdk(); // M11: developer API registry + /api/v1 surface over the seams
     initVision(); // M12: vision service + planner tools + /api/v1 vision.* methods
+    initVoice(); // M13: voice service + planner tools + /api/v1 voice.* methods
     initRag().catch(e => log('[rag] init failed: ' + e.message));
   }
   const setCors = (res) => {
@@ -1504,6 +1541,25 @@ function startOaiBridge() {
           if (!oaiVision) return sendJson(res, 503, { ok:false, error:'vision not initialized' });
           const d = JSON.parse(body || '{}');
           const route = { '/vision/analyze': ['vision_analyze', ['vision:analyze']], '/vision/ocr': ['vision_ocr', ['vision:analyze']], '/vision/document': ['vision_document', ['vision:document']] }[url];
+          const ex = await oaiTools.execute(route[0], d, { permissions: route[1] });
+          sendJson(res, ex.ok ? 200 : 400, ex.ok ? ex.result : { ok:false, error: ex.error, needsApproval: ex.needsApproval });
+        } catch (err) { sendJson(res, 500, { ok:false, error: err.message }); }
+      });
+      return;
+    }
+
+    // M13: Voice (Vol 11). Speak / transcribe / interrupt, routed through the
+    // ToolRegistry so permission gating (audio:*) + audit apply. Capture/playback
+    // happen in the renderer; this is the planner-controlled control surface.
+    if (req.method === 'POST' && (url === '/voice/speak' || url === '/voice/transcribe' || url === '/voice/interrupt')) {
+      let body = '';
+      req.on('data', c => { body += c; if (body.length > 1e7) req.destroy(); });
+      req.on('end', async () => {
+        try {
+          if (!oaiVoice) return sendJson(res, 503, { ok:false, error:'voice not initialized' });
+          const d = JSON.parse(body || '{}');
+          if (url === '/voice/interrupt') return sendJson(res, 200, oaiVoice.interrupt());
+          const route = { '/voice/speak': ['voice_speak', ['audio:speaker']], '/voice/transcribe': ['voice_transcribe', ['audio:microphone']] }[url];
           const ex = await oaiTools.execute(route[0], d, { permissions: route[1] });
           sendJson(res, ex.ok ? 200 : 400, ex.ok ? ex.result : { ok:false, error: ex.error, needsApproval: ex.needsApproval });
         } catch (err) { sendJson(res, 500, { ok:false, error: err.message }); }

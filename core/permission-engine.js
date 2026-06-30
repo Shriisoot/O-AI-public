@@ -27,6 +27,7 @@
     'cloud:read': 'low', 'cloud:write': 'medium', 'cloud:sync': 'high', 'cloud:share': 'high', 'cloud:admin': 'high', 'cloud:device': 'high',
     'api:read': 'low', 'api:admin': 'high',
     'vision:document': 'low', 'vision:analyze': 'medium', 'vision:screen': 'high', 'vision:camera': 'high',
+    'audio:speaker': 'low', 'audio:microphone': 'high', 'audio:background': 'high', 'audio:profile': 'high',
     'filesystem:write': 'high', 'terminal': 'high', 'execute': 'high',
     'process': 'high', 'admin': 'high', 'administrator': 'high', 'system': 'high',
   };

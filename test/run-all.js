@@ -22,12 +22,13 @@ const SUITES = [
   { id: 'sync', file: 'sync_test.js', area: 'Cloud sync: crypto/objects/conflict/engine' },
   { id: 'sdk', file: 'sdk_test.js', area: 'Developer SDK: schema/auth/registry/openapi/client' },
   { id: 'vision', file: 'vision_test.js', area: 'Vision: pipeline/providers/OCR/docs/UI/fusion' },
+  { id: 'voice', file: 'voice_test.js', area: 'Voice: VAD/STT/TTS/output/speaker/conversation' },
   { id: 'extension', file: 'extension_routing_test.js', area: 'Browser extension routing' },
   { id: 'desktop', file: 'agent_routing_test.js', area: 'Desktop agent routing + _planSane' },
 ];
 
 // Quality gates — release is blocked unless every one holds.
-const GATES = { requireAllPass: true, minSuites: 12, minTotalTests: 300 };
+const GATES = { requireAllPass: true, minSuites: 13, minTotalTests: 300 };
 
 function runSuite(s) {
   const p = path.join(__dirname, s.file);
