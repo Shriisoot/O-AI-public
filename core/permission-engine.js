@@ -25,6 +25,7 @@
     'rag:read': 'low', 'rag:index': 'medium', 'rag:web': 'high',
     'plugin:manage': 'medium', 'plugin:load': 'high',
     'cloud:read': 'low', 'cloud:write': 'medium', 'cloud:sync': 'high', 'cloud:share': 'high', 'cloud:admin': 'high', 'cloud:device': 'high',
+    'api:read': 'low', 'api:admin': 'high',
     'filesystem:write': 'high', 'terminal': 'high', 'execute': 'high',
     'process': 'high', 'admin': 'high', 'administrator': 'high', 'system': 'high',
   };

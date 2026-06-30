@@ -47,10 +47,17 @@ const { ObjectStore } = require('./core/sync/objects');
 const { ConflictResolver, LastWriteWins, MergeFields, UserConfirm } = require('./core/sync/conflict');
 const { DeviceRegistry } = require('./core/sync/device');
 const { SyncEngine } = require('./core/sync/sync-engine');
+// M11: Developer SDK & APIs (Vol 17). A transport-agnostic, versioned, authenticated
+// /api/v1 surface over the seams; OpenAPI spec is the single SDK-generation source.
+const { ApiRegistry } = require('./core/sdk/api-registry');
+const { ApiKeyAuth } = require('./core/sdk/auth');
+const { generateOpenApi } = require('./core/sdk/openapi');
+const { registerCoreMethods } = require('./core/sdk/sdk-server');
 let oaiBus = null, oaiTools = null, oaiMemory = null, oaiPerms = null, oaiAudit = null, oaiRag = null; // initialized in startOaiBridge()
 let oaiAgentReg = null, oaiAgents = null; // M8: agent registry + orchestrator
 let oaiSources = null, oaiPlugins = null; // M9: RAG source registry ref + plugin manager
 let oaiDevices = null, oaiSync = null; // M10: device registry + sync facade (opt-in)
+let oaiAuth = null, oaiApi = null; // M11: API key auth + transport-agnostic API registry
 
 // ── Crash prevention: never let an unexpected error take the whole app down ──
 process.on('uncaughtException', (err) => {
@@ -1189,6 +1196,23 @@ function initSync() {
   log('[sync] ready — device ' + oaiDevices.selfId() + ' (opt-in; configure a folder + passphrase to enable)');
 }
 
+// ── M11: Developer SDK init (Vol 17). One transport-agnostic ApiRegistry over the
+//    live seams, exposed as a versioned, authenticated /api/v1/* surface on the
+//    existing bridge. Seams are accessed via getters so async-initialized ones
+//    (RAG) resolve at call time. API keys are local, scoped, hashed, revocable. ──
+function initSdk() {
+  if (oaiApi) return;
+  oaiAuth = new ApiKeyAuth({ load: readStore, save: writeStore });
+  oaiApi = new ApiRegistry({ auth: oaiAuth, bus: oaiBus, audit: oaiAudit, apiVersion: '1.0.0' });
+  // Live seam access (getters → resolve current globals at dispatch time).
+  const seams = {
+    get tools() { return oaiTools; }, get agents() { return oaiAgents; }, get agentReg() { return oaiAgentReg; },
+    get memory() { return oaiMemory; }, get rag() { return oaiRag; }, get sync() { return oaiSync; },
+  };
+  registerCoreMethods(oaiApi, seams);
+  log('[sdk] ready — /api/v1 (' + oaiApi.list().length + ' methods), OpenAPI at /api/v1/openapi.json');
+}
+
 function startOaiBridge() {
   if (oaiBridge) return;
   // ── M1: initialize Core seams (once). Behavior-preserving wrappers. ──
@@ -1208,6 +1232,7 @@ function startOaiBridge() {
     initAgents(); // M8: orchestrator + default agents (sync; RAG researcher added once RAG warms up)
     initPlugins(); // M9: plugin manager + opt-in discovery (installed disabled until enabled)
     initSync(); // M10: device id + sync facade (opt-in; disabled until folder+passphrase configured)
+    initSdk(); // M11: developer API registry + /api/v1 surface over the seams
     initRag().catch(e => log('[rag] init failed: ' + e.message));
   }
   const setCors = (res) => {
@@ -1392,6 +1417,43 @@ function startOaiBridge() {
           }
           oaiAudit.append({ actor: 'user', action: 'sync:' + action, target: oaiDevices.selfId(), status: (r && r.ok !== false) ? 'ok' : 'error' });
           sendJson(res, (r && r.ok !== false) ? 200 : 400, r);
+        } catch (err) { sendJson(res, 500, { ok:false, error: err.message }); }
+      });
+      return;
+    }
+
+    // M11: Developer SDK & APIs (Vol 17). Versioned, authenticated /api/v1/* over
+    // the seams; OpenAPI is the single SDK-generation source. Auth = Bearer API key.
+    if (req.method === 'GET' && url === '/api/v1/openapi.json') { sendJson(res, 200, oaiApi ? generateOpenApi(oaiApi) : { ok:false, error:'sdk not initialized' }); return; }
+    if (req.method === 'GET' && url === '/api/v1/methods') { sendJson(res, 200, { ok:true, methods: oaiApi ? oaiApi.list() : [] }); return; }
+    if (req.method === 'POST' && url.indexOf('/api/v1/') === 0) {
+      const method = url.slice('/api/v1/'.length);
+      let body = '';
+      req.on('data', c => { body += c; if (body.length > 4e6) req.destroy(); });
+      req.on('end', async () => {
+        try {
+          if (!oaiApi) return sendJson(res, 503, { ok:false, error:'sdk not initialized' });
+          const input = JSON.parse(body || '{}');
+          const credential = (req.headers['authorization'] || '').replace(/^Bearer\s+/i, '') || null;
+          const env = await oaiApi.dispatch(method, input, { credential });
+          sendJson(res, env.ok ? 200 : (env.error && env.error.code === 'unauthorized' ? 401 : env.error && env.error.code === 'forbidden' ? 403 : 400), env);
+        } catch (err) { sendJson(res, 500, { ok:false, error: err.message }); }
+      });
+      return;
+    }
+    // API key governance (local, governed by api:admin). Keys are shown ONCE.
+    if (req.method === 'GET' && url === '/api/keys') { sendJson(res, 200, { ok:true, keys: oaiAuth ? oaiAuth.list() : [] }); return; }
+    if (req.method === 'POST' && url === '/api/keys') {
+      let body = '';
+      req.on('data', c => { body += c; if (body.length > 1e5) req.destroy(); });
+      req.on('end', () => {
+        try {
+          if (!oaiAuth) return sendJson(res, 503, { ok:false, error:'sdk not initialized' });
+          const d = JSON.parse(body || '{}');
+          if (oaiPerms.check('api:admin', {}).decision === 'deny') return sendJson(res, 403, { ok:false, error:'permission denied: api:admin' });
+          if (d.action === 'issue') { const k = oaiAuth.issue({ scopes: d.scopes || [], label: d.label || '' }); oaiAudit.append({ actor:'user', action:'api:key:issue', target: k.id, status:'ok', meta:{ scopes: k.scopes } }); return sendJson(res, 200, { ok:true, key: k.key, id: k.id, scopes: k.scopes }); }
+          if (d.action === 'revoke') { const ok = oaiAuth.revoke(d.id); oaiAudit.append({ actor:'user', action:'api:key:revoke', target: d.id, status: ok?'ok':'error' }); return sendJson(res, ok ? 200 : 404, { ok, id: d.id }); }
+          return sendJson(res, 400, { ok:false, error:'need {action:"issue"|"revoke"}' });
         } catch (err) { sendJson(res, 500, { ok:false, error: err.message }); }
       });
       return;
