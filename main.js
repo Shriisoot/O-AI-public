@@ -110,6 +110,18 @@ const { ContextManager } = require('./core/chat/context-manager');
 const { ConversationManager } = require('./core/chat/conversation-manager');
 const { ChatSearch } = require('./core/chat/chat-search');
 const { ChatService } = require('./core/chat/chat-service');
+// M18: Deployment & Operations (Vol 18). Desktop ops layer — observability, config,
+// secrets vault, release/rollback, runtime monitoring; built into every service.
+const { MetricsRegistry } = require('./core/ops/metrics');
+const { StructuredLogger } = require('./core/ops/logs');
+const { Tracer } = require('./core/ops/traces');
+const { HealthRegistry } = require('./core/ops/health');
+const { ConfigManager } = require('./core/ops/config-manager');
+const { SecretsVault } = require('./core/ops/secrets');
+const { ReleaseManager } = require('./core/ops/release-manager');
+const { RuntimeMonitor } = require('./core/ops/monitoring');
+const { OpsService } = require('./core/ops/ops-service');
+const { AesGcmCrypto: OpsCrypto, newSaltHex: opsNewSalt } = require('./core/sync/crypto');
 let oaiBus = null, oaiTools = null, oaiMemory = null, oaiPerms = null, oaiAudit = null, oaiRag = null; // initialized in startOaiBridge()
 let oaiAgentReg = null, oaiAgents = null; // M8: agent registry + orchestrator
 let oaiSources = null, oaiPlugins = null; // M9: RAG source registry ref + plugin manager
@@ -121,6 +133,7 @@ let oaiGov = null; // M14: governance service
 let oaiBrowser = null; // M15: browser automation service
 let oaiDesktop = null; // M16: desktop automation service
 let oaiChat = null; // M17: chat orchestration service
+let oaiOps = null; // M18: operations service
 
 // ── Crash prevention: never let an unexpected error take the whole app down ──
 process.on('uncaughtException', (err) => {
@@ -1447,6 +1460,41 @@ function initChat() {
   log('[chat] ready — model router (local + pluggable cloud), context manager, hybrid search, /api/v1 chat.*');
 }
 
+// ── M18: Operations init (Vol 18). The desktop ops layer — observability (metrics/
+//    logs/traces/health), versioned config, an encrypted secrets vault (perm+gov
+//    gated), release/rollback, and runtime monitoring. Every subsystem exposes a
+//    health check via the common interface. Secrets master key is local (keychain
+//    seam for the future); secrets stay AES-256-GCM encrypted at rest. ──
+function initOps() {
+  if (oaiOps) return;
+  const appVersion = (() => { try { return app.getVersion(); } catch (_) { return '1.0.0'; } })();
+  const metrics = new MetricsRegistry();
+  const logs = new StructuredLogger({ bus: oaiBus });
+  const health = new HealthRegistry();
+  const config = new ConfigManager({ load: readStore, save: writeStore, audit: oaiAudit, env: 'production', base: { bridgePort: OAI_BRIDGE_PORT } });
+  // Encrypted-vault master key (portable fallback; OS keychain is a future provider).
+  let db0 = readStore() || {};
+  if (!db0.opsMaster) { db0.opsMaster = { seed: opsNewSalt() + opsNewSalt(), salt: opsNewSalt() }; writeStore(db0); }
+  const om = (readStore() || {}).opsMaster;
+  const secretsGuard = (ctx) => {
+    try { if (oaiPerms.check('ops:secrets', {}).decision === 'deny') return { allow: false, reason: 'permission revoked' }; if (oaiGov && oaiGov.gate({ tool: 'ops_secrets', permission: 'ops:secrets' }).decision === 'deny') return { allow: false, reason: 'governance' }; } catch (_) {}
+    return { allow: true };
+  };
+  const secrets = new SecretsVault({ crypto: new OpsCrypto({ passphrase: om.seed, salt: om.salt }), load: readStore, save: writeStore, guard: secretsGuard, audit: oaiAudit });
+  const release = new ReleaseManager({ currentVersion: appVersion, channel: 'stable', audit: oaiAudit, bus: oaiBus, snapshot: () => ({ version: appVersion }), healthCheck: async () => (oaiOps ? oaiOps.health() : { status: 'healthy' }) });
+  const monitor = new RuntimeMonitor({ metrics, bus: oaiBus, incidents: oaiGov ? { report: (t, d, sv) => oaiGov.reportIncident(t, d, sv) } : null });
+  oaiOps = new OpsService({ metrics, logs, tracer: new Tracer(), health, config, secrets, release, monitor, audit: oaiAudit, bus: oaiBus, version: appVersion });
+  // Common-interface health for every subsystem (Ch10).
+  health.register('core', () => ({ status: oaiBus && oaiTools ? 'healthy' : 'degraded' }));
+  const subsystem = (name, ref) => health.register(name, () => ({ status: ref() ? 'healthy' : 'degraded', detail: ref() ? null : 'initializing' }));
+  subsystem('rag', () => oaiRag); subsystem('agents', () => oaiAgents); subsystem('plugins', () => oaiPlugins); subsystem('sync', () => oaiSync);
+  subsystem('vision', () => oaiVision); subsystem('voice', () => oaiVoice); subsystem('governance', () => oaiGov); subsystem('browser', () => oaiBrowser);
+  subsystem('desktop', () => oaiDesktop); subsystem('chat', () => oaiChat);
+  monitor.start(30000);
+  if (oaiApi) oaiOps.registerApi(oaiApi);
+  log('[ops] ready — health(' + health.names().length + ' checks), metrics, secrets vault (' + secrets.backend() + '), release v' + release.currentVersion() + ', /api/v1 ops.*');
+}
+
 function startOaiBridge() {
   if (oaiBridge) return;
   // ── M1: initialize Core seams (once). Behavior-preserving wrappers. ──
@@ -1473,6 +1521,7 @@ function startOaiBridge() {
     initBrowser(); // M15: browser automation service + planner tools + /api/v1 browser.*
     initDesktop(); // M16: desktop automation (window/input seam + real fs/process, jailed)
     initChat(); // M17: chat orchestration (context manager + model router + search)
+    initOps(); // M18: operations layer (observability + config + secrets + release + monitoring)
     initRag().catch(e => log('[rag] init failed: ' + e.message));
   }
   const setCors = (res) => {
@@ -1801,6 +1850,32 @@ function startOaiBridge() {
           if (url === '/chat/send') { if (!d.text) return sendJson(res, 400, { ok:false, error:'text required' }); return sendJson(res, 200, await oaiChat.send(d.text, d.ctx || {})); }
           if (!oaiChat.search()) return sendJson(res, 501, { ok:false, error:'search unavailable' });
           return sendJson(res, 200, await oaiChat.search().query(d.query || '', d.opts || {}));
+        } catch (err) { sendJson(res, 500, { ok:false, error: err.message }); }
+      });
+      return;
+    }
+
+    // M18: Operations (Vol 18). /health endpoint + metrics/status/diagnostics +
+    // governed release control. Observability is built into every service.
+    if (req.method === 'GET' && url === '/health') { if (!oaiOps) { sendJson(res, 200, { status:'starting' }); return; } oaiOps.health().then(h => sendJson(res, h.status === 'unhealthy' ? 503 : 200, h)).catch(e => sendJson(res, 500, { ok:false, error: e.message })); return; }
+    if (req.method === 'GET' && url === '/ops/metrics') { sendJson(res, 200, oaiOps ? oaiOps.metrics() : { ok:false, error:'ops not initialized' }); return; }
+    if (req.method === 'GET' && url === '/ops/status') { sendJson(res, 200, oaiOps ? oaiOps.status() : { ok:false, error:'ops not initialized' }); return; }
+    if (req.method === 'GET' && url === '/ops/diagnostics') {
+      if (!oaiOps) { sendJson(res, 503, { ok:false, error:'ops not initialized' }); return; }
+      if (oaiPerms.check('ops:admin', {}).decision === 'deny') { sendJson(res, 403, { ok:false, error:'permission denied: ops:admin' }); return; }
+      oaiOps.diagnostics().then(d => sendJson(res, 200, d)).catch(e => sendJson(res, 500, { ok:false, error: e.message })); return;
+    }
+    if (req.method === 'POST' && url === '/ops/release') {
+      let body = '';
+      req.on('data', c => { body += c; if (body.length > 1e5) req.destroy(); });
+      req.on('end', async () => {
+        try {
+          if (!oaiOps) return sendJson(res, 503, { ok:false, error:'ops not initialized' });
+          if (oaiPerms.check('ops:admin', {}).decision === 'deny') return sendJson(res, 403, { ok:false, error:'permission denied: ops:admin' });
+          const d = JSON.parse(body || '{}');
+          const rel = oaiOps.release();
+          const r = d.op === 'update' ? await rel.update(d.opts || {}) : d.op === 'rollback' ? rel.rollback() : { ok:true, metrics: rel.metrics(), history: rel.history() };
+          sendJson(res, 200, r);
         } catch (err) { sendJson(res, 500, { ok:false, error: err.message }); }
       });
       return;
