@@ -30,7 +30,12 @@ class ToolRegistry {
     // M5 (optional): zero-trust permission decisions + tamper-evident audit log.
     this._perms = opts.permissionEngine || null;
     this._auditLog = opts.auditLog || null;
+    // M14 (optional): governance policy gate. fn(ctx)→{decision:'allow'|'deny'|'approve', reason}.
+    // Consulted AFTER permissions; unattached or default-allow ⇒ behavior-preserving.
+    this._governance = typeof opts.governance === 'function' ? opts.governance : null;
   }
+  /** Attach/replace the governance gate at runtime (M14). */
+  setGovernance(fn) { this._governance = typeof fn === 'function' ? fn : null; return this; }
 
   register(def) {
     if (!def || !def.id) throw new Error('Tool requires an id');
@@ -72,6 +77,12 @@ class ToolRegistry {
         const missing = tool.permissions.filter(p => !granted.includes(p));
         if (missing.length) return this._fail(id, 'Permission denied: ' + missing.join(', '), correlationId, 0);
       }
+    }
+    // M14: governance policy gate (after permissions). Default-allow when no rules.
+    if (this._governance) {
+      let g; try { g = this._governance({ tool: id, permission: tool.permissions[0] || null, permissions: tool.permissions, input: _redact(input), actor: ctx.actor, purpose: ctx.purpose, ctx }); } catch (_) { g = null; }
+      if (g && g.decision === 'deny') { this._logAudit(id, 'policy-denied', ctx, { reason: g.reason }); return this._fail(id, 'Policy denied: ' + (g.reason || 'governance'), correlationId, 0); }
+      if (g && g.decision === 'approve') { this._logAudit(id, 'policy-approval', ctx, { reason: g.reason }); return { ok: false, needsApproval: true, reason: g.reason, correlationId, ms: 0 }; }
     }
     // Input validation contract.
     if (typeof tool.validate === 'function') {

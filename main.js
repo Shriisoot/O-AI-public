@@ -71,6 +71,16 @@ const { AudioOutputManager } = require('./core/voice/output-manager');
 const { SpeakerRegistry } = require('./core/voice/speaker');
 const { VoiceCommandFramework } = require('./core/voice/command-framework');
 const { VoiceService } = require('./core/voice/voice-service');
+// M14: Security, Safety & Governance (Vol 16). Policy/risk/approval/consent/incident/
+// monitor layer OVER the M5 PermissionEngine + AuditLog; optional ToolRegistry gate.
+const { RiskClassifier } = require('./core/governance/risk');
+const { PolicyEngine } = require('./core/governance/policy-engine');
+const { ApprovalWorkflow } = require('./core/governance/approvals');
+const { ConsentManager } = require('./core/governance/consent');
+const { IncidentManager } = require('./core/governance/incidents');
+const { ComplianceReporter } = require('./core/governance/compliance');
+const { GovernanceMonitor, promptInjectionRule, exfiltrationRule, repeatedDenialRule } = require('./core/governance/monitor');
+const { GovernanceService } = require('./core/governance/governance-service');
 let oaiBus = null, oaiTools = null, oaiMemory = null, oaiPerms = null, oaiAudit = null, oaiRag = null; // initialized in startOaiBridge()
 let oaiAgentReg = null, oaiAgents = null; // M8: agent registry + orchestrator
 let oaiSources = null, oaiPlugins = null; // M9: RAG source registry ref + plugin manager
@@ -78,6 +88,7 @@ let oaiDevices = null, oaiSync = null; // M10: device registry + sync facade (op
 let oaiAuth = null, oaiApi = null; // M11: API key auth + transport-agnostic API registry
 let oaiVision = null; // M12: vision service
 let oaiVoice = null; // M13: voice service
+let oaiGov = null; // M14: governance service
 
 // ── Crash prevention: never let an unexpected error take the whole app down ──
 process.on('uncaughtException', (err) => {
@@ -1283,6 +1294,33 @@ function initVoice() {
   log('[voice] ready — tools [voice_speak, voice_transcribe], /api/v1 voice.* (renderer backs STT/TTS seams)');
 }
 
+// ── M14: Governance init (Vol 16). The policy/risk/approval/consent/incident/
+//    monitor layer OVER M5 (PermissionEngine + AuditLog). The gate is attached to
+//    the live ToolRegistry with an EMPTY policy set ⇒ default-allow ⇒ behavior-
+//    preserving; policies/consent can deny/require-approval real tool calls. ──
+function initGovernance() {
+  if (oaiGov) return;
+  const policyEngine = new PolicyEngine(); // no blocking policies by default (default-allow)
+  const monitor = new GovernanceMonitor({
+    rules: [promptInjectionRule, exfiltrationRule, repeatedDenialRule(8)], bus: oaiBus,
+    remediate: (action, alert) => { try { oaiAudit.append({ actor: 'governance', action: 'gov:remediate:' + action, target: alert.rule, status: 'ok', meta: { severity: alert.severity } }); } catch (_) {} },
+  });
+  oaiGov = new GovernanceService({
+    perms: oaiPerms, audit: oaiAudit, bus: oaiBus, policyEngine,
+    risk: new RiskClassifier({ riskFn: (p) => oaiPerms.risk(p) }),
+    approvals: new ApprovalWorkflow({ audit: oaiAudit }),
+    consent: new ConsentManager({ load: readStore, save: writeStore }),
+    incidents: new IncidentManager({ audit: oaiAudit, bus: oaiBus }),
+    compliance: new ComplianceReporter({ audit: oaiAudit, policyEngine }),
+    monitor,
+  });
+  oaiTools.setGovernance((ctx) => oaiGov.gate(ctx)); // default-allow ⇒ behavior-preserving
+  if (oaiApi) oaiGov.registerApi(oaiApi);
+  // Continuous monitoring of model/tool I/O for injection + exfiltration (best-effort).
+  try { oaiBus.on('ModelResponse', (e) => monitor.inspect(e.payload || e)); } catch (_) {}
+  log('[governance] ready — gate attached (default-allow), monitor [' + monitor.stats().rules.join(', ') + '], /api/v1 governance.*');
+}
+
 function startOaiBridge() {
   if (oaiBridge) return;
   // ── M1: initialize Core seams (once). Behavior-preserving wrappers. ──
@@ -1305,6 +1343,7 @@ function startOaiBridge() {
     initSdk(); // M11: developer API registry + /api/v1 surface over the seams
     initVision(); // M12: vision service + planner tools + /api/v1 vision.* methods
     initVoice(); // M13: voice service + planner tools + /api/v1 voice.* methods
+    initGovernance(); // M14: governance layer over M5 + ToolRegistry gate (default-allow)
     initRag().catch(e => log('[rag] init failed: ' + e.message));
   }
   const setCors = (res) => {
@@ -1562,6 +1601,26 @@ function startOaiBridge() {
           const route = { '/voice/speak': ['voice_speak', ['audio:speaker']], '/voice/transcribe': ['voice_transcribe', ['audio:microphone']] }[url];
           const ex = await oaiTools.execute(route[0], d, { permissions: route[1] });
           sendJson(res, ex.ok ? 200 : 400, ex.ok ? ex.result : { ok:false, error: ex.error, needsApproval: ex.needsApproval });
+        } catch (err) { sendJson(res, 500, { ok:false, error: err.message }); }
+      });
+      return;
+    }
+
+    // M14: Governance (Vol 16). Read-only compliance report + audit export; policy
+    // evaluation + incident reporting. Audit is the immutable M5 AuditLog.
+    if (req.method === 'GET' && url === '/governance/report') { sendJson(res, 200, oaiGov ? oaiGov.complianceReport() : { ok:false, error:'governance not initialized' }); return; }
+    if (req.method === 'GET' && url === '/governance/audit') { sendJson(res, 200, oaiGov ? Object.assign({ ok:true }, oaiGov.exportAudit('json')) : { ok:false, error:'governance not initialized' }); return; }
+    if (req.method === 'POST' && (url === '/governance/evaluate' || url === '/governance/incident')) {
+      let body = '';
+      req.on('data', c => { body += c; if (body.length > 1e6) req.destroy(); });
+      req.on('end', () => {
+        try {
+          if (!oaiGov) return sendJson(res, 503, { ok:false, error:'governance not initialized' });
+          const d = JSON.parse(body || '{}');
+          if (url === '/governance/evaluate') return sendJson(res, 200, Object.assign({ ok:true }, oaiGov.evaluate(d)));
+          if (oaiPerms.check('governance:admin', {}).decision === 'deny') return sendJson(res, 403, { ok:false, error:'permission denied: governance:admin' });
+          if (!d.type) return sendJson(res, 400, { ok:false, error:'incident type required' });
+          return sendJson(res, 200, Object.assign({ ok:true }, oaiGov.reportIncident(d.type, d.detail || {}, d.severity || 'medium')));
         } catch (err) { sendJson(res, 500, { ok:false, error: err.message }); }
       });
       return;

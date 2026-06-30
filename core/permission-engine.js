@@ -28,6 +28,7 @@
     'api:read': 'low', 'api:admin': 'high',
     'vision:document': 'low', 'vision:analyze': 'medium', 'vision:screen': 'high', 'vision:camera': 'high',
     'audio:speaker': 'low', 'audio:microphone': 'high', 'audio:background': 'high', 'audio:profile': 'high',
+    'governance:read': 'low', 'governance:admin': 'high',
     'filesystem:write': 'high', 'terminal': 'high', 'execute': 'high',
     'process': 'high', 'admin': 'high', 'administrator': 'high', 'system': 'high',
   };

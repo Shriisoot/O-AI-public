@@ -23,12 +23,13 @@ const SUITES = [
   { id: 'sdk', file: 'sdk_test.js', area: 'Developer SDK: schema/auth/registry/openapi/client' },
   { id: 'vision', file: 'vision_test.js', area: 'Vision: pipeline/providers/OCR/docs/UI/fusion' },
   { id: 'voice', file: 'voice_test.js', area: 'Voice: VAD/STT/TTS/output/speaker/conversation' },
+  { id: 'governance', file: 'governance_test.js', area: 'Governance: policy/risk/approval/consent/incident/monitor' },
   { id: 'extension', file: 'extension_routing_test.js', area: 'Browser extension routing' },
   { id: 'desktop', file: 'agent_routing_test.js', area: 'Desktop agent routing + _planSane' },
 ];
 
 // Quality gates — release is blocked unless every one holds.
-const GATES = { requireAllPass: true, minSuites: 13, minTotalTests: 300 };
+const GATES = { requireAllPass: true, minSuites: 14, minTotalTests: 300 };
 
 function runSuite(s) {
   const p = path.join(__dirname, s.file);
