@@ -53,11 +53,21 @@ const { ApiRegistry } = require('./core/sdk/api-registry');
 const { ApiKeyAuth } = require('./core/sdk/auth');
 const { generateOpenApi } = require('./core/sdk/openapi');
 const { registerCoreMethods } = require('./core/sdk/sdk-server');
+// M12: Vision & Multimodal (Vol 10). Provider-based, offline-capable, privacy-first;
+// zero-dep heuristic default + lazy real-model seams (mirrors RAG M7).
+const { InputPipeline } = require('./core/vision/input-pipeline');
+const { HeuristicVisionProvider, XenovaVisionProvider, HeuristicOcrProvider, TesseractOcrProvider } = require('./core/vision/providers');
+const { VisionModelManager } = require('./core/vision/vision-model-manager');
+const { DocumentProcessor } = require('./core/vision/document');
+const { UIAnalyzer } = require('./core/vision/ui-understanding');
+const { MultimodalFusion } = require('./core/vision/fusion');
+const { VisionService } = require('./core/vision/vision-service');
 let oaiBus = null, oaiTools = null, oaiMemory = null, oaiPerms = null, oaiAudit = null, oaiRag = null; // initialized in startOaiBridge()
 let oaiAgentReg = null, oaiAgents = null; // M8: agent registry + orchestrator
 let oaiSources = null, oaiPlugins = null; // M9: RAG source registry ref + plugin manager
 let oaiDevices = null, oaiSync = null; // M10: device registry + sync facade (opt-in)
 let oaiAuth = null, oaiApi = null; // M11: API key auth + transport-agnostic API registry
+let oaiVision = null; // M12: vision service
 
 // ── Crash prevention: never let an unexpected error take the whole app down ──
 process.on('uncaughtException', (err) => {
@@ -1213,6 +1223,30 @@ function initSdk() {
   log('[sdk] ready — /api/v1 (' + oaiApi.list().length + ' methods), OpenAPI at /api/v1/openapi.json');
 }
 
+// ── M12: Vision init (Vol 10). Offline heuristic providers are active by default
+//    (privacy-first); real-model seams (Xenova caption, Tesseract OCR) register but
+//    stay inactive until opted in. Exposed as planner-controlled, permission-gated
+//    tools (vision_analyze/ocr/document) + /api/v1 vision.* methods. ──
+function initVision() {
+  if (oaiVision) return;
+  const manager = new VisionModelManager({
+    providers: [new HeuristicVisionProvider(), new XenovaVisionProvider()], activeId: 'heuristic',
+    ocrProviders: [new HeuristicOcrProvider()], activeOcrId: 'heuristic-ocr', bus: oaiBus,
+  });
+  try { require.resolve('tesseract.js'); manager.registerOcr(new TesseractOcrProvider()); } catch (_) { /* OCR engine optional */ }
+  oaiVision = new VisionService({
+    manager, documents: new DocumentProcessor(), ui: new UIAnalyzer(), fusion: new MultimodalFusion(),
+    pipeline: new InputPipeline({ fs: { read: (p) => fs.readFileSync(p) } }), bus: oaiBus, audit: oaiAudit,
+  });
+  oaiVision.registerTools(oaiTools); // planner-controlled, permission-gated
+  if (oaiApi) {
+    oaiApi.register({ name: 'vision.analyze', version: '1.0.0', scopes: ['vision:analyze'], response: { type: 'object' }, handler: async (i) => oaiVision.analyzeImage(i.image || i, i.opts || {}) });
+    oaiApi.register({ name: 'vision.ocr', version: '1.0.0', scopes: ['vision:analyze'], response: { type: 'object' }, handler: async (i) => oaiVision.ocr(i.image || i, i.opts || {}) });
+    oaiApi.register({ name: 'vision.document', version: '1.0.0', scopes: ['vision:document'], response: { type: 'object' }, handler: async (i) => oaiVision.analyzeDocument(i) });
+  }
+  log('[vision] ready — providers ' + JSON.stringify(manager.list().vision) + ', docs [' + new DocumentProcessor().formats().join(', ') + '], tools [vision_analyze, vision_ocr, vision_document]');
+}
+
 function startOaiBridge() {
   if (oaiBridge) return;
   // ── M1: initialize Core seams (once). Behavior-preserving wrappers. ──
@@ -1233,6 +1267,7 @@ function startOaiBridge() {
     initPlugins(); // M9: plugin manager + opt-in discovery (installed disabled until enabled)
     initSync(); // M10: device id + sync facade (opt-in; disabled until folder+passphrase configured)
     initSdk(); // M11: developer API registry + /api/v1 surface over the seams
+    initVision(); // M12: vision service + planner tools + /api/v1 vision.* methods
     initRag().catch(e => log('[rag] init failed: ' + e.message));
   }
   const setCors = (res) => {
@@ -1454,6 +1489,23 @@ function startOaiBridge() {
           if (d.action === 'issue') { const k = oaiAuth.issue({ scopes: d.scopes || [], label: d.label || '' }); oaiAudit.append({ actor:'user', action:'api:key:issue', target: k.id, status:'ok', meta:{ scopes: k.scopes } }); return sendJson(res, 200, { ok:true, key: k.key, id: k.id, scopes: k.scopes }); }
           if (d.action === 'revoke') { const ok = oaiAuth.revoke(d.id); oaiAudit.append({ actor:'user', action:'api:key:revoke', target: d.id, status: ok?'ok':'error' }); return sendJson(res, ok ? 200 : 404, { ok, id: d.id }); }
           return sendJson(res, 400, { ok:false, error:'need {action:"issue"|"revoke"}' });
+        } catch (err) { sendJson(res, 500, { ok:false, error: err.message }); }
+      });
+      return;
+    }
+
+    // M12: Vision (Vol 10). Planner-controlled image/OCR/document analysis, routed
+    // through the ToolRegistry so permission gating (vision:*) + audit apply.
+    if (req.method === 'POST' && (url === '/vision/analyze' || url === '/vision/ocr' || url === '/vision/document')) {
+      let body = '';
+      req.on('data', c => { body += c; if (body.length > 2e7) req.destroy(); }); // up to ~20MB image/doc
+      req.on('end', async () => {
+        try {
+          if (!oaiVision) return sendJson(res, 503, { ok:false, error:'vision not initialized' });
+          const d = JSON.parse(body || '{}');
+          const route = { '/vision/analyze': ['vision_analyze', ['vision:analyze']], '/vision/ocr': ['vision_ocr', ['vision:analyze']], '/vision/document': ['vision_document', ['vision:document']] }[url];
+          const ex = await oaiTools.execute(route[0], d, { permissions: route[1] });
+          sendJson(res, ex.ok ? 200 : 400, ex.ok ? ex.result : { ok:false, error: ex.error, needsApproval: ex.needsApproval });
         } catch (err) { sendJson(res, 500, { ok:false, error: err.message }); }
       });
       return;
