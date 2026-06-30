@@ -18,12 +18,13 @@ const SUITES = [
   { id: 'security', file: 'security_test.js', area: 'Permission engine + audit log' },
   { id: 'rag', file: 'rag_test.js', area: 'RAG: chunk/embed/store/retrieve/service' },
   { id: 'agents', file: 'agents_test.js', area: 'Multi-agent: registry/scheduler/orchestrator' },
+  { id: 'plugins', file: 'plugins_test.js', area: 'Plugins: manifest/registry/host/sandbox/manager' },
   { id: 'extension', file: 'extension_routing_test.js', area: 'Browser extension routing' },
   { id: 'desktop', file: 'agent_routing_test.js', area: 'Desktop agent routing + _planSane' },
 ];
 
 // Quality gates — release is blocked unless every one holds.
-const GATES = { requireAllPass: true, minSuites: 8, minTotalTests: 300 };
+const GATES = { requireAllPass: true, minSuites: 9, minTotalTests: 300 };
 
 function runSuite(s) {
   const p = path.join(__dirname, s.file);

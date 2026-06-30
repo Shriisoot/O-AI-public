@@ -33,8 +33,15 @@ const { AgentRegistry } = require('./core/agents/agent-registry');
 const { ToolAgent, ModelAgent } = require('./core/agents/agent');
 const { HighestConfidenceStrategy, MajorityVoteStrategy, ConsensusRegistry } = require('./core/agents/consensus');
 const { Orchestrator } = require('./core/agents/orchestrator');
+// M9: Plugin & Extension Ecosystem (Vol 14). In-process capability-restricted
+// sandbox; plugins contribute tools/agents/RAG-sources through the gated host.
+const { PluginRegistry } = require('./core/plugins/plugin-registry');
+const { PluginHost } = require('./core/plugins/host-api');
+const { InProcessSandbox, IntegrityVerifier } = require('./core/plugins/sandbox');
+const { PluginManager } = require('./core/plugins/plugin-manager');
 let oaiBus = null, oaiTools = null, oaiMemory = null, oaiPerms = null, oaiAudit = null, oaiRag = null; // initialized in startOaiBridge()
 let oaiAgentReg = null, oaiAgents = null; // M8: agent registry + orchestrator
+let oaiSources = null, oaiPlugins = null; // M9: RAG source registry ref + plugin manager
 
 // ── Crash prevention: never let an unexpected error take the whole app down ──
 process.on('uncaughtException', (err) => {
@@ -1002,10 +1009,10 @@ async function initRag() {
     store = await SqliteVectorStore.open({ data, onSave: (buf) => { try { fs.writeFileSync(dbPath, Buffer.from(buf)); } catch (_) {} } });
     log('[rag] store: SQLite (' + dbPath + ')');
   } catch (e) { store = new MemoryVectorStore(); log('[rag] store: in-memory (sqlite unavailable: ' + e.message + ')'); }
-  const sources = new SourceRegistry();
-  sources.register(new LocalFileSource(fsAdapter));
-  sources.register(new WorkspaceSource(fsAdapter, {}));
-  oaiRag = new RAGService({ chunker: new Chunker(), embeddings, store, sources, bus: oaiBus, audit: oaiAudit });
+  oaiSources = new SourceRegistry(); // module-level so M9 plugins can contribute sources
+  oaiSources.register(new LocalFileSource(fsAdapter));
+  oaiSources.register(new WorkspaceSource(fsAdapter, {}));
+  oaiRag = new RAGService({ chunker: new Chunker(), embeddings, store, sources: oaiSources, bus: oaiBus, audit: oaiAudit });
   // RAG as first-class, permission-gated, audited tools (planner-orchestrated).
   oaiTools.register({ id: 'rag_query', name: 'RAG Query', description: 'Retrieve grounded context from indexed knowledge', permissions: ['rag:read'],
     validate: (i) => i && i.query ? true : 'query required', run: (i) => oaiRag.query(i.query, i.opts || {}) });
@@ -1059,6 +1066,49 @@ function initAgents() {
   log('[agents] ready — orchestrator + ' + oaiAgentReg.list().length + ' agents [' + oaiAgentReg.list().map(a => a.role).join(', ') + ']');
 }
 
+// ── M9: Plugin ecosystem init (Vol 14). In-process capability-restricted sandbox
+//    (behind ISandbox); plugins contribute tools/agents/RAG-sources ONLY through
+//    the gated PluginHost. Discovery is OPT-IN: plugins under <data>/plugins are
+//    installed DISABLED — they run only after the user enables one (POST
+//    /plugins/enable, governed by plugin:load). Concrete impls wired only here. ──
+function initPlugins() {
+  if (oaiPlugins) return;
+  // Namespaced, persisted KV for plugin state (host enforces the plugin:<id>: prefix).
+  const pluginKv = {
+    get: (k) => { try { const db = readStore() || {}; return (db.pluginKV || {})[k]; } catch (_) { return null; } },
+    set: (k, v) => { try { const db = readStore() || {}; db.pluginKV = db.pluginKV || {}; db.pluginKV[k] = v; writeStore(db); } catch (_) {} },
+  };
+  // The gated "official API" each plugin receives — wired to the live seams.
+  const hostFactory = (pluginId, grant) => new PluginHost({
+    pluginId, permissions: grant, tools: oaiTools, agents: oaiAgentReg,
+    sources: () => oaiSources, bus: oaiBus, kv: pluginKv, logger: (...a) => log('[plugin]', ...a),
+  });
+  oaiPlugins = new PluginManager({
+    registry: new PluginRegistry({ bus: oaiBus }), sandbox: new InProcessSandbox(),
+    verifier: new IntegrityVerifier(), bus: oaiBus, audit: oaiAudit, hostFactory, apiVersion: '1.0.0',
+  });
+  // Opt-in discovery: install (DISABLED) any well-formed plugin under <data>/plugins.
+  try {
+    const dir = path.join(DATA_DIR, 'plugins');
+    if (fs.existsSync(dir)) {
+      for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (!e.isDirectory()) continue;
+        const pdir = path.join(dir, e.name), manifestPath = path.join(pdir, 'manifest.json');
+        if (!fs.existsSync(manifestPath)) continue;
+        try {
+          const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+          const entryFile = path.join(pdir, manifest.entry || 'entry.js');
+          if (!fs.existsSync(entryFile)) { log('[plugins] skip ' + e.name + ': entry missing'); continue; }
+          const bytes = fs.readFileSync(entryFile, 'utf8');
+          oaiPlugins.install({ manifest, module: require(entryFile), bytes }, {});
+          log('[plugins] installed (disabled): ' + manifest.id);
+        } catch (err) { log('[plugins] failed to load ' + e.name + ': ' + err.message); }
+      }
+    }
+  } catch (err) { log('[plugins] discovery error: ' + err.message); }
+  log('[plugins] ready — ' + oaiPlugins.list().length + ' installed (opt-in; enable via /plugins/enable)');
+}
+
 function startOaiBridge() {
   if (oaiBridge) return;
   // ── M1: initialize Core seams (once). Behavior-preserving wrappers. ──
@@ -1076,6 +1126,7 @@ function startOaiBridge() {
       run: (i) => sendEmailSmtp({ to: i.to, subject: i.subject, body: i.body }) });
     log('[core] M1 seams ready — EventBus, ToolRegistry(' + oaiTools.list().length + ' tools), MemoryService');
     initAgents(); // M8: orchestrator + default agents (sync; RAG researcher added once RAG warms up)
+    initPlugins(); // M9: plugin manager + opt-in discovery (installed disabled until enabled)
     initRag().catch(e => log('[rag] init failed: ' + e.message));
   }
   const setCors = (res) => {
@@ -1207,6 +1258,30 @@ function startOaiBridge() {
     // in v1 (safety): orchestration is driven internally by the planner.
     if (req.method === 'GET' && url === '/agents') { sendJson(res, 200, { ok:true, agents: oaiAgentReg ? oaiAgentReg.list() : [] }); return; }
     if (req.method === 'GET' && url === '/agents/runs') { sendJson(res, 200, { ok:true, runs: oaiAgents ? oaiAgents.runs(20) : [] }); return; }
+
+    // M9: Plugins (Vol 14). Read-only catalog + governed enable/disable. No
+    // external "install arbitrary plugin" endpoint (safety) — install is a local,
+    // opt-in action (drop into <data>/plugins). Enabling LOADS code → plugin:load.
+    if (req.method === 'GET' && url === '/plugins') { sendJson(res, 200, { ok:true, plugins: oaiPlugins ? oaiPlugins.list() : [] }); return; }
+    if (req.method === 'POST' && (url === '/plugins/enable' || url === '/plugins/disable')) {
+      let body = '';
+      req.on('data', c => { body += c; if (body.length > 1e5) req.destroy(); });
+      req.on('end', async () => {
+        try {
+          if (!oaiPlugins) return sendJson(res, 503, { ok:false, error:'plugins not initialized' });
+          const d = JSON.parse(body || '{}');
+          if (!d.id) return sendJson(res, 400, { ok:false, error:'id required' });
+          const enabling = url.endsWith('enable');
+          const perm = enabling ? 'plugin:load' : 'plugin:manage';
+          const dec = oaiPerms.check(perm, {});
+          if (dec.decision === 'deny') return sendJson(res, 403, { ok:false, error:'permission denied: ' + perm + ' (' + dec.reason + ')' });
+          const r = enabling ? await oaiPlugins.enable(d.id) : await oaiPlugins.disable(d.id);
+          oaiAudit.append({ actor: 'user', action: 'plugin:' + (enabling ? 'enable' : 'disable'), target: d.id, status: r.ok ? 'ok' : 'error' });
+          sendJson(res, r.ok ? 200 : 400, r);
+        } catch (err) { sendJson(res, 500, { ok:false, error: err.message }); }
+      });
+      return;
+    }
 
     // M7: RAG (Vol 12) — query / index (opt-in) / stats. Routed through the
     // ToolRegistry so permission gating + audit apply.

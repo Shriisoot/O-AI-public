@@ -42,6 +42,8 @@ class ToolRegistry {
 
   has(id) { return this._tools.has(id); }
   get(id) { return this._tools.get(id) || null; }
+  /** Remove a tool (used for plugin hot-disable, M9). No-op if absent. */
+  unregister(id) { return this._tools.delete(id); }
   /** Public catalog (metadata only — never the run fn). */
   list() {
     return [...this._tools.values()].map(t => ({ id: t.id, name: t.name || t.id, description: t.description || '', permissions: t.permissions, timeoutMs: t.timeoutMs }));

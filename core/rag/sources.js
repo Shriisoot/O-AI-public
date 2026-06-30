@@ -57,6 +57,8 @@ class SourceRegistry {
   register(src) { assertImplements(src, IKnowledgeSource, 'knowledge source'); this._sources.set(src.id, src); return this; }
   get(id) { return this._sources.get(id) || null; }
   has(id) { return this._sources.has(id); }
+  /** Remove a source (used for plugin hot-disable, M9). No-op if absent. */
+  unregister(id) { return this._sources.delete(id); }
   list() { return [...this._sources.values()].map(s => ({ id: s.id, type: s.type })); }
 }
 
