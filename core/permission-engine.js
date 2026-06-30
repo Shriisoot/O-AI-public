@@ -30,6 +30,7 @@
     'audio:speaker': 'low', 'audio:microphone': 'high', 'audio:background': 'high', 'audio:profile': 'high',
     'governance:read': 'low', 'governance:admin': 'high',
     'browser:navigate': 'medium', 'browser:interact': 'medium', 'browser:download': 'high', 'browser:script': 'high', 'browser:auth': 'high',
+    'desktop:read': 'low', 'desktop:window': 'medium', 'desktop:file': 'medium', 'desktop:input': 'high', 'desktop:process': 'high', 'desktop:system': 'high',
     'filesystem:write': 'high', 'terminal': 'high', 'execute': 'high',
     'process': 'high', 'admin': 'high', 'administrator': 'high', 'system': 'high',
   };

@@ -92,6 +92,17 @@ const { PageInteraction } = require('./core/browser/interaction');
 const { FormAutomation } = require('./core/browser/forms');
 const { BrowserAuth } = require('./core/browser/auth');
 const { BrowserService } = require('./core/browser/browser-service');
+// M16: Desktop Automation (Vol 9). Logic in core behind IDesktopDriver/IFileSystem/
+// IProcessManager/ISandbox; real Node fs+child_process, jailed + gated + audited.
+const { OsAbstraction } = require('./core/desktop/os-layer');
+const { MockDesktopDriver, DelegatingDesktopDriver } = require('./core/desktop/driver');
+const { WorkspaceSandbox } = require('./core/desktop/sandbox');
+const { WindowManager } = require('./core/desktop/window-manager');
+const { InputController } = require('./core/desktop/input-controller');
+const { NodeFileSystem, FileSystemAutomation } = require('./core/desktop/filesystem');
+const { NodeProcessManager } = require('./core/desktop/process-manager');
+const { DesktopRecovery } = require('./core/desktop/recovery');
+const { DesktopService } = require('./core/desktop/desktop-service');
 let oaiBus = null, oaiTools = null, oaiMemory = null, oaiPerms = null, oaiAudit = null, oaiRag = null; // initialized in startOaiBridge()
 let oaiAgentReg = null, oaiAgents = null; // M8: agent registry + orchestrator
 let oaiSources = null, oaiPlugins = null; // M9: RAG source registry ref + plugin manager
@@ -101,6 +112,7 @@ let oaiVision = null; // M12: vision service
 let oaiVoice = null; // M13: voice service
 let oaiGov = null; // M14: governance service
 let oaiBrowser = null; // M15: browser automation service
+let oaiDesktop = null; // M16: desktop automation service
 
 // ── Crash prevention: never let an unexpected error take the whole app down ──
 process.on('uncaughtException', (err) => {
@@ -1360,6 +1372,48 @@ function initBrowser() {
   log('[browser] ready — tools [browser_open, browser_click, browser_type, browser_read, browser_form, browser_evaluate], /api/v1 browser.* (extension backs the driver)');
 }
 
+// ── M16: Desktop init (Vol 9). Window/input via the computer-use seam (Delegating
+//    driver; offline-safe). File + process are REAL Node ops behind IFileSystem/
+//    IProcessManager, every op permission + governance + audit gated and JAILED to
+//    a workspace (traversal + symlink-escape blocked, resource-limited, cleaned). ──
+let _desktopActions = null; // set when the OS-integration posts results back (future)
+function initDesktop() {
+  if (oaiDesktop) return;
+  const os = new OsAbstraction();
+  const driver = new DelegatingDesktopDriver({ id: 'computer-use', send: async (action, args) => {
+    if (typeof _desktopActions === 'function') return _desktopActions(action, args);
+    return { ok: false, error: 'desktop control not connected (computer-use offline)' };
+  } });
+  // Workspace jail rooted under the app data dir; real fs for realpath/cleanup.
+  const wsRoot = path.join(DATA_DIR, 'desktop-workspace');
+  try { fs.mkdirSync(wsRoot, { recursive: true }); } catch (_) {}
+  const sandbox = new WorkspaceSandbox({ root: wsRoot, fs: { realpathSync: fs.realpathSync, rmSync: fs.rmSync, statSync: fs.statSync }, maxBytes: 100 * 1024 * 1024 });
+  const realFsp = fs.promises;
+  const fsAdapter = {
+    readFile: (...a) => realFsp.readFile(...a), writeFile: (...a) => realFsp.writeFile(...a), copyFile: (...a) => realFsp.copyFile(...a),
+    rename: (...a) => realFsp.rename(...a), unlink: (...a) => realFsp.unlink(...a), mkdir: (...a) => realFsp.mkdir(...a),
+    readdir: (...a) => realFsp.readdir(...a), stat: (...a) => realFsp.stat(...a), watch: (p, cb) => fs.watch(p, cb),
+  };
+  // Every file/process op passes through Permission + Governance + Audit (M16 req).
+  const guard = (ctx) => {
+    try {
+      const dec = oaiPerms.check(ctx.permission, {});
+      if (dec.decision === 'deny') return { allow: false, reason: 'permission revoked: ' + ctx.permission };
+      if (oaiGov) { const g = oaiGov.gate({ tool: 'desktop_' + (ctx.op || 'op'), permission: ctx.permission }); if (g.decision === 'deny') return { allow: false, reason: g.reason }; }
+    } catch (_) {}
+    return { allow: true };
+  };
+  oaiDesktop = new DesktopService({
+    driver, os, window: new WindowManager({ driver, bus: oaiBus }), input: new InputController({ driver, os, bus: oaiBus, audit: oaiAudit }),
+    files: new FileSystemAutomation({ fs: new NodeFileSystem({ fsp: fsAdapter }), sandbox, guard, audit: oaiAudit }),
+    processes: new NodeProcessManager({ spawn: require('child_process').spawn, guard, audit: oaiAudit, bus: oaiBus }),
+    sandbox, recovery: new DesktopRecovery({ bus: oaiBus, audit: oaiAudit }), vision: oaiVision, bus: oaiBus, audit: oaiAudit,
+  });
+  oaiDesktop.registerTools(oaiTools);
+  if (oaiApi) oaiDesktop.registerApi(oaiApi);
+  log('[desktop] ready — tools [desktop_window, desktop_click, desktop_type, desktop_file, desktop_process, desktop_screenshot], /api/v1 desktop.* (workspace jail: ' + wsRoot + ')');
+}
+
 function startOaiBridge() {
   if (oaiBridge) return;
   // ── M1: initialize Core seams (once). Behavior-preserving wrappers. ──
@@ -1384,6 +1438,7 @@ function startOaiBridge() {
     initVoice(); // M13: voice service + planner tools + /api/v1 voice.* methods
     initGovernance(); // M14: governance layer over M5 + ToolRegistry gate (default-allow)
     initBrowser(); // M15: browser automation service + planner tools + /api/v1 browser.*
+    initDesktop(); // M16: desktop automation (window/input seam + real fs/process, jailed)
     initRag().catch(e => log('[rag] init failed: ' + e.message));
   }
   const setCors = (res) => {
@@ -1676,6 +1731,23 @@ function startOaiBridge() {
           if (!oaiBrowser) return sendJson(res, 503, { ok:false, error:'browser not initialized' });
           const d = JSON.parse(body || '{}');
           const route = { '/browser/open': ['browser_open', ['browser:navigate']], '/browser/click': ['browser_click', ['browser:interact']], '/browser/type': ['browser_type', ['browser:interact']], '/browser/read': ['browser_read', ['browser:read']], '/browser/form': ['browser_form', ['browser:interact']] }[url];
+          const ex = await oaiTools.execute(route[0], d, { permissions: route[1] });
+          sendJson(res, ex.ok ? 200 : 400, ex.ok ? ex.result : { ok:false, error: ex.error, needsApproval: ex.needsApproval });
+        } catch (err) { sendJson(res, 500, { ok:false, error: err.message }); }
+      });
+      return;
+    }
+
+    // M16: Desktop automation (Vol 9). Window/input/file/process, routed through the
+    // ToolRegistry so permission + governance gating + workspace jail + audit apply.
+    if (req.method === 'POST' && (url === '/desktop/window' || url === '/desktop/click' || url === '/desktop/type' || url === '/desktop/file' || url === '/desktop/process' || url === '/desktop/screenshot')) {
+      let body = '';
+      req.on('data', c => { body += c; if (body.length > 2e6) req.destroy(); });
+      req.on('end', async () => {
+        try {
+          if (!oaiDesktop) return sendJson(res, 503, { ok:false, error:'desktop not initialized' });
+          const d = JSON.parse(body || '{}');
+          const route = { '/desktop/window': ['desktop_window', ['desktop:window']], '/desktop/click': ['desktop_click', ['desktop:input']], '/desktop/type': ['desktop_type', ['desktop:input']], '/desktop/file': ['desktop_file', ['desktop:file']], '/desktop/process': ['desktop_process', ['desktop:process']], '/desktop/screenshot': ['desktop_screenshot', ['desktop:read']] }[url];
           const ex = await oaiTools.execute(route[0], d, { permissions: route[1] });
           sendJson(res, ex.ok ? 200 : 400, ex.ok ? ex.result : { ok:false, error: ex.error, needsApproval: ex.needsApproval });
         } catch (err) { sendJson(res, 500, { ok:false, error: err.message }); }
