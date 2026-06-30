@@ -39,9 +39,18 @@ const { PluginRegistry } = require('./core/plugins/plugin-registry');
 const { PluginHost } = require('./core/plugins/host-api');
 const { InProcessSandbox, IntegrityVerifier } = require('./core/plugins/sandbox');
 const { PluginManager } = require('./core/plugins/plugin-manager');
+// M10: Cloud Sync & Distributed Infrastructure (Vol 15). Local-first, E2E-encrypted;
+// the "cloud" is a pluggable ISyncTransport whose V1 default is a local folder.
+const { AesGcmCrypto, newSaltHex } = require('./core/sync/crypto');
+const { LocalFolderTransport, MemoryTransport } = require('./core/sync/transport');
+const { ObjectStore } = require('./core/sync/objects');
+const { ConflictResolver, LastWriteWins, MergeFields, UserConfirm } = require('./core/sync/conflict');
+const { DeviceRegistry } = require('./core/sync/device');
+const { SyncEngine } = require('./core/sync/sync-engine');
 let oaiBus = null, oaiTools = null, oaiMemory = null, oaiPerms = null, oaiAudit = null, oaiRag = null; // initialized in startOaiBridge()
 let oaiAgentReg = null, oaiAgents = null; // M8: agent registry + orchestrator
 let oaiSources = null, oaiPlugins = null; // M9: RAG source registry ref + plugin manager
+let oaiDevices = null, oaiSync = null; // M10: device registry + sync facade (opt-in)
 
 // ── Crash prevention: never let an unexpected error take the whole app down ──
 process.on('uncaughtException', (err) => {
@@ -1109,6 +1118,77 @@ function initPlugins() {
   log('[plugins] ready — ' + oaiPlugins.list().length + ' installed (opt-in; enable via /plugins/enable)');
 }
 
+// ── M10: Cloud Sync init (Vol 15). OPT-IN + local-first: nothing syncs until the
+//    user configures a folder + passphrase. E2E-encrypted on-device — the
+//    passphrase is NEVER stored or seen by the assistant; the engine is built
+//    PER push/pull from the passphrase supplied in that request, then discarded.
+//    The transport (a local folder) sees only ciphertext (zero-knowledge). ──
+function initSync() {
+  if (oaiSync) return;
+  oaiDevices = new DeviceRegistry({ load: readStore, save: writeStore });
+  oaiDevices.selfId(); // ensure a stable device id exists
+
+  const syncFs = {
+    mkdirp: async (d) => { try { fs.mkdirSync(d, { recursive: true }); } catch (_) {} },
+    writeText: async (p, data) => fs.writeFileSync(p, data, 'utf8'),
+    readText: async (p) => fs.readFileSync(p, 'utf8'),
+    exists: async (p) => fs.existsSync(p),
+    remove: async (p) => { try { fs.unlinkSync(p); } catch (_) {} },
+    readdir: async (d) => (fs.existsSync(d) ? fs.readdirSync(d) : []),
+  };
+  // The syncable local store (decision: profile + memory + notes + permissions + plugin config).
+  const syncData = {
+    read() {
+      const db = readStore() || {};
+      return {
+        profile: db.profile || {},
+        memory: { conversation: db.conversationHistory || [], notes: db.agentNotes || [] },
+        permissions: db.permissions || { granted: [], revoked: [] },
+        plugins: { config: db.pluginKV || {} },
+      };
+    },
+    write(ns) {
+      const db = readStore() || {};
+      if (ns.profile) db.profile = ns.profile;
+      if (ns.memory) { if ('conversation' in ns.memory) db.conversationHistory = ns.memory.conversation; if ('notes' in ns.memory) db.agentNotes = ns.memory.notes; }
+      if (ns.permissions) db.permissions = ns.permissions;
+      if (ns.plugins && ns.plugins.config) db.pluginKV = ns.plugins.config;
+      writeStore(db);
+    },
+  };
+  const syncState = {
+    load() { return (readStore() || {}).syncManifest || null; },
+    save(m) { const db = readStore() || {}; db.syncManifest = m; writeStore(db); },
+  };
+  const newResolver = () => new ConflictResolver().register(LastWriteWins, true).register(MergeFields).register(UserConfirm);
+  const buildEngine = (passphrase) => {
+    const c = (readStore() || {}).syncConfig || {};
+    if (!c.folder) throw new Error('sync not configured — set a folder first');
+    if (!c.saltHex) throw new Error('sync not configured — missing salt');
+    if (!passphrase) throw new Error('passphrase required');
+    const crypto = new AesGcmCrypto({ passphrase, salt: c.saltHex });
+    const transport = new LocalFolderTransport(syncFs, { root: c.folder });
+    return new SyncEngine({ objects: new ObjectStore({ transport, crypto }), resolver: newResolver(), device: oaiDevices, data: syncData, state: syncState, bus: oaiBus, audit: oaiAudit });
+  };
+
+  oaiSync = {
+    config() { const c = (readStore() || {}).syncConfig || {}; return { configured: !!c.folder, folder: c.folder || null, enabled: !!c.enabled }; },
+    configure(folder) { const db = readStore() || {}; const c = db.syncConfig || {}; c.folder = folder; c.enabled = true; if (!c.saltHex) c.saltHex = newSaltHex(); db.syncConfig = c; writeStore(db); return this.config(); },
+    status() {
+      // status needs no crypto/transport (local delta only) — use a throwaway engine.
+      const eng = new SyncEngine({ objects: new ObjectStore({ transport: new MemoryTransport(), crypto: { encrypt: async (x) => x, decrypt: async (x) => x } }), resolver: newResolver(), device: oaiDevices, data: syncData, state: syncState });
+      return Object.assign({ ok: true }, this.config(), eng.status());
+    },
+    push: (passphrase) => buildEngine(passphrase).push(),
+    pull: (passphrase) => buildEngine(passphrase).pull(),
+    sync: (passphrase) => buildEngine(passphrase).sync(),
+    snapshot: (passphrase, label) => buildEngine(passphrase).snapshot(label),
+    restore: (passphrase, id) => buildEngine(passphrase).restore(id),
+    devices: () => oaiDevices.list(),
+  };
+  log('[sync] ready — device ' + oaiDevices.selfId() + ' (opt-in; configure a folder + passphrase to enable)');
+}
+
 function startOaiBridge() {
   if (oaiBridge) return;
   // ── M1: initialize Core seams (once). Behavior-preserving wrappers. ──
@@ -1127,6 +1207,7 @@ function startOaiBridge() {
     log('[core] M1 seams ready — EventBus, ToolRegistry(' + oaiTools.list().length + ' tools), MemoryService');
     initAgents(); // M8: orchestrator + default agents (sync; RAG researcher added once RAG warms up)
     initPlugins(); // M9: plugin manager + opt-in discovery (installed disabled until enabled)
+    initSync(); // M10: device id + sync facade (opt-in; disabled until folder+passphrase configured)
     initRag().catch(e => log('[rag] init failed: ' + e.message));
   }
   const setCors = (res) => {
@@ -1278,6 +1359,39 @@ function startOaiBridge() {
           const r = enabling ? await oaiPlugins.enable(d.id) : await oaiPlugins.disable(d.id);
           oaiAudit.append({ actor: 'user', action: 'plugin:' + (enabling ? 'enable' : 'disable'), target: d.id, status: r.ok ? 'ok' : 'error' });
           sendJson(res, r.ok ? 200 : 400, r);
+        } catch (err) { sendJson(res, 500, { ok:false, error: err.message }); }
+      });
+      return;
+    }
+
+    // M10: Cloud Sync (Vol 15). Opt-in, local-first, E2E-encrypted. /sync/status is
+    // read-only (no passphrase). push/pull/snapshot/restore take the passphrase in
+    // the body (used to derive the key for THIS request, then discarded — never
+    // stored; the assistant never sees it). Gated by cloud:* tiers; audit redacts it.
+    if (req.method === 'GET' && url === '/sync/status') { sendJson(res, 200, oaiSync ? oaiSync.status() : { ok:false, error:'sync not initialized' }); return; }
+    if (req.method === 'GET' && url === '/sync/devices') { sendJson(res, 200, { ok:true, devices: oaiSync ? oaiSync.devices() : [] }); return; }
+    if (req.method === 'POST' && (url === '/sync/config' || url === '/sync/push' || url === '/sync/pull' || url === '/sync/sync' || url === '/sync/snapshot' || url === '/sync/restore' || url === '/sync/device/revoke')) {
+      let body = '';
+      req.on('data', c => { body += c; if (body.length > 1e6) req.destroy(); });
+      req.on('end', async () => {
+        try {
+          if (!oaiSync) return sendJson(res, 503, { ok:false, error:'sync not initialized' });
+          const d = JSON.parse(body || '{}');
+          const gate = (perm) => { const dec = oaiPerms.check(perm, {}); return dec.decision !== 'deny'; };
+          let r, action = url.slice('/sync/'.length);
+          if (url === '/sync/config') { if (!gate('cloud:admin')) return sendJson(res, 403, { ok:false, error:'permission denied: cloud:admin' }); if (!d.folder) return sendJson(res, 400, { ok:false, error:'folder required' }); r = oaiSync.configure(d.folder); }
+          else if (url === '/sync/device/revoke') { if (!gate('cloud:device')) return sendJson(res, 403, { ok:false, error:'permission denied: cloud:device' }); if (!d.id) return sendJson(res, 400, { ok:false, error:'id required' }); oaiDevices.revoke(d.id); r = { ok:true, revoked: d.id }; }
+          else { // push / pull / sync / snapshot / restore — need the passphrase
+            if (!gate('cloud:sync')) return sendJson(res, 403, { ok:false, error:'permission denied: cloud:sync' });
+            if (!d.passphrase) return sendJson(res, 400, { ok:false, error:'passphrase required' });
+            if (url === '/sync/push') r = await oaiSync.push(d.passphrase);
+            else if (url === '/sync/pull') r = await oaiSync.pull(d.passphrase);
+            else if (url === '/sync/sync') r = await oaiSync.sync(d.passphrase);
+            else if (url === '/sync/snapshot') r = await oaiSync.snapshot(d.passphrase, d.label);
+            else if (url === '/sync/restore') { if (!d.id) return sendJson(res, 400, { ok:false, error:'snapshot id required' }); r = await oaiSync.restore(d.passphrase, d.id); }
+          }
+          oaiAudit.append({ actor: 'user', action: 'sync:' + action, target: oaiDevices.selfId(), status: (r && r.ok !== false) ? 'ok' : 'error' });
+          sendJson(res, (r && r.ok !== false) ? 200 : 400, r);
         } catch (err) { sendJson(res, 500, { ok:false, error: err.message }); }
       });
       return;
