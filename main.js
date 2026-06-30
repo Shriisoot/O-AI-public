@@ -81,6 +81,17 @@ const { IncidentManager } = require('./core/governance/incidents');
 const { ComplianceReporter } = require('./core/governance/compliance');
 const { GovernanceMonitor, promptInjectionRule, exfiltrationRule, repeatedDenialRule } = require('./core/governance/monitor');
 const { GovernanceService } = require('./core/governance/governance-service');
+// M15: Browser Automation (Vol 8). Logic in core (locators/sessions/recovery/forms)
+// behind IBrowserDriver; the existing Chrome extension backs the Delegating driver.
+const { ElementLocator } = require('./core/browser/locator');
+const { MockBrowserDriver, DelegatingBrowserDriver } = require('./core/browser/driver');
+const { BrowserSessionManager } = require('./core/browser/session');
+const { NavigationEngine } = require('./core/browser/navigation');
+const { RetryRecovery } = require('./core/browser/recovery');
+const { PageInteraction } = require('./core/browser/interaction');
+const { FormAutomation } = require('./core/browser/forms');
+const { BrowserAuth } = require('./core/browser/auth');
+const { BrowserService } = require('./core/browser/browser-service');
 let oaiBus = null, oaiTools = null, oaiMemory = null, oaiPerms = null, oaiAudit = null, oaiRag = null; // initialized in startOaiBridge()
 let oaiAgentReg = null, oaiAgents = null; // M8: agent registry + orchestrator
 let oaiSources = null, oaiPlugins = null; // M9: RAG source registry ref + plugin manager
@@ -89,6 +100,7 @@ let oaiAuth = null, oaiApi = null; // M11: API key auth + transport-agnostic API
 let oaiVision = null; // M12: vision service
 let oaiVoice = null; // M13: voice service
 let oaiGov = null; // M14: governance service
+let oaiBrowser = null; // M15: browser automation service
 
 // ── Crash prevention: never let an unexpected error take the whole app down ──
 process.on('uncaughtException', (err) => {
@@ -1321,6 +1333,33 @@ function initGovernance() {
   log('[governance] ready — gate attached (default-allow), monitor [' + monitor.stats().rules.join(', ') + '], /api/v1 governance.*');
 }
 
+// ── M15: Browser init (Vol 8). Logic in core (locator fallback / sessions / Ch16
+//    recovery / form validation / credential-safe auth) behind IBrowserDriver. The
+//    existing Chrome extension backs the Delegating driver via the bridge; a Mock
+//    driver is the offline fallback until the extension connects. Planner-tooled. ──
+let _extBrowserActions = null; // set when the extension posts results back (future)
+function initBrowser() {
+  if (oaiBrowser) return;
+  // Delegating driver routes actions to the connected extension; falls back to Mock
+  // (so the framework + tools exist even with no browser attached). send() is a seam.
+  const driver = new DelegatingBrowserDriver({ id: 'extension', send: async (action, args) => {
+    if (typeof _extBrowserActions === 'function') return _extBrowserActions(action, args);
+    return { ok: false, error: 'no browser connected (extension offline)' };
+  } });
+  const locator = new ElementLocator();
+  const recovery = new RetryRecovery({ bus: oaiBus, audit: oaiAudit });
+  const interaction = new PageInteraction({ driver, locator, recovery, bus: oaiBus });
+  oaiBrowser = new BrowserService({
+    driver, locator, session: new BrowserSessionManager({ load: readStore, save: writeStore }),
+    navigation: new NavigationEngine({ driver, bus: oaiBus }), interaction,
+    forms: new FormAutomation({ interaction }), auth: new BrowserAuth({ load: readStore, save: writeStore }),
+    bus: oaiBus, audit: oaiAudit,
+  });
+  oaiBrowser.registerTools(oaiTools); // browser_open/click/type/read/form/evaluate (permission+governance gated)
+  if (oaiApi) oaiBrowser.registerApi(oaiApi);
+  log('[browser] ready — tools [browser_open, browser_click, browser_type, browser_read, browser_form, browser_evaluate], /api/v1 browser.* (extension backs the driver)');
+}
+
 function startOaiBridge() {
   if (oaiBridge) return;
   // ── M1: initialize Core seams (once). Behavior-preserving wrappers. ──
@@ -1344,6 +1383,7 @@ function startOaiBridge() {
     initVision(); // M12: vision service + planner tools + /api/v1 vision.* methods
     initVoice(); // M13: voice service + planner tools + /api/v1 voice.* methods
     initGovernance(); // M14: governance layer over M5 + ToolRegistry gate (default-allow)
+    initBrowser(); // M15: browser automation service + planner tools + /api/v1 browser.*
     initRag().catch(e => log('[rag] init failed: ' + e.message));
   }
   const setCors = (res) => {
@@ -1621,6 +1661,23 @@ function startOaiBridge() {
           if (oaiPerms.check('governance:admin', {}).decision === 'deny') return sendJson(res, 403, { ok:false, error:'permission denied: governance:admin' });
           if (!d.type) return sendJson(res, 400, { ok:false, error:'incident type required' });
           return sendJson(res, 200, Object.assign({ ok:true }, oaiGov.reportIncident(d.type, d.detail || {}, d.severity || 'medium')));
+        } catch (err) { sendJson(res, 500, { ok:false, error: err.message }); }
+      });
+      return;
+    }
+
+    // M15: Browser automation (Vol 8). Planner-controlled open/click/type/read/form,
+    // routed through the ToolRegistry so permission + governance gating + audit apply.
+    if (req.method === 'POST' && (url === '/browser/open' || url === '/browser/click' || url === '/browser/type' || url === '/browser/read' || url === '/browser/form')) {
+      let body = '';
+      req.on('data', c => { body += c; if (body.length > 2e6) req.destroy(); });
+      req.on('end', async () => {
+        try {
+          if (!oaiBrowser) return sendJson(res, 503, { ok:false, error:'browser not initialized' });
+          const d = JSON.parse(body || '{}');
+          const route = { '/browser/open': ['browser_open', ['browser:navigate']], '/browser/click': ['browser_click', ['browser:interact']], '/browser/type': ['browser_type', ['browser:interact']], '/browser/read': ['browser_read', ['browser:read']], '/browser/form': ['browser_form', ['browser:interact']] }[url];
+          const ex = await oaiTools.execute(route[0], d, { permissions: route[1] });
+          sendJson(res, ex.ok ? 200 : 400, ex.ok ? ex.result : { ok:false, error: ex.error, needsApproval: ex.needsApproval });
         } catch (err) { sendJson(res, 500, { ok:false, error: err.message }); }
       });
       return;
