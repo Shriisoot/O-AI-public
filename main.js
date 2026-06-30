@@ -103,6 +103,13 @@ const { NodeFileSystem, FileSystemAutomation } = require('./core/desktop/filesys
 const { NodeProcessManager } = require('./core/desktop/process-manager');
 const { DesktopRecovery } = require('./core/desktop/recovery');
 const { DesktopService } = require('./core/desktop/desktop-service');
+// M17: Chat System (Vol 3). Orchestration only — context assembly + model routing
+// + streaming + search; delegates intelligence to the planner/model (PAR-0001).
+const { ModelRouter, LocalModelProvider } = require('./core/chat/model-router');
+const { ContextManager } = require('./core/chat/context-manager');
+const { ConversationManager } = require('./core/chat/conversation-manager');
+const { ChatSearch } = require('./core/chat/chat-search');
+const { ChatService } = require('./core/chat/chat-service');
 let oaiBus = null, oaiTools = null, oaiMemory = null, oaiPerms = null, oaiAudit = null, oaiRag = null; // initialized in startOaiBridge()
 let oaiAgentReg = null, oaiAgents = null; // M8: agent registry + orchestrator
 let oaiSources = null, oaiPlugins = null; // M9: RAG source registry ref + plugin manager
@@ -113,6 +120,7 @@ let oaiVoice = null; // M13: voice service
 let oaiGov = null; // M14: governance service
 let oaiBrowser = null; // M15: browser automation service
 let oaiDesktop = null; // M16: desktop automation service
+let oaiChat = null; // M17: chat orchestration service
 
 // ── Crash prevention: never let an unexpected error take the whole app down ──
 process.on('uncaughtException', (err) => {
@@ -1414,6 +1422,31 @@ function initDesktop() {
   log('[desktop] ready — tools [desktop_window, desktop_click, desktop_type, desktop_file, desktop_process, desktop_screenshot], /api/v1 desktop.* (workspace jail: ' + wsRoot + ')');
 }
 
+// ── M17: Chat init (Vol 3). The chat layer ORCHESTRATES (context assembly + model
+//    routing + search + persistence) and delegates intelligence to the model via
+//    the router. Default provider wraps the local LLM; cloud providers plug in via
+//    IModelProvider. ContextManager is the single, token-budgeted prompt assembler. ──
+function initChat() {
+  if (oaiChat) return;
+  const router = new ModelRouter({ audit: oaiAudit, bus: oaiBus, hardware: { gpu: true, ramGB: 16 } });
+  // Default provider = the app's local LLM (lazy via getEngine().chat).
+  router.register(new LocalModelProvider({ id: 'local', capabilities: ['chat', 'reasoning', 'coding'], contextWindow: 8192, generate: async (prompt) => {
+    const e = await getEngine();
+    if (!e || !e.getStatus().loaded) throw new Error('no model loaded');
+    const r = await e.chat([{ role: 'user', content: String(prompt).slice(0, 12000) }], 1024);
+    if (!r || r.ok === false) throw new Error((r && r.error) || 'model call failed');
+    return r.content || '';
+  } }));
+  oaiChat = new ChatService({
+    router, context: new ContextManager({ defaultMaxTokens: 8192 }),
+    conversations: new ConversationManager({ load: readStore, save: writeStore }),
+    search: new ChatSearch(), memory: oaiMemory, rag: { query: async (q, o) => oaiRag ? oaiRag.query(q, o) : { context: '', citations: [] } },
+    bus: oaiBus, audit: oaiAudit,
+  });
+  if (oaiApi) oaiChat.registerApi(oaiApi);
+  log('[chat] ready — model router (local + pluggable cloud), context manager, hybrid search, /api/v1 chat.*');
+}
+
 function startOaiBridge() {
   if (oaiBridge) return;
   // ── M1: initialize Core seams (once). Behavior-preserving wrappers. ──
@@ -1439,6 +1472,7 @@ function startOaiBridge() {
     initGovernance(); // M14: governance layer over M5 + ToolRegistry gate (default-allow)
     initBrowser(); // M15: browser automation service + planner tools + /api/v1 browser.*
     initDesktop(); // M16: desktop automation (window/input seam + real fs/process, jailed)
+    initChat(); // M17: chat orchestration (context manager + model router + search)
     initRag().catch(e => log('[rag] init failed: ' + e.message));
   }
   const setCors = (res) => {
@@ -1750,6 +1784,23 @@ function startOaiBridge() {
           const route = { '/desktop/window': ['desktop_window', ['desktop:window']], '/desktop/click': ['desktop_click', ['desktop:input']], '/desktop/type': ['desktop_type', ['desktop:input']], '/desktop/file': ['desktop_file', ['desktop:file']], '/desktop/process': ['desktop_process', ['desktop:process']], '/desktop/screenshot': ['desktop_screenshot', ['desktop:read']] }[url];
           const ex = await oaiTools.execute(route[0], d, { permissions: route[1] });
           sendJson(res, ex.ok ? 200 : 400, ex.ok ? ex.result : { ok:false, error: ex.error, needsApproval: ex.needsApproval });
+        } catch (err) { sendJson(res, 500, { ok:false, error: err.message }); }
+      });
+      return;
+    }
+
+    // M17: Chat system (Vol 3). Orchestrated send + conversation list + hybrid search.
+    if (req.method === 'GET' && url === '/chat/conversations') { sendJson(res, 200, { ok:true, conversations: oaiChat ? oaiChat.conversations().list() : [] }); return; }
+    if (req.method === 'POST' && (url === '/chat/send' || url === '/chat/search')) {
+      let body = '';
+      req.on('data', c => { body += c; if (body.length > 4e6) req.destroy(); });
+      req.on('end', async () => {
+        try {
+          if (!oaiChat) return sendJson(res, 503, { ok:false, error:'chat not initialized' });
+          const d = JSON.parse(body || '{}');
+          if (url === '/chat/send') { if (!d.text) return sendJson(res, 400, { ok:false, error:'text required' }); return sendJson(res, 200, await oaiChat.send(d.text, d.ctx || {})); }
+          if (!oaiChat.search()) return sendJson(res, 501, { ok:false, error:'search unavailable' });
+          return sendJson(res, 200, await oaiChat.search().query(d.query || '', d.opts || {}));
         } catch (err) { sendJson(res, 500, { ok:false, error: err.message }); }
       });
       return;
