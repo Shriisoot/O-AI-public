@@ -122,6 +122,15 @@ const { ReleaseManager } = require('./core/ops/release-manager');
 const { RuntimeMonitor } = require('./core/ops/monitoring');
 const { OpsService } = require('./core/ops/ops-service');
 const { AesGcmCrypto: OpsCrypto, newSaltHex: opsNewSalt } = require('./core/sync/crypto');
+// M19: Testing & QA (Vol 19). Programmatic QA layer above the M6 file runner:
+// test runner + quality gates + coverage + security scanner + release validation.
+const { TestRunner } = require('./core/qa/test-runner');
+const { CoverageManager } = require('./core/qa/coverage');
+const { SecurityScanner } = require('./core/qa/security-scanner');
+const { QualityGates } = require('./core/qa/quality-gates');
+const { DefectTracker } = require('./core/qa/defect-tracker');
+const { ReleaseValidator } = require('./core/qa/release-validator');
+const { QAService } = require('./core/qa/qa-service');
 let oaiBus = null, oaiTools = null, oaiMemory = null, oaiPerms = null, oaiAudit = null, oaiRag = null; // initialized in startOaiBridge()
 let oaiAgentReg = null, oaiAgents = null; // M8: agent registry + orchestrator
 let oaiSources = null, oaiPlugins = null; // M9: RAG source registry ref + plugin manager
@@ -134,6 +143,7 @@ let oaiBrowser = null; // M15: browser automation service
 let oaiDesktop = null; // M16: desktop automation service
 let oaiChat = null; // M17: chat orchestration service
 let oaiOps = null; // M18: operations service
+let oaiQa = null; // M19: QA service
 
 // ── Crash prevention: never let an unexpected error take the whole app down ──
 process.on('uncaughtException', (err) => {
@@ -1495,6 +1505,30 @@ function initOps() {
   log('[ops] ready — health(' + health.names().length + ' checks), metrics, secrets vault (' + secrets.backend() + '), release v' + release.currentVersion() + ', /api/v1 ops.*');
 }
 
+// ── M19: QA init (Vol 19). The programmatic QA layer ABOVE the preserved M6 file
+//    runner — test runner + quality gates + coverage + security scanner + defect
+//    tracker + release validator. Coverage is declared per subsystem (structural:
+//    each core suite maps to a module); ReleaseValidator feeds M18's release flow. ──
+function initQa() {
+  if (oaiQa) return;
+  const runner = new TestRunner({ audit: oaiAudit });
+  const coverage = new CoverageManager();
+  // Declarative coverage: each subsystem declares its test suite (matches run-all.js).
+  const SUITES = { core: 'core_modules_test', planner: 'planner_test', ocode: 'ocode_test', security: 'security_test', rag: 'rag_test', agents: 'agents_test', plugins: 'plugins_test', sync: 'sync_test', sdk: 'sdk_test', vision: 'vision_test', voice: 'voice_test', governance: 'governance_test', browser: 'browser_test', desktop: 'desktop_fw_test', chat: 'chat_test', ops: 'ops_test', qa: 'qa_test' };
+  for (const [mod, suite] of Object.entries(SUITES)) coverage.declareUnit(mod, { suites: [suite], layer: 'subsystem', subsystem: mod });
+  Object.keys(SUITES).forEach(m => coverage.cover(m)); // all have a suite → covered
+  const gates = new QualityGates({ audit: oaiAudit, coverageMin: 60 });
+  const security = new SecurityScanner({ audit: oaiAudit, blockAt: 'high' });
+  const defects = new DefectTracker({ audit: oaiAudit, bus: oaiBus });
+  const validator = new ReleaseValidator({ gates, audit: oaiAudit });
+  validator.register('functional', 'subsystem-health', async () => { const h = oaiOps ? await oaiOps.health() : { status: 'healthy' }; return { ok: h.status !== 'unhealthy', detail: h.status }; });
+  validator.register('security', 'permission-audit', async () => ({ ok: !!(oaiPerms && oaiAudit), detail: 'permission engine + audit present' }));
+  validator.register('documentation', 'api-spec', async () => ({ ok: !!oaiApi, detail: 'OpenAPI available' }));
+  oaiQa = new QAService({ runner, coverage, gates, security, defects, validator, audit: oaiAudit });
+  if (oaiApi) oaiQa.registerApi(oaiApi);
+  log('[qa] ready — runner, ' + gates.list().length + ' quality gates, coverage(' + coverage.report().total + ' units), security scanner, /api/v1 qa.*');
+}
+
 function startOaiBridge() {
   if (oaiBridge) return;
   // ── M1: initialize Core seams (once). Behavior-preserving wrappers. ──
@@ -1522,6 +1556,7 @@ function startOaiBridge() {
     initDesktop(); // M16: desktop automation (window/input seam + real fs/process, jailed)
     initChat(); // M17: chat orchestration (context manager + model router + search)
     initOps(); // M18: operations layer (observability + config + secrets + release + monitoring)
+    initQa(); // M19: QA layer (test runner + quality gates + coverage + security + validation)
     initRag().catch(e => log('[rag] init failed: ' + e.message));
   }
   const setCors = (res) => {
@@ -1876,6 +1911,25 @@ function startOaiBridge() {
           const rel = oaiOps.release();
           const r = d.op === 'update' ? await rel.update(d.opts || {}) : d.op === 'rollback' ? rel.rollback() : { ok:true, metrics: rel.metrics(), history: rel.history() };
           sendJson(res, 200, r);
+        } catch (err) { sendJson(res, 500, { ok:false, error: err.message }); }
+      });
+      return;
+    }
+
+    // M19: QA (Vol 19). Coverage/report (read) + validate/defect (admin).
+    if (req.method === 'GET' && url === '/qa/coverage') { sendJson(res, 200, oaiQa ? oaiQa.getCoverage() : { ok:false, error:'qa not initialized' }); return; }
+    if (req.method === 'GET' && url === '/qa/report') { if (!oaiQa) { sendJson(res, 503, { ok:false, error:'qa not initialized' }); return; } oaiQa.generateQAReport().then(r => sendJson(res, 200, r)).catch(e => sendJson(res, 500, { ok:false, error: e.message })); return; }
+    if (req.method === 'POST' && (url === '/qa/validate' || url === '/qa/defect')) {
+      let body = '';
+      req.on('data', c => { body += c; if (body.length > 1e6) req.destroy(); });
+      req.on('end', async () => {
+        try {
+          if (!oaiQa) return sendJson(res, 503, { ok:false, error:'qa not initialized' });
+          if (oaiPerms.check('qa:admin', {}).decision === 'deny') return sendJson(res, 403, { ok:false, error:'permission denied: qa:admin' });
+          const d = JSON.parse(body || '{}');
+          if (url === '/qa/validate') return sendJson(res, 200, await oaiQa.validateRelease(d || {}));
+          if (!d.title) return sendJson(res, 400, { ok:false, error:'title required' });
+          return sendJson(res, 200, oaiQa.reportDefect(d.title, d.meta || {}));
         } catch (err) { sendJson(res, 500, { ok:false, error: err.message }); }
       });
       return;

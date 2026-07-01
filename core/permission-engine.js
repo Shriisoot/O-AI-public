@@ -33,6 +33,7 @@
     'desktop:read': 'low', 'desktop:window': 'medium', 'desktop:file': 'medium', 'desktop:input': 'high', 'desktop:process': 'high', 'desktop:system': 'high',
     'chat:read': 'low', 'chat:write': 'low',
     'ops:read': 'low', 'ops:admin': 'high', 'ops:secrets': 'high',
+    'qa:read': 'low', 'qa:admin': 'high',
     'filesystem:write': 'high', 'terminal': 'high', 'execute': 'high',
     'process': 'high', 'admin': 'high', 'administrator': 'high', 'system': 'high',
   };
