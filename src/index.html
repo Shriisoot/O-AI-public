@@ -1113,10 +1113,9 @@ button, .ni, .ibtn, .sbtn, .btn, .pi, .tb-dot,
               <textarea id="oc-prompt" rows="2" placeholder="Tell O-Code what to build or change — e.g. 'make a neo-brutalist landing page with a loading screen and a projects grid'" style="flex:1;background:var(--bg);border:1px solid var(--border2);border-radius:8px;color:var(--text);font-size:12px;padding:8px 10px;resize:none;font-family:inherit;"></textarea>
               <select id="oc-mode" style="background:var(--bg);border:1px solid var(--border2);border-radius:8px;color:var(--text);font-size:11px;padding:8px;">
                 <option value="generate">Generate</option>
-                <option value="edit">Edit (patch)</option>
+                <option value="edit">Edit current</option>
                 <option value="explain">Explain</option>
                 <option value="idea">Ideas</option>
-                <option value="index">Index repo</option>
               </select>
               <button id="oc-go" class="tr-btn" style="font-size:12px;padding:9px 16px;background:#7c3aed;color:#fff;">⚡ Go</button>
             </div>
@@ -1366,10 +1365,6 @@ button, .ni, .ibtn, .sbtn, .btn, .pi, .tb-dot,
 
 </div><!-- /app -->
 
-<!-- O-AI Core (Vol 4/5): served same-origin from project root (/core/) — passes CSP script-src 'self'. Shared with Node tests. -->
-<script src="/core/planner.js"></script>
-<script src="/core/diff.js"></script>
-<script src="/core/repo-index.js"></script>
 <script>
 /* O-AI v4.0 — Full Agent Edition Frontend */
 (function(){
@@ -4780,11 +4775,6 @@ async function runAgentTask(){
   var sb=document.getElementById('agent-start-btn');
   if(sb)sb.disabled=true;
   var _taskStart=Date.now();
-  // ── M2: Planner lifecycle state machine (Vol 5). Advisory/observability —
-  //    governs + validates the documented state flow without changing execution. ──
-  var _sm = (window.OAIPlanner) ? new OAIPlanner.PlannerStateMachine() : null;
-  var _planGraph = null;
-  function _smGo(s){ try{ if(_sm) _sm.tryTransition(s); }catch(_){} }
   agentLog('TASK: '+task,'step');
   // Learn from agent task input (picks up names, prefs, locations stated in agent panel)
   try{learnFromAgentChat(task);}catch(_){}
@@ -5181,7 +5171,7 @@ async function runAgentTask(){
       }
     }
 
-    _smGo('Planning'); agentLog('Planning…','info'); agentProgress(5,'Planning…');
+    agentLog('Planning…','info'); agentProgress(5,'Planning…');
 
     // Build user-name placeholder for examples (use real name if known, else generic)
     var _uname2=(DATA&&DATA.userName)||'';
@@ -5986,9 +5976,6 @@ async function runAgentTask(){
     // repeat: how many times to run the full step list (default 1, max 500)
     var _repeatCount=Math.max(1,Math.min(parseInt(plan.repeat)||1,500));
     var _repeatDelay=Math.max(500,parseInt(plan.delay_ms)||1200); // ms between iterations
-    // M2: build a dependency-aware plan graph (Vol 5 Ch4) + enter Executing state
-    try{ if(window.OAIPlanner) _planGraph=OAIPlanner.PlanGraph.fromSteps(steps); }catch(_){}
-    _smGo('Executing');
     for(var _iter=0;_iter<_repeatCount&&!agentStopReq;_iter++){
       if(_repeatCount>1) agentLog('Iteration '+(_iter+1)+' of '+_repeatCount,'info');
       for(var i=0;i<steps.length&&!agentStopReq;i++){
@@ -6006,7 +5993,6 @@ async function runAgentTask(){
         }
         // ── Adaptive self-correction: if the step failed, try ONE smart alternative ──
         if(res && res.ok===false && !res.stopped && !agentStopReq){
-          _smGo('Recovering');
           try{
             var _retry=await Promise.race([
               _retryStepSmart(steps[i], i+1, steps.length),
@@ -6014,10 +6000,7 @@ async function runAgentTask(){
             ]);
             if(_retry && _retry.ok){ res=_retry; agentLog('✓ Recovered on retry','ok'); }
           }catch(_){}
-          _smGo('Executing'); // resume execution after a recovery attempt
         }
-        // M2: reflect step outcome on the plan graph (Vol 5 Ch4) — first pass only
-        try{ if(_planGraph&&_iter===0) _planGraph.markStatus('n'+i, (res&&res.ok)?'done':'failed'); }catch(_){}
         _stepResults.push({ok:!!(res&&res.ok), type:(steps[i]&&steps[i].type)||'?', desc:(steps[i]&&steps[i].description)||(steps[i]&&steps[i].type)||'step', error:(res&&res.error)||''});
         if(el){el.style.background=(res&&res.ok)?'rgba(16,185,129,.08)':'rgba(248,113,113,.08)';el.style.color=(res&&res.ok)?'#10b981':'#f87171';el.style.borderColor=(res&&res.ok)?'rgba(16,185,129,.3)':'rgba(248,113,113,.3)';}
         if(res&&res.stopped)break;
@@ -6025,15 +6008,13 @@ async function runAgentTask(){
       // Pause between iterations (skip delay after the last one)
       if(_iter<_repeatCount-1&&!agentStopReq) await new Promise(r=>setTimeout(r,_repeatDelay));
     }
-    if(agentStopReq){_smGo('Cancelled');agentLog('Stopped','warn');agentProgress(0,'Stopped');}
+    if(agentStopReq){agentLog('Stopped','warn');agentProgress(0,'Stopped');}
     else{
       var _elapsed=((Date.now()-_taskStart)/1000).toFixed(1);
       // ── HONEST completion verdict ──────────────────────────────────
       // Never claim "done" unless the action steps actually succeeded.
       // complete/speak steps are cosmetic and excluded from the verdict.
-      _smGo('Verifying');
       var _verdict=summariseAgentOutcome(_stepResults, task, _elapsed);
-      _smGo(_verdict.level==='err' ? 'Failed' : 'Completed');
       agentLog(_verdict.log, _verdict.level);
       agentProgress(_verdict.level==='err'?0:100, _verdict.progress);
       // Speak the real outcome — speak() self-gates on voiceOutputOn (auto-speak)
@@ -6241,78 +6222,23 @@ function main(){
       st('Running…','#a78bfa'); var r=await OAI.shell(cmd,folder);
       st((r&&r.ok?'✓ ':'✗ ')+(((r&&(r.stdout||r.stderr))||'done').slice(0,140)),r&&r.ok?'#10b981':'#f87171');
     });
-    // M4: recursively gather text files from the open folder (bounded) for indexing.
-    async function _ocWalk(dir, depth, acc){
-      if(depth>4 || acc.length>400) return acc;
-      var r=await OAI.fsList(dir); if(!r||!r.ok) return acc;
-      for(var e of r.entries){
-        if(/^(node_modules|\.git|dist|build|out|\.next|coverage|__pycache__|\.venv)$/i.test(e.name)) continue;
-        if(e.isDir){ await _ocWalk(e.path, depth+1, acc); }
-        else if(/\.(js|mjs|cjs|jsx|ts|tsx|py|rs|go|java|rb|php|c|h|cpp|cs|html|css|json|md|sh)$/i.test(e.name)){ acc.push(e.path); }
-        if(acc.length>400) break;
-      }
-      return acc;
-    }
     O('oc-go')&&O('oc-go').addEventListener('click',async function(){
-      var mode=O('oc-mode').value, cur=O('oc-editor').value, go=O('oc-go');
-      var pr=O('oc-prompt').value.trim();
-
-      // ── Index repo (Vol 4 Ch2/Ch6) — builds the repo map + symbol list ──
-      if(mode==='index'){
-        if(!folder){ st('Open a folder first','#fbbf24'); return; }
-        if(!window.OAIRepoIndex){ st('Indexer not loaded','#f87171'); return; }
-        go.disabled=true; st('Indexing repository…','#a78bfa');
-        try{
-          var paths=await _ocWalk(folder,0,[]);
-          var files=[];
-          for(var p of paths.slice(0,250)){ var fr=await OAI.fsRead(p); if(fr&&fr.ok) files.push({path:p.replace(folder,'').replace(/^[\\/]/,''), content:fr.content}); }
-          var idx=OAIRepoIndex.indexRepo(files);
-          var top={}; idx.symbols.forEach(function(s){ top[s.kind]=(top[s.kind]||0)+1; });
-          var report='# Repository Index\n\nProject type: '+idx.projectType+'\nLanguages: '+(idx.languages.join(', ')||'—')+'\nFiles indexed: '+idx.fileCount+'\nSymbols: '+idx.symbolCount+'  ('+Object.entries(top).map(function(x){return x[1]+' '+x[0];}).join(', ')+')\n\n## Files\n'+
-            idx.files.map(function(f){ return '• '+f.path+'  ['+f.lang+', '+f.lines+' lines'+(f.symbols.length?', '+f.symbols.length+' symbols':'')+']'+(f.symbols.length?'\n    '+f.symbols.slice(0,12).map(function(s){return s.kind+' '+s.name;}).join(', '):''); }).join('\n');
-          O('oc-editor').value=report; O('oc-filename').textContent='(repository index)';
-          st('Indexed '+idx.fileCount+' files, '+idx.symbolCount+' symbols','#10b981');
-        }catch(e){ st('Index failed: '+e.message,'#f87171'); }
-        go.disabled=false; return;
-      }
-
-      if(!pr){ st('Describe what to build','#fbbf24'); return; }
+      var pr=O('oc-prompt').value.trim(); if(!pr){ st('Describe what to build','#fbbf24'); return; }
       if(!OAI||!OAI.chat){ st('Load a model first (Model Manager)','#fbbf24'); return; }
+      var mode=O('oc-mode').value, cur=O('oc-editor').value, go=O('oc-go');
       go.disabled=true; st('O-Code is thinking…','#a78bfa');
       var sys,user;
       if(mode==='explain'){ sys='You are O-Code, an expert engineer. Explain this code clearly and concisely.'; user='Explain:\n\n'+cur.slice(0,6000); }
       else if(mode==='idea'){ sys='You are O-Code, a sharp senior engineer. Give specific, actionable ideas and improvements as a tight bullet list.'; user=pr+(cur?'\n\nCurrent code:\n'+cur.slice(0,4000):''); }
-      else if(mode==='edit'){ sys='You are O-Code. Make the requested change as a PATCH using SEARCH/REPLACE blocks. For each edit output exactly:\n<<<<<<< SEARCH\n(exact existing lines)\n=======\n(new lines)\n>>>>>>> REPLACE\nThe SEARCH text must match the current file EXACTLY and uniquely. Output ONLY blocks, no prose.'; user='Change: '+pr+'\n\nCurrent file:\n'+cur; }
+      else if(mode==='edit'){ sys='You are O-Code. Apply the requested change to the file. Output ONLY the complete updated file content — no markdown fences, no commentary.'; user='Change: '+pr+'\n\nCurrent file:\n'+cur; }
       else { sys='You are O-Code, an expert dev. Generate a COMPLETE, working file. Output ONLY raw code/markup — no markdown fences, no commentary. For a web page, make ONE self-contained HTML file with inline CSS/JS.'; user=pr; }
       var r=await OAI.chat({messages:[{role:'system',content:sys},{role:'user',content:user}],maxTokens:3500});
       go.disabled=false;
       if(!r||!r.ok){ st('Error: '+((r&&r.error)||'no model loaded'),'#f87171'); return; }
-      var out=(r.content||'').trim();
-
-      if(mode==='edit' && window.OAIDiff){
-        // Patch-first (OCR-0003): apply SEARCH/REPLACE blocks to the current file.
-        var blocks=OAIDiff.parseSearchReplace(out);
-        if(blocks.length){
-          var ap=OAIDiff.applySearchReplace(cur, blocks);
-          if(ap.applied>0){
-            var ds=OAIDiff.diffStats(cur, ap.content);
-            O('oc-editor').value=ap.content;
-            var emsg=ap.errors.length?(' ('+ap.errors.length+' block(s) skipped)'):'';
-            st('Patched: '+ap.applied+' block(s), +'+ds.added+'/-'+ds.removed+emsg+' — review & 💾 Save','#10b981');
-          } else {
-            st('Patch did not apply ('+((ap.errors[0]||{}).error||'no match')+'). Showing suggestion below.','#fbbf24');
-            O('oc-editor').value=out;
-          }
-          return;
-        }
-        // No blocks → treat as full-file edit (backward compatible).
-        O('oc-editor').value=out.replace(/^```[a-z]*\s*\n?/i,'').replace(/\n?```\s*$/,'').trim();
-        st('Edited (full file) — review & 💾 Save','#10b981'); return;
-      }
-
-      out=out.replace(/^```[a-z]*\s*\n?/i,'').replace(/\n?```\s*$/,'').trim();
+      var out=(r.content||'').replace(/^```[a-z]*\s*\n?/i,'').replace(/\n?```\s*$/,'').trim();
       O('oc-editor').value=out;
       if(mode==='explain'||mode==='idea'){ O('oc-filename').textContent='(O-Code answer)'; st('Done — see above'); }
+      else if(mode==='edit'){ st('Edited — review & 💾 Save','#10b981'); }
       else { var fn=/<html|<!doctype/i.test(out)?'index.html':(/\bdef \b|\bimport \b/.test(out)?'main.py':'generated.txt'); if(folder){ curFile=folder.replace(/[\\/]+$/,'')+'/'+fn; O('oc-filename').textContent=fn+' (unsaved — hit Save)'; } st('Generated '+fn+' — review & 💾 Save','#10b981'); }
     });
   })();
