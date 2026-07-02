@@ -29,12 +29,13 @@ const SUITES = [
   { id: 'chat', file: 'chat_test.js', area: 'Chat: lifecycle/router/context/search/service' },
   { id: 'ops', file: 'ops_test.js', area: 'Ops: metrics/logs/health/config/secrets/release' },
   { id: 'qa', file: 'qa_test.js', area: 'QA: runner/gates/coverage/security/defects/validation' },
+  { id: 'production', file: 'production_test.js', area: 'Production: integration/readiness/SLO/certification/go-live' },
   { id: 'extension', file: 'extension_routing_test.js', area: 'Browser extension routing' },
   { id: 'desktop', file: 'agent_routing_test.js', area: 'Desktop agent routing + _planSane' },
 ];
 
 // Quality gates — release is blocked unless every one holds.
-const GATES = { requireAllPass: true, minSuites: 19, minTotalTests: 300 };
+const GATES = { requireAllPass: true, minSuites: 20, minTotalTests: 300 };
 
 function runSuite(s) {
   const p = path.join(__dirname, s.file);
