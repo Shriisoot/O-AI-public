@@ -59,21 +59,39 @@ class ToolInstaller {
 }
 
 class ToolUpdater {
-  constructor(cfg = {}) { this._fetch = cfg.fetch || null; this._exec = cfg.exec || null; this._audit = cfg.audit || null; }
+  constructor(cfg = {}) { this._fetch = cfg.fetch || null; this._exec = cfg.exec || null; this._audit = cfg.audit || null; this._bus = cfg.bus || null; }
   /** Check whether a newer version exists on the tool's update channel. */
   async checkForUpdate(record, opts = {}) {
     const ch = record && record.updateChannel; if (!ch) return { ok: false, reason: 'no update channel' };
-    if (opts.latestVersion) return { ok: true, current: record.manifest.version, latest: opts.latestVersion, updateAvailable: opts.latestVersion !== record.manifest.version, channel: ch };
-    if (ch.type === 'manual' || !this._fetch) return { ok: true, updateAvailable: false, current: record.manifest.version, channel: ch, note: 'manual channel — check upstream' };
-    return { ok: true, updateAvailable: false, current: record.manifest.version, channel: ch };
+    const current = record.manifest && record.manifest.version;
+    if (opts.latestVersion) { const avail = opts.latestVersion !== current; if (avail) this._emit('tool:update:available', { name: record.manifest.name, current, latest: opts.latestVersion }); return { ok: true, current, latest: opts.latestVersion, updateAvailable: avail, channel: ch }; }
+    if (ch.type === 'manual' || !this._fetch) return { ok: true, updateAvailable: false, current, channel: ch, note: 'manual channel — check upstream' };
+    return { ok: true, updateAvailable: false, current, channel: ch };
   }
+  /** Check many installed records at once → the ones with updates (for the Updates tab). */
+  async checkAll(records = [], versionMap = {}) { const out = []; for (const r of records) { const chk = await this.checkForUpdate(r, { latestVersion: versionMap[r.manifest && r.manifest.name] }); if (chk.updateAvailable) out.push({ name: r.manifest.name, current: chk.current, latest: chk.latest }); } return out; }
+  /** Apply an update with checkpoint → apply → verify → ROLLBACK on failure. */
   async update(record, opts = {}) {
     const chk = await this.checkForUpdate(record, opts);
     if (!chk.ok || !chk.updateAvailable) return { ok: true, updated: false, reason: chk.reason || 'up to date' };
-    if (!(this._exec && opts.execute)) return { ok: true, updated: false, plan: [{ name: 'pull', channel: record.updateChannel }, { name: 'rebuild' }, { name: 'verify' }], note: 'plan only — approve to apply' };
-    try { await this._exec({ name: 'update', record }); this._audit && this._audit.record && this._audit.record({ action: 'tool.update', meta: { name: record.manifest.name, to: chk.latest } }); return { ok: true, updated: true, version: chk.latest }; }
-    catch (e) { return { ok: false, error: e.message }; }
+    if (!(this._exec && opts.execute)) return { ok: true, updated: false, plan: [{ name: 'checkpoint' }, { name: 'pull', channel: record.updateChannel }, { name: 'rebuild' }, { name: 'verify' }, { name: 'rollback-on-failure' }], note: 'plan only — approve to apply' };
+    const checkpoint = { version: chk.current, manifest: JSON.parse(JSON.stringify(record.manifest || {})) }; // for rollback
+    try {
+      const r = await this._exec({ name: 'update', record, to: chk.latest });
+      const verified = await this._exec({ name: 'verify', record, to: chk.latest });
+      if (r && r.ok === false || (verified && verified.ok === false)) throw new Error('post-update verification failed');
+      if (record.manifest) record.manifest.version = chk.latest;
+      this._audit && this._audit.record && this._audit.record({ action: 'tool.update', meta: { name: record.manifest.name, from: chk.current, to: chk.latest } });
+      this._emit('tool:updated', { name: record.manifest.name, version: chk.latest });
+      return { ok: true, updated: true, version: chk.latest, from: checkpoint.version };
+    } catch (e) {
+      try { await this._exec({ name: 'rollback', record, to: checkpoint.version }); if (record.manifest) record.manifest.version = checkpoint.version; } catch (_) {}
+      this._audit && this._audit.record && this._audit.record({ action: 'tool.update.rollback', meta: { name: record.manifest && record.manifest.name, error: e.message } });
+      this._emit('tool:update:failed', { name: record.manifest && record.manifest.name, error: e.message, rolledBackTo: checkpoint.version });
+      return { ok: false, updated: false, error: e.message, rolledBackTo: checkpoint.version };
+    }
   }
+  _emit(ev, d) { if (this._bus && this._bus.emit) { try { this._bus.emit(ev, d); } catch (_) {} } }
 }
 
 function detectType(s) { if (s.manifest) return 'manifest'; if (s.url && /github\.com/.test(s.url)) return 'github'; if (s.url && /gitlab\.com/.test(s.url)) return 'gitlab'; if (s.path) return 'folder'; if (s.url) return 'url'; return 'manifest'; }

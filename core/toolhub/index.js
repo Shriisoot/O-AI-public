@@ -33,17 +33,18 @@ function createToolHub(cfg = {}) {
   providerRegistry.register(new providersMod.LocalToolProvider({ tools: cfg.localTools || [] }));
   const indexer = new ToolIndexer();
   const search = new ToolSearch({ indexer });
-  const registry = new ToolHubRegistry({ providerRegistry, indexer, search, analyzer, community: cfg.community, audit, bus });
+  const registry = new ToolHubRegistry({ providerRegistry, indexer, search, analyzer, community: cfg.community, persist: cfg.persist || null, audit, bus });
 
   // Install / update
   const manifestBuilder = new ManifestBuilder();
   const installer = new ToolInstaller({ analyzer, manifestBuilder, exec: cfg.installExec || null, audit, bus });
-  const updater = new ToolUpdater({ fetch: cfg.fetch, exec: cfg.installExec || null, audit });
+  const updater = new ToolUpdater({ fetch: cfg.fetch, exec: cfg.installExec || null, audit, bus });
 
-  // VM
+  // VM + auto-detection of installed virtualization software
   const vm = new vmMod.VmProviderRegistry();
   vm.register(new vmMod.MockVirtualMachineProvider(), { default: !cfg.vboxExec });
   if (cfg.vboxExec) vm.register(new vmMod.VirtualBoxProvider({ exec: cfg.vboxExec }), { default: true });
+  const vmDetector = new vmMod.VirtualizationDetector({ probe: cfg.vmProbe || null });
 
   // Guarded execution
   const backends = [new execMod.MockExecutionBackend()];
@@ -51,12 +52,15 @@ function createToolHub(cfg = {}) {
   backends.push(new execMod.VmExecutionBackend({ vmProvider: vm.default(), vmName: cfg.vmName || 'oai-sandbox' }));
   const runner = new execMod.ToolRunner({ policy: new execMod.ExecutionPolicy(), backends, permission: cfg.permission, governance: cfg.governance, audit, bus });
 
-  // MCP
+  // MCP client + lifecycle manager (import/enable/disable/delete/update/health)
   const mcp = new mcpMod.McpClient({ bus, audit });
+  const mcpManager = new mcpMod.McpManager({ client: mcp, load: cfg.load || null, save: cfg.save || null, bus, transportFactory: cfg.mcpTransportFactory || null, onTools: cfg.onMcpTools || null });
 
   // Co-Work — the executor routes commands through the guarded runner.
   const execute = cfg.coworkExecute || (async (task) => {
-    const r = await runner.run({ id: 'cowork', name: task.command || task.type, riskHint: task.risk || 'medium', permissions: ['execute'] }, { command: task.command, args: task.args || [] }, { approved: !!task.approved, allowMock: true });
+    // Starting a Co-Work session is the user's approval for its steps; with no real
+    // process/VM backend wired, steps run on the Mock backend (honest simulation).
+    const r = await runner.run({ id: 'cowork', name: task.command || task.type, riskHint: task.risk || 'medium', permissions: ['execute'] }, { command: task.command, args: task.args || [] }, { approved: true, allowMock: true, forcePolicy: 'local' });
     return { ok: r.status === 'completed', output: r.result && r.result.stdout, error: r.status !== 'completed' ? (r.reason || (r.result && r.result.stderr) || r.status) : null, done: !!task.done };
   });
   const cowork = new CoWorkEngine({ planner: cfg.coworkPlanner || null, execute, audit, bus });
@@ -67,7 +71,7 @@ function createToolHub(cfg = {}) {
   if (cfg.fetch) { knowledge.register(new knowledgeMod.ReleaseFeedProvider({ fetch: cfg.fetch, feeds: cfg.releaseFeeds || [] })); knowledge.register(new knowledgeMod.DocsProvider({ fetch: cfg.fetch, sources: cfg.docSources || [] })); knowledge.register(new knowledgeMod.ApprovedWebProvider({ fetch: cfg.fetch, approved: cfg.approvedUrls || [] })); }
   if (!cfg.fetch) knowledge.register(new knowledgeMod.MockKnowledgeProvider());
 
-  const service = new ToolHubService({ registry, installer, updater, runner, mcp, vm, cowork, knowledge, permission: cfg.permission, governance: cfg.governance, audit, bus });
+  const service = new ToolHubService({ registry, installer, updater, runner, mcp, mcpManager, vm, vmDetector, cowork, knowledge, permission: cfg.permission, governance: cfg.governance, audit, bus });
   service.providerRegistry = providerRegistry;
   return service;
 }

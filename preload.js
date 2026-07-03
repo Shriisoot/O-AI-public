@@ -129,6 +129,31 @@ contextBridge.exposeInMainWorld('oai', {
   toolhubImport:     (source)      => ipcRenderer.invoke('toolhub-import', { source }),
   toolhubInstall:    (imported, opts) => ipcRenderer.invoke('toolhub-install', { imported, opts }),
   toolhubExecute:    (tool, invocation, ctx) => ipcRenderer.invoke('toolhub-execute', { tool, invocation, ctx }),
+  toolhubUninstall:  (id)         => ipcRenderer.invoke('toolhub-uninstall', { id }),
+  toolhubFavorite:   (id, on)     => ipcRenderer.invoke('toolhub-favorite', { id, on }),
+  toolhubUpdate:     (id, opts)   => ipcRenderer.invoke('toolhub-update', { id, opts }),
+  toolhubLists:      ()           => ipcRenderer.invoke('toolhub-lists'),
+  // Co-Work
+  coworkStart:     (goal, opts) => ipcRenderer.invoke('cowork-start', { goal, opts }),
+  coworkStep:      (id)         => ipcRenderer.invoke('cowork-step', { id }),
+  coworkStatus:    (id)         => ipcRenderer.invoke('cowork-status', { id }),
+  coworkInterrupt: (id)         => ipcRenderer.invoke('cowork-interrupt', { id }),
+  // Virtual Machine
+  vmDetect:  ()       => ipcRenderer.invoke('vm-detect'),
+  vmList:    ()       => ipcRenderer.invoke('vm-list'),
+  vmStart:   (name)   => ipcRenderer.invoke('vm-start', { name }),
+  vmStop:    (name)   => ipcRenderer.invoke('vm-stop', { name }),
+  vmStatus:  (name)   => ipcRenderer.invoke('vm-status', { name }),
+  // MCP
+  mcpList:    ()          => ipcRenderer.invoke('mcp-list'),
+  mcpImport:  (config)    => ipcRenderer.invoke('mcp-import', { config }),
+  mcpEnable:  (name)      => ipcRenderer.invoke('mcp-enable', { name }),
+  mcpDisable: (name)      => ipcRenderer.invoke('mcp-disable', { name }),
+  mcpDelete:  (name)      => ipcRenderer.invoke('mcp-delete', { name }),
+  // Global memory
+  gmemGet:   (ns, key)        => ipcRenderer.invoke('gmem-get', { ns, key }),
+  gmemSet:   (ns, key, value) => ipcRenderer.invoke('gmem-set', { ns, key, value }),
+  gmemStats: ()               => ipcRenderer.invoke('gmem-stats'),
   // Desktop pet (floating overlay window)
   setPetMood:     (mood, ms) => ipcRenderer.send('pet-mood',      { mood, ms }),
   petSay:         (text, ms) => ipcRenderer.send('pet-say',       { text, ms }),

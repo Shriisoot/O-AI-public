@@ -69,7 +69,55 @@ class McpClient {
   _log(a, m) { if (this._audit && this._audit.record) { try { this._audit.record({ action: a, meta: m }); } catch (_) {} } }
 }
 
+// ── McpManager — lifecycle for many MCP servers (import/enable/disable/delete/
+//    update/health) with persisted configs. Local/remote/github-hosted/custom.
+//    Enabled servers auto-connect and their tools surface into the Tool Library. ──
+class McpManager {
+  /** @param {{client, load?, save?, bus?, transportFactory?:Function, onTools?:Function}} cfg */
+  constructor(cfg = {}) {
+    this._client = cfg.client; if (!this._client) throw new Error('McpManager requires an McpClient');
+    this._load = cfg.load || null; this._save = cfg.save || null; this._bus = cfg.bus || null;
+    this._transportFactory = cfg.transportFactory || null; // (config)->ITransport
+    this._onTools = cfg.onTools || null; // (serverName, tools[]) → surface into registry
+    this._mem = [];
+  }
+  _configs() { if (this._load) { try { const db = this._load() || {}; return db.mcpServers || []; } catch (_) {} } return this._mem; }
+  _commit(list) { if (this._save && this._load) { try { const db = this._load() || {}; db.mcpServers = list; this._save(db); return; } catch (_) {} } this._mem = list; }
+  _find(name) { return this._configs().find(c => c.name === name); }
+
+  list() { const conns = new Map(this._client.connections().map(c => [c.name, c])); return this._configs().map(c => ({ ...c, connected: conns.has(c.name), tools: conns.has(c.name) ? conns.get(c.name).tools : 0 })); }
+
+  /** Import (register) a server config: {name, type:'local'|'remote'|'github', command?/args?/url?/repo?, enabled?}. */
+  async import(cfg = {}) {
+    if (!cfg.name) return { ok: false, error: 'server name required' };
+    if (!['local', 'remote', 'github', 'custom'].includes(cfg.type || '')) return { ok: false, error: 'type must be local|remote|github|custom' };
+    const list = this._configs().filter(c => c.name !== cfg.name);
+    const entry = { name: cfg.name, type: cfg.type, command: cfg.command || null, args: cfg.args || [], url: cfg.url || null, repo: cfg.repo || null, enabled: cfg.enabled !== false, addedAt: new Date().toISOString() };
+    list.push(entry); this._commit(list); this._emit('mcp:import', { name: entry.name });
+    if (entry.enabled) await this._connect(entry);
+    return { ok: true, server: entry };
+  }
+  async enable(name) { const c = this._find(name); if (!c) return { ok: false, error: 'unknown server' }; c.enabled = true; this._commit(this._configs()); const r = await this._connect(c); return { ok: r.ok, connected: r.ok, error: r.error }; }
+  async disable(name) { const c = this._find(name); if (!c) return { ok: false, error: 'unknown server' }; c.enabled = false; this._commit(this._configs()); await this._client.disconnect(name); return { ok: true }; }
+  async remove(name) { await this._client.disconnect(name); this._commit(this._configs().filter(c => c.name !== name)); this._emit('mcp:delete', { name }); return { ok: true }; }
+  async update(name, patch = {}) { const c = this._find(name); if (!c) return { ok: false, error: 'unknown server' }; Object.assign(c, patch); this._commit(this._configs()); if (c.enabled) { await this._client.disconnect(name); await this._connect(c); } return { ok: true, server: c }; }
+  async health(name) { return this._client.health(name); }
+
+  /** Connect all enabled servers (call at startup). */
+  async connectEnabled() { const out = []; for (const c of this._configs()) if (c.enabled) out.push({ name: c.name, ...(await this._connect(c)) }); return out; }
+
+  async _connect(cfg) {
+    if (!this._transportFactory) return { ok: false, error: 'no transport factory configured (cannot open a live connection here)' };
+    let transport; try { transport = this._transportFactory(cfg); } catch (e) { return { ok: false, error: e.message }; }
+    if (!transport) return { ok: false, error: 'no transport for type ' + cfg.type };
+    const r = await this._client.connect(cfg.name, transport);
+    if (r.ok && this._onTools) { try { this._onTools(cfg.name, r.tools || []); } catch (_) {} }
+    return { ok: r.ok, tools: r.tools ? r.tools.length : 0, error: r.error };
+  }
+  _emit(ev, d) { if (this._bus && this._bus.emit) { try { this._bus.emit(ev, d); } catch (_) {} } }
+}
+
 assertImplements(McpClient.prototype, IMCPProvider, 'McpClient');
 assertImplements(MockTransport.prototype, ITransport, 'MockTransport');
 assertImplements(HttpTransport.prototype, ITransport, 'HttpTransport');
-module.exports = { McpServer, McpClient, MockTransport, HttpTransport, PROTOCOL_VERSION, rpc };
+module.exports = { McpServer, McpClient, McpManager, MockTransport, HttpTransport, PROTOCOL_VERSION, rpc };

@@ -148,4 +148,57 @@ suite.run(async (s) => {
   execHub.registerApi({ register: (m) => registered.push(m.name) });
   s.ok('registerApi exposes toolhub/mcp/vm/cowork/knowledge methods', ['toolhub.search', 'toolhub.execute', 'mcp.connections', 'vm.start', 'cowork.start', 'knowledge.refresh'].every(m => registered.includes(m)));
   s.ok('service stats aggregate the registry', svc.stats().tools >= 100 && Array.isArray(svc.stats().providers));
+
+  // ═══ 13. VM auto-detection (M23 Bug #4) ═══
+  const det = new H.VirtualizationDetector({ probe: async (cmd, args) => {
+    if (cmd === 'VBoxManage' && args[0] === '--version') return { ok: true, stdout: '7.0.14r161095' };
+    if (cmd === 'VBoxManage' && args[0] === 'list' && args[1] === 'vms') return { ok: true, stdout: '"kali" {abc}\n"win10" {def}' };
+    if (cmd === 'VBoxManage' && args[1] === 'runningvms') return { ok: true, stdout: '"kali" {abc}' };
+    if (cmd === 'docker' && args[0] === '--version') return { ok: true, stdout: 'Docker version 25.0.3' };
+    if (cmd === 'docker' && args[0] === 'ps') return { ok: true, stdout: 'web running\ndb exited' };
+    return { ok: false };
+  } });
+  const dres = await det.detect();
+  s.ok('detects installed virtualization platforms', dres.platforms.find(p => p.id === 'virtualbox').installed && dres.platforms.find(p => p.id === 'docker').installed);
+  s.ok('reports platforms that are NOT installed honestly', dres.platforms.find(p => p.id === 'vmware').installed === false && dres.platforms.find(p => p.id === 'hyperv').installed === false && dres.platforms.find(p => p.id === 'wsl').installed === false && dres.platforms.find(p => p.id === 'qemu').installed === false);
+  s.ok('discovers existing VMs with running/stopped state', dres.vms.some(v => v.name === 'kali' && v.state === 'running') && dres.vms.some(v => v.name === 'win10' && v.state === 'stopped'));
+  s.ok('detects docker containers too', dres.vms.some(v => v.provider === 'docker' && v.name === 'web' && v.state === 'running'));
+
+  // ═══ 14. MCP management (M23 Feature #3) ═══
+  const mserver = new H.McpServer({ name: 'srv', tools: [{ name: 'ping', handler: async () => 'pong' }] });
+  const mclient = new H.McpClient();
+  const mgr = new H.McpManager({ client: mclient, transportFactory: () => new H.MockTransport({ server: mserver }) });
+  const imp3 = await mgr.import({ name: 'srv', type: 'local', command: 'node', args: ['srv.js'] });
+  s.ok('MCP import registers + auto-connects an enabled server', imp3.ok && mgr.list().find(s => s.name === 'srv').connected);
+  await mgr.disable('srv');
+  s.eq('MCP disable disconnects', mgr.list().find(s => s.name === 'srv').connected, false);
+  await mgr.enable('srv');
+  s.eq('MCP enable reconnects', mgr.list().find(s => s.name === 'srv').connected, true);
+  await mgr.remove('srv');
+  s.eq('MCP delete removes the server', mgr.list().length, 0);
+
+  // ═══ 15. Install persistence + favorites + uninstall (M23 Bug #2/#4/#5) ═══
+  let pstore = {};
+  const persist = { load: () => pstore, save: (db) => { pstore = db; } };
+  const hub1 = H.createToolHub({ persist, installExec: async () => ({ ok: true }) });
+  const im = await hub1.import({ type: 'github', url: 'https://github.com/psf/black', name: 'black' });
+  await hub1.install(im, { execute: true });
+  hub1.favorite('black', true); hub1.markUsed('black');
+  s.ok('installed tool is persisted to the store', (pstore.installedTools || []).some(r => r.tool && r.tool.id === 'black') && (pstore.toolFavorites || []).includes('black'));
+  // a NEW hub reading the same store rehydrates installed + favorites (survives restart)
+  const hub2 = H.createToolHub({ persist });
+  s.ok('installed tools survive restart', hub2.registry.isInstalled('black') && hub2.favorites().some(t => t.id === 'black'));
+  s.ok('recently-used is tracked', hub2.recentlyUsed().some(t => t.id === 'black'));
+  const un = hub2.uninstall('black');
+  s.ok('uninstall removes + persists', un.ok && !hub2.registry.isInstalled('black') && !(pstore.installedTools || []).some(r => r.tool && r.tool.id === 'black'));
+
+  // ═══ 16. Tool updates with rollback (M23 Feature #6) ═══
+  const upRec = { manifest: { name: 'black', version: '24.1.0' }, tool: { id: 'black' }, updateChannel: { type: 'git', source: 'x' } };
+  const okUpd = new H.ToolUpdater({ exec: async () => ({ ok: true }) });
+  const up1 = await okUpd.update(upRec, { latestVersion: '24.2.0', execute: true });
+  s.ok('update applies a newer version', up1.ok && up1.updated && upRec.manifest.version === '24.2.0');
+  const failRec = { manifest: { name: 'x', version: '1.0.0' }, tool: { id: 'x' }, updateChannel: { type: 'git', source: 'y' } };
+  const failUpd = new H.ToolUpdater({ exec: async (step) => (step.name === 'verify' ? { ok: false } : { ok: true }) });
+  const up2 = await failUpd.update(failRec, { latestVersion: '2.0.0', execute: true });
+  s.ok('failed update ROLLS BACK to the prior version', up2.ok === false && up2.rolledBackTo === '1.0.0' && failRec.manifest.version === '1.0.0');
 });

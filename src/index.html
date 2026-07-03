@@ -125,6 +125,14 @@ nav{padding:12px 9px;flex:1;overflow-y:auto;}
 
 /* ── VIEWS ── */
 .view{flex:1;overflow-y:auto;display:none;flex-direction:column;}
+.th-tab{padding:8px 14px;background:transparent;border:none;border-bottom:2px solid transparent;color:var(--text2);font-size:12px;cursor:pointer;font-family:inherit;}
+.th-tab:hover{color:var(--text);}
+.th-tab.act{color:var(--bright);border-bottom-color:var(--bright);}
+.th-btn{padding:5px 12px;border-radius:6px;font-size:11px;cursor:pointer;font-family:inherit;border:1px solid var(--border);background:var(--s2);color:var(--text2);transition:filter .15s;}
+.th-btn:hover{filter:brightness(1.25);}
+.th-btn:disabled{opacity:.5;cursor:default;}
+.th-btn.primary{background:var(--bright);border-color:var(--bright);color:var(--bg);font-weight:600;}
+.th-btn.danger{background:var(--red-bg);border-color:var(--red-border);color:var(--red-c);}
 .view.act{display:flex;animation:fadeUp .2s ease;}
 @keyframes fadeUp{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:translateY(0)}}
 
@@ -650,6 +658,8 @@ button, .ni, .ibtn, .sbtn, .btn, .pi, .tb-dot,
         <button class="ni" data-view="v-modules"><svg class="ni-ico" viewBox="0 0 15 15" fill="none"><rect x="1" y="1" width="6" height="6" rx="1" stroke="currentColor" stroke-width="1.2"/><rect x="8" y="1" width="6" height="6" rx="1" stroke="currentColor" stroke-width="1.2"/><rect x="1" y="8" width="6" height="6" rx="1" stroke="currentColor" stroke-width="1.2"/><path d="M11 8v6M8 11h6" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>Modules</button>
         <button class="ni" data-view="v-models"><svg class="ni-ico" viewBox="0 0 15 15" fill="none"><rect x="1" y="3" width="13" height="3" rx="1" stroke="currentColor" stroke-width="1.2"/><rect x="1" y="9" width="13" height="3" rx="1" stroke="currentColor" stroke-width="1.2"/></svg>Model Manager</button>
         <button class="ni" data-view="v-tools"><svg class="ni-ico" viewBox="0 0 15 15" fill="none"><path d="M9.5 1.5a3 3 0 00-1.2 5.7L2 13.5l1 1 6.3-6.3A3 3 0 109.5 1.5z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>Tools</button>
+        <button class="ni" data-view="v-cowork"><svg class="ni-ico" viewBox="0 0 15 15" fill="none"><path d="M2 4.5h11M2 7.5h11M2 10.5h7" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/><circle cx="12" cy="10.5" r="1.6" stroke="currentColor" stroke-width="1.1"/></svg>Co-Work</button>
+        <button class="ni" data-view="v-vm"><svg class="ni-ico" viewBox="0 0 15 15" fill="none"><rect x="1.5" y="2.5" width="12" height="8" rx="1" stroke="currentColor" stroke-width="1.2"/><path d="M5.5 13h4M7.5 10.5V13" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/><rect x="4" y="4.5" width="7" height="4" rx="0.5" stroke="currentColor" stroke-width="1"/></svg>Virtual Machines</button>
         <button class="ni" data-view="v-scan"><svg class="ni-ico" viewBox="0 0 15 15" fill="none"><circle cx="7.5" cy="7.5" r="6" stroke="currentColor" stroke-width="1.2"/><path d="M4 7.5h7M7.5 4v7" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>PC Scanner</button>
         <button class="ni" data-view="v-agent" title="Desktop Agent" style="position:relative;">
           <svg class="ni-ico" viewBox="0 0 15 15" fill="none">
@@ -661,12 +671,8 @@ button, .ni, .ibtn, .sbtn, .btn, .pi, .tb-dot,
           <span class="ni-lbl">Agent</span>
           <div id="agent-dot" style="width:6px;height:6px;border-radius:50%;background:#666;position:absolute;top:5px;right:5px;transition:background .3s"></div>
         </button>
-        <button class="ni" data-view="v-imggen"><svg class="ni-ico" viewBox="0 0 15 15" fill="none"><rect x="1" y="3" width="13" height="9" rx="1" stroke="currentColor" stroke-width="1.2"/><circle cx="5" cy="6.5" r="1.2" stroke="currentColor" stroke-width="1.1"/><path d="M1 10l3-3 3 3 3-4 4 4" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/></svg>Image Gen</button>
         <button class="ni" data-view="v-scanner">
           <svg class="ni-ico" viewBox="0 0 15 15" fill="none"><rect x="1" y="1" width="13" height="13" rx="2" stroke="currentColor" stroke-width="1.2"/><line x1="4" y1="5" x2="11" y2="5" stroke="currentColor" stroke-width="1"/><line x1="4" y1="7.5" x2="11" y2="7.5" stroke="currentColor" stroke-width="1"/><line x1="4" y1="10" x2="8" y2="10" stroke="currentColor" stroke-width="1"/></svg>PC Scanner
-        </button>
-        <button class="ni" data-view="v-imggen">
-          <svg class="ni-ico" viewBox="0 0 15 15" fill="none"><rect x="1" y="1" width="13" height="11" rx="1.5" stroke="currentColor" stroke-width="1.2"/><circle cx="5" cy="5.5" r="1.5" stroke="currentColor" stroke-width="1"/><path d="M1 10l3.5-3.5 3 3 2-2 4.5 4.5" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/></svg>Image Gen
         </button>
         <button class="ni gold" data-view="v-train"><svg class="ni-ico" viewBox="0 0 15 15" fill="none"><path d="M7.5 1l1.8 3.6L13 5.6l-2.8 2.7.7 3.8L7.5 10l-3.4 2.1.7-3.8L2 5.6l3.7-.5z" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/></svg>Train LLM</button>
         <button class="ni" data-view="v-ocode"><svg class="ni-ico" viewBox="0 0 15 15" fill="none"><path d="M5 4L2 7.5 5 11M10 4l3 3.5L10 11M8.5 2.5l-2 10" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>O-Code</button>
@@ -1137,14 +1143,57 @@ button, .ni, .ibtn, .sbtn, .btn, .pi, .tb-dot,
 
     <!-- TOOLS -->
     <div class="view" id="v-tools" style="padding:24px;gap:14px;">
-      <div class="sec-hd"><div class="sec-title">Tools</div><div class="sec-cnt">Discover, import &amp; manage external tools — search by capability, not repo keywords. Dangerous tools run guarded (permission + VM, on approval).</div></div>
-      <div style="display:flex;gap:8px;">
-        <input id="th-q" placeholder="Search by capability — e.g. OSINT, port scanner, video generator, python formatter" style="flex:1;padding:10px 12px;background:var(--s2);border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:13px;outline:none;">
-        <button id="th-go" style="padding:10px 18px;background:var(--accent,#2f81f7);border:none;border-radius:8px;color:#fff;font-size:13px;cursor:pointer;">Search</button>
+      <div class="sec-hd"><div class="sec-title">Tools</div><div class="sec-cnt">Discover, import &amp; manage external tools by capability. High-risk tools run guarded (permission + VM, on approval).</div></div>
+      <div id="th-tabs" style="display:flex;gap:2px;border-bottom:1px solid var(--border);flex-wrap:wrap;">
+        <button class="th-tab" data-tab="browse">Browse</button>
+        <button class="th-tab" data-tab="installed">Installed</button>
+        <button class="th-tab" data-tab="updates">Updates</button>
+        <button class="th-tab" data-tab="favorites">Favorites</button>
+        <button class="th-tab" data-tab="recent">Recent</button>
+        <button class="th-tab" data-tab="import">Import</button>
       </div>
-      <div id="th-cats" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
+      <div id="th-browse">
+        <div style="display:flex;gap:8px;">
+          <input id="th-q" placeholder="Search by capability — e.g. OSINT, port scanner, video generator, python formatter" style="flex:1;padding:10px 12px;background:var(--s2);border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:13px;outline:none;">
+          <button id="th-go" style="padding:10px 18px;background:var(--bright);border:1px solid var(--bright);border-radius:8px;color:var(--bg);font-size:13px;font-weight:600;cursor:pointer;">Search</button>
+        </div>
+        <div id="th-cats" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;"></div>
+      </div>
+      <div id="th-import" style="display:none;flex-direction:column;gap:10px;">
+        <div style="font-size:12px;color:var(--text2);">Import from a GitHub / GitLab repository URL, or a local folder / ZIP path. The tool is validated, a manifest is generated, and (on approval) it is cloned and registered into the Tool Library.</div>
+        <div style="display:flex;gap:8px;">
+          <input id="th-imp-url" placeholder="https://github.com/user/tool   ·   git@github.com:user/tool.git   ·   C:\path\to\tool.zip" style="flex:1;padding:10px 12px;background:var(--s2);border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:13px;outline:none;">
+          <button id="th-imp-go" style="padding:10px 18px;background:var(--bright);border:1px solid var(--bright);border-radius:8px;color:var(--bg);font-size:13px;font-weight:600;cursor:pointer;">Import</button>
+        </div>
+        <div id="th-imp-drop" style="border:1px dashed var(--border2);border-radius:10px;padding:20px;text-align:center;color:var(--text3);font-size:12px;">Drop a ZIP or tool folder here</div>
+        <div id="th-imp-status" style="font-size:11px;color:var(--text3);min-height:14px;"></div>
+      </div>
       <div id="th-status" style="font-size:11px;color:var(--text3);min-height:14px;"></div>
       <div id="th-results" style="display:flex;flex-direction:column;gap:8px;"></div>
+    </div>
+
+    <!-- CO-WORK -->
+    <div class="view" id="v-cowork" style="padding:24px;gap:14px;">
+      <div class="sec-hd"><div class="sec-title">Co-Work</div><div class="sec-cnt">Give O-AI a long-running engineering goal. It plans, executes step-by-step through the guarded runner, keeps task memory, and you can interrupt anytime.</div></div>
+      <div style="display:flex;gap:8px;">
+        <input id="cw-goal" placeholder="e.g. Build the project, run tests, and fix failures" style="flex:1;padding:10px 12px;background:var(--s2);border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:13px;outline:none;">
+        <button id="cw-start" style="padding:10px 18px;background:var(--bright);border:1px solid var(--bright);border-radius:8px;color:var(--bg);font-size:13px;font-weight:600;cursor:pointer;">Start</button>
+        <button id="cw-stop" style="padding:10px 16px;background:var(--red-bg);border:1px solid var(--red-border);border-radius:8px;color:var(--red-c);font-size:13px;cursor:pointer;display:none;">Interrupt</button>
+      </div>
+      <div id="cw-status" style="font-size:11px;color:var(--text3);min-height:14px;"></div>
+      <div id="cw-log" style="display:flex;flex-direction:column;gap:4px;font-family:'DM Mono',monospace;font-size:11px;"></div>
+    </div>
+
+    <!-- VIRTUAL MACHINES -->
+    <div class="view" id="v-vm" style="padding:24px;gap:14px;">
+      <div class="sec-hd"><div class="sec-title">Virtual Machines</div><div class="sec-cnt">Isolated execution for dangerous / untrusted tools. Auto-detects installed virtualization software and existing VMs — no manual configuration.</div></div>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <button id="vm-rescan" style="padding:8px 16px;background:var(--s2);border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:12px;cursor:pointer;">Re-scan</button>
+        <div id="vm-scan-status" style="font-size:11px;color:var(--text3);"></div>
+      </div>
+      <div id="vm-platforms" style="display:flex;flex-wrap:wrap;gap:8px;"></div>
+      <div style="font-size:11px;color:var(--text2);font-weight:600;margin-top:6px;">Discovered virtual machines</div>
+      <div id="vm-list" style="display:flex;flex-direction:column;gap:8px;"></div>
     </div>
 
     <!-- SETTINGS -->
@@ -1467,7 +1516,7 @@ function notify(msg,color){
 }
 
 // ── Nav ────────────────────────────────────────────────────────────
-const VT={'v-dash':'Dashboard','v-scanner':'PC Scanner','v-imggen':'Image Generation','v-scanner':'PC Scanner','v-imggen':'Image Generation','v-chat':'Chat','v-memory':'Memory','v-modules':'Modules','v-models':'Model Manager','v-tools':'Tools','v-train':'Train LLM','v-settings':'Settings','v-scan':'PC Scanner','v-imggen':'Image Generator','v-ocode':'O-Code'};
+const VT={'v-dash':'Dashboard','v-scanner':'PC Scanner','v-chat':'Chat','v-memory':'Memory','v-modules':'Modules','v-models':'Model Manager','v-tools':'Tools','v-cowork':'Co-Work','v-vm':'Virtual Machines','v-train':'Train LLM','v-settings':'Settings','v-scan':'PC Scanner','v-ocode':'O-Code'};
 function navTo(id){
   if(typeof _activity!=='undefined')_activity.activeView=id;
   document.querySelectorAll('.view').forEach(v=>v.classList.remove('act'));
@@ -1475,23 +1524,42 @@ function navTo(id){
   const pt=$('page-title');if(pt)pt.textContent=VT[id]||'';
   if(id==='v-models')setTimeout(checkEngineStatus,100);
   if(id==='v-tools')toolhubInit();
+  if(id==='v-cowork')coworkInit();
+  if(id==='v-vm')vmInit();
   if(id==='v-agent')renderAgentSelectors();
   document.querySelectorAll('.ni[data-view]').forEach(n=>n.classList.toggle('act',n.dataset.view===id));
 }
 
-// ── M22: Tools ecosystem panel ──────────────────────────────────────
-let __thReady=false;
-const __thRisk={safe:'#3fb950',low:'#3fb950',medium:'#d29922',high:'#f0883e',critical:'#f85149'};
+// ── M22/M23: Tools ecosystem panel ─────────────────────────────────
+let __thReady=false, __thTab='browse';
+const __thRisk={safe:'#5a9a5a',low:'#5a9a5a',medium:'#c9a227',high:'#f0883e',critical:'#9a5a5a'};
 function thEsc(s){return String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
+function thStatus(t){const el=document.getElementById('th-status');if(el)el.textContent=t||'';}
 async function toolhubInit(){
-  const st=document.getElementById('th-status');
-  if(!window.oai||!window.oai.toolhubSearch){if(st)st.textContent='Tool ecosystem unavailable in this build.';return;}
-  if(__thReady)return; __thReady=true;
-  try{const c=await window.oai.toolhubCategories();if(c&&c.ok)thCats(c.categories||[],(c.stats&&c.stats.tools)||0);}catch(e){}
+  if(!window.oai||!window.oai.toolhubSearch){thStatus('Tool ecosystem unavailable in this build.');return;}
+  if(__thReady){thTab(__thTab);return;}
+  __thReady=true;
+  document.querySelectorAll('#th-tabs .th-tab').forEach(b=>b.addEventListener('click',()=>thTab(b.dataset.tab)));
   const q=document.getElementById('th-q'),go=document.getElementById('th-go');
   if(go)go.addEventListener('click',()=>thSearch(q.value));
   if(q)q.addEventListener('keydown',e=>{if(e.key==='Enter')thSearch(q.value);});
-  thSearch('OSINT');
+  const iu=document.getElementById('th-imp-url'),ig=document.getElementById('th-imp-go');
+  if(ig)ig.addEventListener('click',()=>thImportUrl(iu.value));
+  if(iu)iu.addEventListener('keydown',e=>{if(e.key==='Enter')thImportUrl(iu.value);});
+  thDrop();
+  try{const c=await window.oai.toolhubCategories();if(c&&c.ok)thCats(c.categories||[],(c.stats&&c.stats.tools)||0);}catch(e){}
+  thTab('browse');
+}
+function thTab(tab){
+  __thTab=tab;
+  document.querySelectorAll('#th-tabs .th-tab').forEach(b=>b.classList.toggle('act',b.dataset.tab===tab));
+  const br=document.getElementById('th-browse'),im=document.getElementById('th-import'),rs=document.getElementById('th-results');
+  if(br)br.style.display=(tab==='browse')?'block':'none';
+  if(im)im.style.display=(tab==='import')?'flex':'none';
+  if(rs)rs.innerHTML='';
+  if(tab==='browse'){thSearch((document.getElementById('th-q').value||'OSINT'));}
+  else if(tab==='import'){thStatus('');}
+  else thLoadList(tab);
 }
 function thCats(cats,total){
   const el=document.getElementById('th-cats');if(!el)return;
@@ -1500,41 +1568,140 @@ function thCats(cats,total){
   el.querySelectorAll('button[data-cat]').forEach(b=>b.addEventListener('click',()=>{const q=document.getElementById('th-q');if(q)q.value=b.dataset.cat;thSearch(b.dataset.cat);}));
 }
 async function thSearch(q){
-  const st=document.getElementById('th-status'),rs=document.getElementById('th-results');
-  if(st)st.textContent='Searching “'+q+'”…'; if(rs)rs.innerHTML='';
+  thStatus('Searching “'+q+'”…');const rs=document.getElementById('th-results');if(rs)rs.innerHTML='';
   try{const r=await window.oai.toolhubSearch(q,{limit:24});
-    if(!r||!r.ok){if(st)st.textContent='Search failed'+(r&&r.error?': '+r.error:'');return;}
-    thRender(r.results||[]); if(st)st.textContent=(r.results||[]).length+' tools for “'+q+'”';
-  }catch(e){if(st)st.textContent='Error: '+e.message;}
+    if(!r||!r.ok){thStatus('Search failed'+(r&&r.error?': '+r.error:''));return;}
+    thRender(r.results||[]); thStatus((r.results||[]).length+' tools for “'+q+'”');
+  }catch(e){thStatus('Error: '+e.message);}
 }
-function thRender(list){
-  const rs=document.getElementById('th-results');if(!rs)return;
-  rs.__list=list;
-  rs.innerHTML=list.map(t=>{
-    const risk=t.riskHint||'low',rc=__thRisk[risk]||'#8b949e',cats=(t.categories||[]).slice(0,4).join(' · ');
-    return '<div style="padding:12px 14px;background:var(--s1);border:1px solid var(--border);border-radius:10px;">'
-      +'<div style="display:flex;align-items:center;gap:8px;">'
-      +'<div style="font-weight:600;font-size:13px;">'+thEsc(t.name)+'</div>'
-      +'<span style="font-size:9px;padding:2px 7px;border-radius:20px;background:'+rc+'22;color:'+rc+';border:1px solid '+rc+'55;">'+risk+' risk</span>'
-      +'<span style="font-size:10px;color:var(--text3);">'+thEsc(t.provider||'')+'</span>'
-      +'<span style="margin-left:auto;font-size:10px;color:var(--text3);">★ '+(t.popularity||0)+'</span></div>'
-      +'<div style="font-size:12px;color:var(--text2);margin:5px 0;">'+thEsc(t.description||t.summary||'')+'</div>'
-      +'<div style="font-size:10px;color:var(--text3);">'+thEsc(cats)+'</div>'
-      +'<div style="display:flex;gap:6px;margin-top:8px;">'
-      +(t.repo?'<button data-open="'+thEsc(t.repo)+'" style="font-size:11px;padding:4px 10px;background:transparent;border:1px solid var(--border);border-radius:6px;color:var(--text2);cursor:pointer;">Repo</button>':'')
-      +'<button data-imp="'+thEsc(t.id)+'" style="font-size:11px;padding:4px 10px;background:var(--accent,#2f81f7);border:none;border-radius:6px;color:#fff;cursor:pointer;">Import</button>'
-      +'</div></div>';
-  }).join('')||'<div style="color:var(--text3);font-size:12px;">No tools found.</div>';
-  rs.querySelectorAll('button[data-open]').forEach(b=>b.addEventListener('click',()=>{const u=b.dataset.open;if(window.oai.openExternal)window.oai.openExternal(u);else if(window.oai.openUrl)window.oai.openUrl(u);}));
-  rs.querySelectorAll('button[data-imp]').forEach(b=>b.addEventListener('click',()=>thImport(b.dataset.imp,rs.__list)));
+async function thLoadList(tab){
+  thStatus('Loading '+tab+'…');
+  try{
+    const lists=await window.oai.toolhubLists();
+    if(!lists||!lists.ok){thStatus('Unavailable');return;}
+    if(tab==='installed'||tab==='updates'){thRender(lists.installed||[],true);thStatus((lists.installed||[]).length+(tab==='updates'?' installed — click Update to pull the latest version':' installed'));}
+    else if(tab==='favorites'){thRender((lists.favorites||[]).map(t=>({...t,_favorite:true})),false);thStatus((lists.favorites||[]).length+' favorites');}
+    else if(tab==='recent'){thRender(lists.recent||[],false);thStatus((lists.recent||[]).length+' recently used');}
+  }catch(e){thStatus('Error: '+e.message);}
 }
-async function thImport(id,list){
-  const t=(list||[]).find(x=>x.id===id);if(!t)return;
-  const st=document.getElementById('th-status');if(st)st.textContent='Importing '+t.name+'…';
-  try{const r=await window.oai.toolhubImport({type:t.repo&&/gitlab/.test(t.repo)?'gitlab':'github',url:t.repo,name:t.name,description:t.description,language:t.language,license:t.license});
-    if(r&&(r.ok||r.manifest)){const perms=((r.manifest&&r.manifest.permissions)||[]).join(', ')||'none';if(st)st.textContent='Imported '+t.name+' — manifest ready (permissions: '+perms+'). Install stays plan-only until you approve execution.';}
-    else if(st)st.textContent='Import failed'+(r&&r.error?': '+r.error:'');
+function thCard(t,installedMode){
+  const isInst=installedMode||t.installed;
+  const risk=t.riskHint||(t.manifest&&t.manifest.risk)||'low',rc=__thRisk[risk]||'#8b949e';
+  const perms=((t.manifest&&t.manifest.permissions)||t.permissions||[]).join(', ');
+  const ver=(t.manifest&&t.manifest.version)||t.version;
+  const meta=[ver?('v'+ver):'',t.author||'',t.license||'','★'+(t.popularity||0),t.userRating!=null?(t.userRating+'/5'):''].filter(Boolean).join('  ·  ');
+  const fav=t.favorite||t._favorite;
+  let btns='';
+  if(isInst){btns+='<button class="th-btn" data-upd="'+thEsc(t.id)+'">Update</button><button class="th-btn danger" data-uni="'+thEsc(t.id)+'">Uninstall</button>';}
+  else{btns+='<button class="th-btn primary" data-inst="'+thEsc(t.id)+'">Install</button>';}
+  if(t.repo)btns+='<button class="th-btn" data-open="'+thEsc(t.repo)+'">Repo</button>';
+  btns+='<button class="th-btn" data-fav="'+thEsc(t.id)+'">'+(fav?'★ Favorited':'☆ Favorite')+'</button>';
+  return '<div style="padding:12px 14px;background:var(--s1);border:1px solid var(--border);border-radius:10px;">'
+    +'<div style="display:flex;align-items:center;gap:8px;"><div style="font-weight:600;font-size:13px;">'+thEsc(t.name)+'</div>'
+    +'<span style="font-size:9px;padding:2px 7px;border-radius:20px;background:'+rc+'22;color:'+rc+';border:1px solid '+rc+'55;">'+risk+' risk</span>'
+    +'<span style="font-size:10px;color:var(--text3);">'+thEsc(t.provider||'')+'</span>'
+    +(isInst?'<span style="font-size:9px;color:var(--green);border:1px solid var(--green-border);background:var(--green-bg);padding:2px 6px;border-radius:20px;">installed</span>':'')
+    +'</div>'
+    +(meta?'<div style="font-size:10px;color:var(--text3);margin-top:3px;">'+thEsc(meta)+'</div>':'')
+    +'<div style="font-size:12px;color:var(--text2);margin:5px 0;">'+thEsc(t.description||t.summary||(t.manifest&&t.manifest.description)||'')+'</div>'
+    +(perms?'<div style="font-size:10px;color:var(--text3);">permissions: '+thEsc(perms)+'</div>':'')
+    +'<div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;">'+btns+'</div></div>';
+}
+function thRender(list,installedMode){
+  const rs=document.getElementById('th-results');if(!rs)return;rs.__list=list;
+  rs.innerHTML=list.map(t=>thCard(t,installedMode)).join('')||'<div style="color:var(--text3);font-size:12px;">Nothing to show.</div>';
+  rs.querySelectorAll('button[data-open]').forEach(b=>b.onclick=()=>{const u=b.dataset.open;if(window.oai.openExternal)window.oai.openExternal(u);else if(window.oai.openUrl)window.oai.openUrl(u);});
+  rs.querySelectorAll('button[data-inst]').forEach(b=>b.onclick=()=>{const t=(rs.__list||[]).find(x=>x.id===b.dataset.inst);if(t)thInstall(t,b);});
+  rs.querySelectorAll('button[data-uni]').forEach(b=>b.onclick=async()=>{b.disabled=true;await window.oai.toolhubUninstall(b.dataset.uni);thStatus('Uninstalled.');thTab(__thTab);});
+  rs.querySelectorAll('button[data-upd]').forEach(b=>b.onclick=async()=>{b.textContent='Updating…';const r=await window.oai.toolhubUpdate(b.dataset.upd,{execute:true});thStatus(r&&r.updated?('Updated to '+r.version):(r&&r.error?('Update failed: '+r.error+(r.rolledBackTo?(' (rolled back to '+r.rolledBackTo+')'):'')):((r&&r.reason)||'Up to date')));thTab(__thTab);});
+  rs.querySelectorAll('button[data-fav]').forEach(b=>b.onclick=async()=>{const on=b.textContent.indexOf('☆')>=0;await window.oai.toolhubFavorite(b.dataset.fav,on);b.textContent=on?'★ Favorited':'☆ Favorite';});
+}
+async function thInstall(t,btn){
+  if(btn){btn.disabled=true;btn.textContent='Installing…';}
+  thStatus('Installing '+t.name+' — importing…');
+  try{
+    const imp=await window.oai.toolhubImport({type:t.repo&&/gitlab/.test(t.repo)?'gitlab':'github',url:t.repo,name:t.name,description:t.description,language:t.language,license:t.license});
+    if(!imp||(!imp.ok&&!imp.manifest)){thStatus('Import failed'+(imp&&imp.error?': '+imp.error:''));if(btn){btn.disabled=false;btn.textContent='Install';}return;}
+    thStatus('Installing '+t.name+' — cloning + registering…');
+    const res=await window.oai.toolhubInstall(imp,{execute:true});
+    if(res&&res.installed){thStatus('✓ Installed '+t.name+' — now available across O-AI (Chat, Agents, Co-Work…).');if(btn)btn.textContent='Installed';}
+    else{thStatus(t.name+': '+((res&&(res.failedStep?('install step “'+res.failedStep+'” failed'):res.error))||'not installed'));if(btn){btn.disabled=false;btn.textContent='Install';}}
+  }catch(e){thStatus('Install error: '+e.message);if(btn){btn.disabled=false;btn.textContent='Install';}}
+}
+async function thImportUrl(url){
+  url=(url||'').trim();const st=document.getElementById('th-imp-status');
+  if(!url){if(st)st.textContent='Enter a repo URL or local path.';return;}
+  const type=/gitlab/.test(url)?'gitlab':(/github|\.git$|^git@|^https?:/.test(url)?'github':(/\.zip$/i.test(url)?'zip':'folder'));
+  if(st)st.textContent='Importing…';
+  try{
+    const src=(type==='zip'||type==='folder')?{type,path:url,name:url.split(/[\\/]/).filter(Boolean).pop()}:{type,url,name:url.split('/').filter(Boolean).pop().replace(/\.git$/,'')};
+    const imp=await window.oai.toolhubImport(src);
+    if(imp&&(imp.ok||imp.manifest)){
+      if(st)st.innerHTML='Imported <b>'+thEsc(imp.manifest.name)+'</b> — permissions: '+((imp.manifest.permissions||[]).join(', ')||'none')+'. <button id="th-imp-install" class="th-btn primary">Install now</button>';
+      const b=document.getElementById('th-imp-install');
+      if(b)b.onclick=async()=>{b.disabled=true;b.textContent='Installing…';const res=await window.oai.toolhubInstall(imp,{execute:true});st.textContent=(res&&res.installed)?('✓ Installed '+imp.manifest.name):('Install: '+((res&&(res.failedStep||res.error))||'not executed'));};
+    } else if(st)st.textContent='Import failed'+(imp&&imp.error?': '+imp.error:'');
   }catch(e){if(st)st.textContent='Import error: '+e.message;}
+}
+function thDrop(){
+  const d=document.getElementById('th-imp-drop');if(!d)return;
+  d.addEventListener('dragover',e=>{e.preventDefault();d.style.borderColor='var(--bright)';});
+  d.addEventListener('dragleave',()=>{d.style.borderColor='var(--border2)';});
+  d.addEventListener('drop',e=>{e.preventDefault();d.style.borderColor='var(--border2)';const f=e.dataTransfer.files&&e.dataTransfer.files[0];const p=f&&(f.path||f.name);if(p){const iu=document.getElementById('th-imp-url');if(iu)iu.value=p;thImportUrl(p);}});
+}
+
+// ── M23: Co-Work panel ──────────────────────────────────────────────
+let __cwId=null,__cwReady=false,__cwRunning=false;
+async function coworkInit(){
+  const st=document.getElementById('cw-status');
+  if(!window.oai||!window.oai.coworkStart){if(st)st.textContent='Co-Work unavailable in this build.';return;}
+  if(__cwReady)return;__cwReady=true;
+  document.getElementById('cw-start').addEventListener('click',coworkStart);
+  document.getElementById('cw-stop').addEventListener('click',coworkStop);
+  document.getElementById('cw-goal').addEventListener('keydown',e=>{if(e.key==='Enter')coworkStart();});
+}
+async function coworkStart(){
+  if(__cwRunning)return;
+  const goal=(document.getElementById('cw-goal').value||'').trim();if(!goal)return;
+  const st=document.getElementById('cw-status'),log=document.getElementById('cw-log');
+  log.innerHTML='';st.textContent='Starting…';__cwRunning=true;
+  document.getElementById('cw-stop').style.display='inline-block';document.getElementById('cw-start').disabled=true;
+  try{
+    const s=await window.oai.coworkStart(goal,{});
+    if(!s||!s.id){st.textContent='Failed to start'+(s&&s.error?': '+s.error:'');return coworkDone();}
+    __cwId=s.id;st.textContent='Running: '+goal;
+    let guard=0;
+    while(guard++<80){
+      const r=await window.oai.coworkStep(__cwId);
+      if(r&&r.lastStep){const e=r.lastStep;const line=document.createElement('div');line.style.color=e.ok?'var(--text2)':'var(--red-c)';line.textContent=(e.ok?'✓':'✗')+' ['+e.step+'] '+e.task+(e.error?(' — '+e.error):'');log.appendChild(line);log.scrollTop=log.scrollHeight;}
+      if(!r||r.status!=='running'){st.textContent='Session '+((r&&r.status)||'ended')+((r&&r.reason)?(' — '+r.reason):'');break;}
+    }
+  }catch(e){st.textContent='Error: '+e.message;}
+  coworkDone();
+}
+function coworkStop(){if(__cwId&&window.oai.coworkInterrupt)window.oai.coworkInterrupt(__cwId);document.getElementById('cw-status').textContent='Interrupting…';}
+function coworkDone(){__cwRunning=false;document.getElementById('cw-stop').style.display='none';document.getElementById('cw-start').disabled=false;}
+
+// ── M23: Virtual Machine manager panel ──────────────────────────────
+let __vmReady=false;
+async function vmInit(){
+  const ss=document.getElementById('vm-scan-status');
+  if(!window.oai||!window.oai.vmDetect){if(ss)ss.textContent='VM manager unavailable in this build.';return;}
+  if(!__vmReady){__vmReady=true;document.getElementById('vm-rescan').addEventListener('click',vmScan);}
+  vmScan();
+}
+async function vmScan(){
+  const ps=document.getElementById('vm-platforms'),ss=document.getElementById('vm-scan-status'),vl=document.getElementById('vm-list');
+  ss.textContent='Scanning for installed virtualization software…';ps.innerHTML='';vl.innerHTML='';
+  try{
+    const r=await window.oai.vmDetect();
+    if(!r||!r.ok){ss.textContent='Scan failed'+(r&&r.error?': '+r.error:'');return;}
+    const inst=(r.platforms||[]).filter(p=>p.installed);
+    ss.textContent=inst.length?('Detected: '+inst.map(p=>p.name).join(', ')):'No virtualization software detected on this machine.';
+    ps.innerHTML=(r.platforms||[]).map(p=>'<div style="padding:8px 12px;border-radius:8px;border:1px solid '+(p.installed?'var(--green-border)':'var(--border)')+';background:'+(p.installed?'var(--green-bg)':'var(--s1)')+';font-size:11px;color:'+(p.installed?'var(--green)':'var(--text3)')+';">'+(p.installed?'● ':'○ ')+thEsc(p.name)+(p.version?(' · '+thEsc(String(p.version).slice(0,24))):'')+'</div>').join('');
+    const vms=r.vms||[];
+    vl.innerHTML=vms.length?vms.map(v=>'<div style="display:flex;align-items:center;gap:10px;padding:10px 14px;background:var(--s1);border:1px solid var(--border);border-radius:10px;"><span style="width:8px;height:8px;border-radius:50%;background:'+(v.state==='running'?'var(--green)':'var(--text3)')+';"></span><div style="font-size:13px;font-weight:600;">'+thEsc(v.name)+'</div><span style="font-size:10px;color:var(--text3);">'+thEsc(v.provider)+'</span><span style="margin-left:auto;font-size:10px;color:var(--text2);">'+thEsc(v.state)+'</span></div>').join(''):'<div style="color:var(--text3);font-size:12px;">No virtual machines discovered. Install VirtualBox / VMware / enable WSL to use isolated execution.</div>';
+  }catch(e){ss.textContent='Error: '+e.message;}
 }
 
 // ── Resources ──────────────────────────────────────────────────────

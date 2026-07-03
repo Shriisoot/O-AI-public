@@ -11,7 +11,7 @@
 class ToolHubService {
   constructor(cfg = {}) {
     this.registry = cfg.registry; this.installer = cfg.installer; this.updater = cfg.updater; this.runner = cfg.runner;
-    this.mcp = cfg.mcp; this.vm = cfg.vm; this.cowork = cfg.cowork; this.knowledge = cfg.knowledge;
+    this.mcp = cfg.mcp; this.mcpManager = cfg.mcpManager || null; this.vm = cfg.vm; this.vmDetector = cfg.vmDetector || null; this.cowork = cfg.cowork; this.knowledge = cfg.knowledge;
     this._perm = cfg.permission || null; this._gov = cfg.governance || null; this._audit = cfg.audit || null; this._bus = cfg.bus || null;
     if (!this.registry) throw new Error('ToolHubService requires a registry');
   }
@@ -71,6 +71,26 @@ class ToolHubService {
   async knowledgeQuery(q, opts) { return this.knowledge.query(q, opts); }
   knowledgeStats() { return this.knowledge ? this.knowledge.stats() : null; }
 
+  // ── Library management (Feature #5/#6) ──
+  uninstall(id) { const g = this._gate('tool:install', { op: 'uninstall', id }); if (!g.ok) return { ok: false, error: g.reason }; return this.registry.uninstall(id); }
+  favorite(id, on) { return this.registry.favorite(id, on !== false); }
+  favorites() { return this.registry.favorites(); }
+  markUsed(id) { this.registry.markUsed(id); return { ok: true }; }
+  recentlyUsed() { return this.registry.recentlyUsed(); }
+  async checkUpdates(versionMap) { return this.updater.checkAll(this.registry.installedRecords(), versionMap || {}); }
+  async updateTool(id, opts = {}) { const g = this._gate('tool:install', { op: 'update', id }); if (!g.ok) return { ok: false, error: g.reason }; const rec = this.registry.installedRecords().find(r => r.tool && r.tool.id === id || (r.manifest && r.manifest.name && r.tool && r.tool.id === id)); if (!rec) return { ok: false, error: 'not installed' }; return this.updater.update(rec, opts); }
+
+  // ── VM auto-detection (Bug #4) ──
+  async vmDetect() { if (!this.vmDetector) return { ok: false, error: 'no detector' }; return { ok: true, ...(await this.vmDetector.detect()) }; }
+
+  // ── MCP management (Feature #3) ──
+  async mcpImport(cfg) { const g = this._gate('mcp:connect', { op: 'import' }); if (!g.ok) return { ok: false, error: g.reason }; return this.mcpManager ? this.mcpManager.import(cfg) : { ok: false, error: 'no mcp manager' }; }
+  async mcpEnable(name) { const g = this._gate('mcp:connect', { name }); if (!g.ok) return { ok: false, error: g.reason }; return this.mcpManager ? this.mcpManager.enable(name) : { ok: false }; }
+  async mcpDisableServer(name) { return this.mcpManager ? this.mcpManager.disable(name) : { ok: false }; }
+  async mcpDelete(name) { return this.mcpManager ? this.mcpManager.remove(name) : { ok: false }; }
+  async mcpUpdate(name, patch) { return this.mcpManager ? this.mcpManager.update(name, patch) : { ok: false }; }
+  mcpList() { return this.mcpManager ? this.mcpManager.list() : []; }
+
   _gate(perm, meta) {
     if (this._perm && typeof this._perm.check === 'function') { try { if (this._perm.check(perm, meta || {}).decision === 'deny') return { ok: false, reason: 'permission denied: ' + perm }; } catch (_) {} }
     if (this._gov && typeof this._gov.gate === 'function') { try { if (this._gov.gate({ tool: 'toolhub', permission: perm, meta }).decision === 'deny') return { ok: false, reason: 'governance denied' }; } catch (_) {} }
@@ -98,6 +118,16 @@ class ToolHubService {
     api.register({ name: 'cowork.interrupt', version: '1.0.0', scopes: ['cowork:run'], response: OBJ, handler: async (i) => this.coworkInterrupt(i && i.id) });
     api.register({ name: 'knowledge.refresh', version: '1.0.0', scopes: ['knowledge:refresh'], response: OBJ, handler: async (i) => this.knowledgeRefresh((i && i.opts) || {}) });
     api.register({ name: 'knowledge.query', version: '1.0.0', scopes: ['tool:read'], response: OBJ, handler: async (i) => this.knowledgeQuery((i && i.query) || '', (i && i.opts) || {}) });
+    api.register({ name: 'toolhub.uninstall', version: '1.0.0', scopes: ['tool:install'], response: OBJ, handler: async (i) => this.uninstall(i && i.id) });
+    api.register({ name: 'toolhub.favorite', version: '1.0.0', scopes: ['tool:read'], response: OBJ, handler: async (i) => this.favorite(i && i.id, i && i.on) });
+    api.register({ name: 'toolhub.update', version: '1.0.0', scopes: ['tool:install'], response: OBJ, handler: async (i) => this.updateTool(i && i.id, (i && i.opts) || {}) });
+    api.register({ name: 'toolhub.checkUpdates', version: '1.0.0', scopes: ['tool:read'], response: OBJ, handler: async (i) => ({ updates: await this.checkUpdates((i && i.versionMap) || {}) }) });
+    api.register({ name: 'vm.detect', version: '1.0.0', scopes: ['tool:read'], response: OBJ, handler: async () => this.vmDetect() });
+    api.register({ name: 'mcp.import', version: '1.0.0', scopes: ['mcp:connect'], response: OBJ, handler: async (i) => this.mcpImport((i && i.config) || {}) });
+    api.register({ name: 'mcp.list', version: '1.0.0', scopes: ['tool:read'], response: OBJ, handler: async () => ({ servers: this.mcpList() }) });
+    api.register({ name: 'mcp.enable', version: '1.0.0', scopes: ['mcp:connect'], response: OBJ, handler: async (i) => this.mcpEnable(i && i.name) });
+    api.register({ name: 'mcp.disable', version: '1.0.0', scopes: ['mcp:connect'], response: OBJ, handler: async (i) => this.mcpDisableServer(i && i.name) });
+    api.register({ name: 'mcp.delete', version: '1.0.0', scopes: ['mcp:connect'], response: OBJ, handler: async (i) => this.mcpDelete(i && i.name) });
     return this;
   }
 }

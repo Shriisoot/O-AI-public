@@ -51,7 +51,53 @@ class VmProviderRegistry {
   list() { return Array.from(this._providers.values()).map(p => p.describe()); }
 }
 
+// ── VirtualizationDetector — auto-detect installed VM software + existing VMs ──
+// Spec: M23 Bug #4. Probes for VirtualBox / VMware / Hyper-V / WSL / QEMU / Docker
+// via a single `probe(cmd,args)->{ok,stdout}` seam (a real one runs the command;
+// the default reports nothing = honest on a box with none installed). No manual
+// configuration required — detect() returns platforms + discovered VMs.
+const PLATFORMS = [
+  { id: 'virtualbox', name: 'Oracle VirtualBox', cmd: 'VBoxManage', versionArgs: ['--version'], listArgs: ['list', 'vms'], runningArgs: ['list', 'runningvms'] },
+  { id: 'vmware', name: 'VMware', cmd: 'vmrun', versionArgs: [], listArgs: ['list'] },
+  { id: 'hyperv', name: 'Microsoft Hyper-V', cmd: 'powershell', versionArgs: ['-NoProfile', '-Command', 'Get-VMHost | Select -Expand Name'], listArgs: ['-NoProfile', '-Command', 'Get-VM | Select -Expand Name'] },
+  { id: 'wsl', name: 'Windows Subsystem for Linux', cmd: 'wsl', versionArgs: ['--status'], listArgs: ['-l', '-v'] },
+  { id: 'qemu', name: 'QEMU', cmd: 'qemu-system-x86_64', versionArgs: ['--version'] },
+  { id: 'docker', name: 'Docker Desktop', cmd: 'docker', versionArgs: ['--version'], listArgs: ['ps', '-a', '--format', '{{.Names}} {{.State}}'] },
+];
+
+class VirtualizationDetector {
+  /** @param {{probe:Function}} cfg  probe(cmd,args)->{ok,stdout,stderr} */
+  constructor(cfg = {}) { this._probe = cfg.probe || (async () => ({ ok: false })); this._defs = cfg.platforms || PLATFORMS; }
+
+  async detect() {
+    const platforms = []; const vms = [];
+    for (const def of this._defs) {
+      let ver; try { ver = await this._probe(def.cmd, def.versionArgs || []); } catch (_) { ver = { ok: false }; }
+      const installed = !!(ver && ver.ok);
+      const p = { id: def.id, name: def.name, installed, version: installed ? firstLine(ver.stdout) : null };
+      platforms.push(p);
+      if (installed && def.listArgs) {
+        let running = null; if (def.runningArgs) { try { running = await this._probe(def.cmd, def.runningArgs); } catch (_) {} }
+        try { const l = await this._probe(def.cmd, def.listArgs); if (l && l.ok) parseVms(def.id, l.stdout, running && running.stdout || '', vms); } catch (_) {}
+      }
+    }
+    return { platforms, vms, detectedAt: new Date().toISOString(), summary: platforms.filter(p => p.installed).map(p => p.id) };
+  }
+}
+
+function firstLine(s) { return String(s || '').split(/\r?\n/).map(x => x.trim()).filter(Boolean)[0] || null; }
+function parseVms(provider, stdout, runningOut, out) {
+  const running = String(runningOut || '');
+  for (const raw of String(stdout || '').split(/\r?\n/)) {
+    const line = raw.trim(); if (!line) continue;
+    if (provider === 'virtualbox') { const m = /"([^"]+)"/.exec(line); if (m) { out.push({ name: m[1], provider, state: running.includes('"' + m[1] + '"') ? 'running' : 'stopped' }); } }
+    else if (provider === 'docker') { const parts = line.split(/\s+/); out.push({ name: parts[0], provider, state: /running|up/i.test(line) ? 'running' : 'stopped' }); }
+    else if (provider === 'wsl') { if (/^(name|windows subsystem)/i.test(line)) continue; const parts = line.replace(/^\*/, '').trim().split(/\s+/); if (parts[0]) out.push({ name: parts[0], provider, state: /running/i.test(line) ? 'running' : 'stopped' }); }
+    else { out.push({ name: line, provider, state: 'unknown' }); }
+  }
+}
+
 // status() is sync on MockVM but async on VBox — the contract only requires the member.
 // self-check against instances ('id' is an instance field, not on the prototype).
 [MockVirtualMachineProvider, VirtualBoxProvider].forEach(C => assertImplements(new C(), IVirtualMachineProvider, C.name));
-module.exports = { MockVirtualMachineProvider, VirtualBoxProvider, VmProviderRegistry };
+module.exports = { MockVirtualMachineProvider, VirtualBoxProvider, VmProviderRegistry, VirtualizationDetector, PLATFORMS };

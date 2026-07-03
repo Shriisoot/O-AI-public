@@ -140,6 +140,7 @@ const { CertificationManager, GoLiveManager } = require('./core/production/certi
 const { ProductionReadinessService } = require('./core/production/production-service');
 const oaiTrainingMod = require('./core/training'); // M21: dataset intelligence + training pipeline
 const oaiToolhubMod = require('./core/toolhub'); // M22: tool ecosystem + MCP + VM + co-work + knowledge
+const { GlobalMemory } = require('./core/memory-hub'); // M23: unified cross-module memory
 let oaiBus = null, oaiTools = null, oaiMemory = null, oaiPerms = null, oaiAudit = null, oaiRag = null; // initialized in startOaiBridge()
 let oaiAgentReg = null, oaiAgents = null; // M8: agent registry + orchestrator
 let oaiSources = null, oaiPlugins = null; // M9: RAG source registry ref + plugin manager
@@ -156,6 +157,7 @@ let oaiQa = null; // M19: QA service
 let oaiProd = null; // M20: production readiness service (capstone)
 let oaiTraining = null; // M21: dataset intelligence + training pipeline service
 let oaiToolhub = null; // M22: tool ecosystem service (library + MCP + VM + co-work + knowledge)
+let oaiGlobalMemory = null; // M23: unified memory shared by chat/agent/cowork/vm/toolrunner/mcp
 
 // ── Crash prevention: never let an unexpected error take the whole app down ──
 process.on('uncaughtException', (err) => {
@@ -313,6 +315,31 @@ ipcMain.handle('toolhub-installed',  async () => { try { if (!oaiToolhub) return
 ipcMain.handle('toolhub-import',     async (_, { source }) => { try { if (!oaiToolhub) return { ok:false, error:'starting' }; return await oaiToolhub.import(source || {}); } catch (e) { return { ok:false, error:e.message }; } });
 ipcMain.handle('toolhub-install',    async (_, { imported, opts }) => { try { if (!oaiToolhub) return { ok:false, error:'starting' }; return await oaiToolhub.install(imported, opts || {}); } catch (e) { return { ok:false, error:e.message }; } });
 ipcMain.handle('toolhub-execute',    async (_, { tool, invocation, ctx }) => { try { if (!oaiToolhub) return { ok:false, error:'starting' }; return await oaiToolhub.execute(tool, invocation || {}, ctx || {}); } catch (e) { return { ok:false, error:e.message }; } });
+ipcMain.handle('toolhub-uninstall',  async (_, { id }) => { try { if (!oaiToolhub) return { ok:false }; return oaiToolhub.uninstall(id); } catch (e) { return { ok:false, error:e.message }; } });
+ipcMain.handle('toolhub-favorite',   async (_, { id, on }) => { try { if (!oaiToolhub) return { ok:false }; return oaiToolhub.favorite(id, on); } catch (e) { return { ok:false, error:e.message }; } });
+ipcMain.handle('toolhub-update',     async (_, { id, opts }) => { try { if (!oaiToolhub) return { ok:false }; return await oaiToolhub.updateTool(id, opts || {}); } catch (e) { return { ok:false, error:e.message }; } });
+ipcMain.handle('toolhub-lists',      async () => { try { if (!oaiToolhub) return { ok:false }; return { ok:true, installed: oaiToolhub.installed(), favorites: oaiToolhub.favorites(), recent: oaiToolhub.recentlyUsed() }; } catch (e) { return { ok:false, error:e.message }; } });
+// Co-Work
+ipcMain.handle('cowork-start',     async (_, { goal, opts }) => { try { if (!oaiToolhub) return { ok:false, error:'starting' }; return await oaiToolhub.coworkStart(goal || '', opts || {}); } catch (e) { return { ok:false, error:e.message }; } });
+ipcMain.handle('cowork-step',      async (_, { id }) => { try { if (!oaiToolhub) return { ok:false }; return await oaiToolhub.coworkStep(id); } catch (e) { return { ok:false, error:e.message }; } });
+ipcMain.handle('cowork-status',    async (_, { id }) => { try { if (!oaiToolhub) return { ok:false }; return oaiToolhub.coworkStatus(id); } catch (e) { return { ok:false, error:e.message }; } });
+ipcMain.handle('cowork-interrupt', async (_, { id }) => { try { if (!oaiToolhub) return { ok:false }; return oaiToolhub.coworkInterrupt(id); } catch (e) { return { ok:false, error:e.message }; } });
+// Virtual Machine
+ipcMain.handle('vm-detect',  async () => { try { if (!oaiToolhub) return { ok:false, error:'starting' }; return await oaiToolhub.vmDetect(); } catch (e) { return { ok:false, error:e.message }; } });
+ipcMain.handle('vm-list',    async () => { try { if (!oaiToolhub) return { ok:false }; return { ok:true, vms: oaiToolhub.vmList() }; } catch (e) { return { ok:false, error:e.message }; } });
+ipcMain.handle('vm-start',   async (_, { name }) => { try { if (!oaiToolhub) return { ok:false }; return await oaiToolhub.vmStart(name || 'oai-sandbox'); } catch (e) { return { ok:false, error:e.message }; } });
+ipcMain.handle('vm-stop',    async (_, { name }) => { try { if (!oaiToolhub) return { ok:false }; return await oaiToolhub.vmStop(name || 'oai-sandbox'); } catch (e) { return { ok:false, error:e.message }; } });
+ipcMain.handle('vm-status',  async (_, { name }) => { try { if (!oaiToolhub) return { ok:false }; return { ok:true, status: oaiToolhub.vmStatus(name || 'oai-sandbox') }; } catch (e) { return { ok:false, error:e.message }; } });
+// MCP management
+ipcMain.handle('mcp-list',    async () => { try { if (!oaiToolhub) return { ok:false }; return { ok:true, servers: oaiToolhub.mcpList(), connections: oaiToolhub.mcpConnections() }; } catch (e) { return { ok:false, error:e.message }; } });
+ipcMain.handle('mcp-import',  async (_, { config }) => { try { if (!oaiToolhub) return { ok:false }; return await oaiToolhub.mcpImport(config || {}); } catch (e) { return { ok:false, error:e.message }; } });
+ipcMain.handle('mcp-enable',  async (_, { name }) => { try { if (!oaiToolhub) return { ok:false }; return await oaiToolhub.mcpEnable(name); } catch (e) { return { ok:false, error:e.message }; } });
+ipcMain.handle('mcp-disable', async (_, { name }) => { try { if (!oaiToolhub) return { ok:false }; return await oaiToolhub.mcpDisableServer(name); } catch (e) { return { ok:false, error:e.message }; } });
+ipcMain.handle('mcp-delete',  async (_, { name }) => { try { if (!oaiToolhub) return { ok:false }; return await oaiToolhub.mcpDelete(name); } catch (e) { return { ok:false, error:e.message }; } });
+// Global memory (Feature #2)
+ipcMain.handle('gmem-get', async (_, { ns, key }) => { try { if (!oaiGlobalMemory) return { ok:false }; return { ok:true, value: oaiGlobalMemory.get(ns || 'shared', key) }; } catch (e) { return { ok:false, error:e.message }; } });
+ipcMain.handle('gmem-set', async (_, { ns, key, value }) => { try { if (!oaiGlobalMemory) return { ok:false }; oaiGlobalMemory.set(ns || 'shared', key, value); return { ok:true }; } catch (e) { return { ok:false, error:e.message }; } });
+ipcMain.handle('gmem-stats', async () => { try { if (!oaiGlobalMemory) return { ok:false }; return { ok:true, stats: oaiGlobalMemory.stats() }; } catch (e) { return { ok:false, error:e.message }; } });
 
 // ── Activity tracker (init after DATA_DIR is ready) ───────────────
 let activityTracker = null;
@@ -1620,19 +1647,74 @@ function initTraining() {
 //    client/server; VM control (MockVM default, VirtualBox seam); Co-Work sessions;
 //    and a Knowledge Refresh pipeline (skills≠knowledge, refresh without retraining).
 //    Installed tools bridge into the M1 planner ToolRegistry so they work in chat. ──
+// Real VM-software probe: run a version/list command; ENOENT ⇒ not installed (honest).
+function toolhubVmProbe(cmd, args) {
+  return new Promise((resolve) => {
+    try {
+      require('child_process').execFile(cmd, args || [], { timeout: 4000, windowsHide: true }, (err, stdout, stderr) => {
+        if (err && (err.code === 'ENOENT' || err.killed)) return resolve({ ok: false });
+        resolve({ ok: true, stdout: String(stdout || ''), stderr: String(stderr || '') });
+      });
+    } catch (_) { resolve({ ok: false }); }
+  });
+}
+// Real install executor: clones the repo into oai-data/tools + installs deps. Runs
+// only per-step after approval (opts.execute). Fails gracefully if git/npm absent.
+function toolhubInstallExec(step, imported) {
+  return new Promise((resolve) => {
+    try {
+      const cp = require('child_process'); const fs = require('fs');
+      const toolsDir = path.join(DATA_DIR, 'tools');
+      try { if (!fs.existsSync(toolsDir)) fs.mkdirSync(toolsDir, { recursive: true }); } catch (_) {}
+      const name = String((imported && imported.manifest && imported.manifest.name) || 'tool').replace(/[^a-z0-9._-]+/gi, '_');
+      const dest = path.join(toolsDir, name);
+      if (step.name === 'clone') {
+        const url = step.detail; if (!url || !/^https?:|\.git$/i.test(url)) return resolve({ ok: false, detail: 'no valid repo url' });
+        try { if (fs.existsSync(dest)) fs.rmSync(dest, { recursive: true, force: true }); } catch (_) {}
+        cp.execFile('git', ['clone', '--depth', '1', url, dest], { timeout: 180000, windowsHide: true }, (err) => {
+          if (err && err.code === 'ENOENT') return resolve({ ok: false, detail: 'git is not installed' });
+          resolve({ ok: !err, detail: err ? ('clone failed: ' + err.message) : dest });
+        }); return;
+      }
+      if (step.name === 'resolve-dependencies') {
+        const hasNode = fs.existsSync(path.join(dest, 'package.json')); const hasPip = fs.existsSync(path.join(dest, 'requirements.txt'));
+        if (hasNode) { cp.execFile('npm', ['install'], { cwd: dest, timeout: 240000, windowsHide: true }, (err) => resolve({ ok: !err, detail: err ? ('npm: ' + err.message) : 'npm deps installed' })); return; }
+        if (hasPip) { cp.execFile('pip', ['install', '-r', 'requirements.txt'], { cwd: dest, timeout: 240000, windowsHide: true }, () => resolve({ ok: true, detail: 'pip best-effort' })); return; }
+        return resolve({ ok: true, detail: 'no dependency manifest' });
+      }
+      if (step.name === 'npm-install') { cp.execFile('npm', ['install'], { cwd: dest, timeout: 240000, windowsHide: true }, (err) => resolve({ ok: !err })); return; }
+      if (step.name === 'pip-install') { cp.execFile('pip', ['install', '-r', 'requirements.txt'], { cwd: dest, timeout: 240000, windowsHide: true }, () => resolve({ ok: true, detail: 'pip best-effort' })); return; }
+      resolve({ ok: true }); // detect/generate/derive/verify/register/create-update-channel are internal
+    } catch (e) { resolve({ ok: false, detail: e.message }); }
+  });
+}
 function initToolhub() {
   if (oaiToolhub) return;
   oaiToolhub = oaiToolhubMod.createToolHub({
     audit: oaiAudit, bus: oaiBus, permission: oaiPerms, governance: oaiGov, // gate() consulted for every side-effect
-    github: true,          // live discovery opt-in (graceful without network; only on {live:true} searches)
-    // processManager: null → Mock + VM backends only (safest); real local exec is opt-in later
-    // vboxExec: null → MockVM default; wire VBoxManage via the M16 process seam where VirtualBox exists
-    // rag: null → local knowledge store (offline); wire M7 RAG later for shared retrieval
+    github: true,                                   // live discovery opt-in (graceful without network)
+    persist: { load: readStore, save: writeStore }, // installed tools survive restart (Bug #2/#4)
+    load: readStore, save: writeStore,              // MCP server configs persist
+    vmProbe: toolhubVmProbe,                         // real auto-detection of VirtualBox/VMware/Hyper-V/WSL/QEMU/Docker
+    installExec: toolhubInstallExec,                 // real download/build pipeline (git clone + deps), approval-gated
+    mcpTransportFactory: (cfg) => (cfg && cfg.type === 'remote' && cfg.url) ? new oaiToolhubMod.HttpTransport({ url: cfg.url }) : null,
+    coworkPlanner: { plan: async (goal, memory, last) => {
+      if (last && last.ok === false) return null;   // stop on unrecoverable failure
+      const g = String(goal || '').toLowerCase(); const steps = [];
+      if (/install|dependenc/.test(g)) steps.push({ id: 'deps', type: 'command', command: 'npm install', desc: 'Install dependencies' });
+      if (/build|compile/.test(g)) steps.push({ id: 'build', type: 'command', command: 'npm run build', desc: 'Build the project' });
+      if (/lint/.test(g)) steps.push({ id: 'lint', type: 'command', command: 'npm run lint', desc: 'Lint the code' });
+      if (/test/.test(g)) steps.push({ id: 'test', type: 'command', command: 'npm test', desc: 'Run tests' });
+      if (!steps.length) steps.push({ id: 'ack', type: 'command', command: 'echo', args: [goal], desc: 'Acknowledge goal: ' + goal });
+      steps[steps.length - 1].done = true;           // last step ends the session
+      return steps;
+    } },
+    // processManager: null → Mock + VM backends only (safest) for TOOL EXECUTION; install has its own guarded executor
   });
   if (oaiApi) oaiToolhub.registerApi(oaiApi);
   try { oaiToolhub.registry.bridgeToPlanner(oaiTools, oaiToolhub.runner); } catch (_) {} // installed tools → usable in chat
   const st = oaiToolhub.stats();
-  log('[toolhub] ready — ' + st.tools + ' catalog tools / ' + oaiToolhub.categories().length + ' categories, guarded exec (perm+gov, VM-preferred), MCP+VM+co-work+knowledge, /api/v1 toolhub.*');
+  log('[toolhub] ready — ' + st.tools + ' catalog tools / ' + oaiToolhub.categories().length + ' categories, ' + st.installed + ' installed, guarded exec (perm+gov, VM-preferred), MCP+VM+co-work+knowledge, /api/v1 toolhub.*');
 }
 
 function startOaiBridge() {
@@ -1644,6 +1726,7 @@ function startOaiBridge() {
     oaiPerms = new PermissionEngine({ load: readStore, save: writeStore });
     oaiAudit = new AuditLog({ load: readStore, save: writeStore });
     oaiTools = new ToolRegistry({ bus: oaiBus, permissionEngine: oaiPerms, auditLog: oaiAudit });
+    oaiGlobalMemory = new GlobalMemory({ load: readStore, save: writeStore, bus: oaiBus }); // M23: unified memory
     // Register existing capabilities as first-class tools (Vol 2 Ch5 / Vol 7).
     oaiTools.register({ id: 'web_search', name: 'Web Search', description: 'Background web search', permissions: ['network'],
       run: (i) => runWebSearch(i.query || '', i.maxPages || 4) });
