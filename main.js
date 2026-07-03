@@ -138,6 +138,7 @@ const { ReadinessChecklist, SLOMonitor } = require('./core/production/readiness'
 const { E2EValidator, AcceptanceSuite } = require('./core/production/validation');
 const { CertificationManager, GoLiveManager } = require('./core/production/certification');
 const { ProductionReadinessService } = require('./core/production/production-service');
+const oaiTrainingMod = require('./core/training'); // M21: dataset intelligence + training pipeline
 let oaiBus = null, oaiTools = null, oaiMemory = null, oaiPerms = null, oaiAudit = null, oaiRag = null; // initialized in startOaiBridge()
 let oaiAgentReg = null, oaiAgents = null; // M8: agent registry + orchestrator
 let oaiSources = null, oaiPlugins = null; // M9: RAG source registry ref + plugin manager
@@ -152,6 +153,7 @@ let oaiChat = null; // M17: chat orchestration service
 let oaiOps = null; // M18: operations service
 let oaiQa = null; // M19: QA service
 let oaiProd = null; // M20: production readiness service (capstone)
+let oaiTraining = null; // M21: dataset intelligence + training pipeline service
 
 // ── Crash prevention: never let an unexpected error take the whole app down ──
 process.on('uncaughtException', (err) => {
@@ -1578,6 +1580,28 @@ function initProduction() {
   log('[production] ready — ' + integrator.list().length + ' subsystems registered for certification, /api/v1 prod.* (capstone; sign-off required to certify)');
 }
 
+// ── M21: Training init. The Dataset-Intelligence + Training pipeline — discover/
+//    rank/validate/clean/normalize/augment datasets → hardware-aware plan → a
+//    Training ORCHESTRATOR that delegates to pluggable ITrainingEngine providers
+//    (LocalGPU/RemoteGPU/Python-PEFT/Cloud/Colab/Kaggle; Mock only in dev/test),
+//    → evaluate → CAPABILITY-VERIFY (success gated on real improvement, never on
+//    "training finished") → iterate → report. Real fine-tuning needs a GPU; when
+//    no provider can run here it is surfaced honestly (explain + recommend +
+//    export a resumable job), never faked. training:run is perm+gov gated. ──
+function initTraining() {
+  if (oaiTraining) return;
+  // A model runner seam over the loaded local model (M17) — used for augmentation
+  // + baseline/verify evaluation when a model is actually loaded.
+  const models = { runner: () => ({ chat: async (messages) => { const e = await getEngine(); if (!e || !e.getStatus().loaded) return { content: '' }; return e.chat(messages, 512); } }) };
+  oaiTraining = oaiTrainingMod.createTrainingService({
+    audit: oaiAudit, bus: oaiBus, permission: oaiPerms, governance: oaiGov, models,
+    gpuProbe: null, // honest default: no GPU asserted unless a real probe is wired
+  });
+  if (oaiApi) oaiTraining.registerApi(oaiApi);
+  const hw = oaiTraining.hardware();
+  log('[training] ready — ' + oaiTraining.providers().length + ' training providers, ' + oaiTraining.capabilities().length + ' known capabilities, /api/v1 training.* (GPU ' + (hw.gpu && hw.gpu.present ? 'present' : 'absent — real training runs via exportable providers') + ')');
+}
+
 function startOaiBridge() {
   if (oaiBridge) return;
   // ── M1: initialize Core seams (once). Behavior-preserving wrappers. ──
@@ -1607,6 +1631,7 @@ function startOaiBridge() {
     initOps(); // M18: operations layer (observability + config + secrets + release + monitoring)
     initQa(); // M19: QA layer (test runner + quality gates + coverage + security + validation)
     initProduction(); // M20 (FINAL): production readiness + certification capstone over M1–M19
+    initTraining(); // M21: dataset intelligence + training pipeline (orchestrator + providers + capability verifier)
     initRag().catch(e => log('[rag] init failed: ' + e.message));
   }
   const setCors = (res) => {
@@ -1999,6 +2024,32 @@ function startOaiBridge() {
           if (url === '/production/signoff') return sendJson(res, 200, { ok:true, signOff: oaiProd.signOff(d.who || 'user') });
           if (url === '/production/golive') return sendJson(res, 200, await oaiProd.goLive(d || {}));
           return sendJson(res, 200, await oaiProd.certify(d || {}));
+        } catch (err) { sendJson(res, 500, { ok:false, error: err.message }); }
+      });
+      return;
+    }
+
+    // M21: Training pipeline. Read routes (providers/capabilities/hardware) are
+    // low-risk; analyze/discover/plan are planning-only. run/verify are training:run
+    // gated (high). Real training only executes where a provider canRun — otherwise
+    // the response honestly says cannot-run-locally with recommendations + a job export.
+    if (req.method === 'GET' && url === '/training/providers') { sendJson(res, 200, oaiTraining ? { ok:true, providers: oaiTraining.providers(), hardware: oaiTraining.hardware() } : { ok:false, error:'training not initialized' }); return; }
+    if (req.method === 'GET' && url === '/training/capabilities') { sendJson(res, 200, oaiTraining ? { ok:true, capabilities: oaiTraining.capabilities() } : { ok:false, error:'training not initialized' }); return; }
+    if (req.method === 'GET' && url === '/training/hardware') { sendJson(res, 200, oaiTraining ? { ok:true, hardware: oaiTraining.hardware() } : { ok:false, error:'training not initialized' }); return; }
+    if (req.method === 'POST' && (url === '/training/analyze' || url === '/training/discover' || url === '/training/plan' || url === '/training/run' || url === '/training/verify')) {
+      let body = '';
+      req.on('data', c => { body += c; if (body.length > 2e6) req.destroy(); });
+      req.on('end', async () => {
+        try {
+          if (!oaiTraining) return sendJson(res, 503, { ok:false, error:'training not initialized' });
+          const d = JSON.parse(body || '{}');
+          if (url === '/training/analyze') return sendJson(res, 200, { ok:true, intent: oaiTraining.analyze(d.prompt || '') });
+          if (url === '/training/discover') return sendJson(res, 200, { ok:true, result: await oaiTraining.discover(oaiTraining.analyze(d.prompt || ''), d.opts || {}) });
+          if (url === '/training/plan') { const intent = oaiTraining.analyze(d.prompt || ''); const disc = await oaiTraining.discover(intent, d.opts || {}); return sendJson(res, 200, { ok:true, plan: oaiTraining.plan(intent, disc.combination.datasets, d.planOpts || {}) }); }
+          // high-risk from here
+          if (oaiPerms.check('training:run', {}).decision === 'deny') return sendJson(res, 403, { ok:false, error:'permission denied: training:run' });
+          if (url === '/training/verify') return sendJson(res, 200, { ok:true, verification: await oaiTraining.verify(d.model, d.prompt || '', d.opts || {}) });
+          return sendJson(res, 200, Object.assign({ ok:true }, await oaiTraining.run(d.prompt || '', d.opts || {})));
         } catch (err) { sendJson(res, 500, { ok:false, error: err.message }); }
       });
       return;

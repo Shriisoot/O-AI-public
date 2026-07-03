@@ -35,6 +35,7 @@
     'ops:read': 'low', 'ops:admin': 'high', 'ops:secrets': 'high',
     'qa:read': 'low', 'qa:admin': 'high',
     'prod:read': 'low', 'prod:certify': 'high',
+    'training:read': 'low', 'training:run': 'high',
     'filesystem:write': 'high', 'terminal': 'high', 'execute': 'high',
     'process': 'high', 'admin': 'high', 'administrator': 'high', 'system': 'high',
   };
