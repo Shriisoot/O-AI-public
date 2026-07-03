@@ -1125,7 +1125,7 @@ button, .ni, .ibtn, .sbtn, .btn, .pi, .tb-dot,
           <!-- AI bar -->
           <div style="border-top:1px solid var(--border);padding:10px 12px;background:var(--s1);">
             <div style="display:flex;gap:7px;align-items:flex-end;">
-              <textarea id="oc-prompt" rows="2" placeholder="Tell O-Code what to build or change — e.g. 'make a neo-brutalist landing page with a loading screen and a projects grid'" style="flex:1;background:var(--bg);border:1px solid var(--border2);border-radius:8px;color:var(--text);font-size:12px;padding:8px 10px;resize:none;font-family:inherit;"></textarea>
+              <textarea id="oc-prompt" rows="4" placeholder="Tell O-Code what to build or change — e.g. 'make a neo-brutalist landing page with a loading screen and a projects grid'" style="flex:1;min-height:96px;max-height:260px;background:var(--s2);border:1px solid var(--border2);border-radius:8px;color:var(--bright);font-size:14px;line-height:1.55;padding:12px 14px;resize:vertical;font-family:inherit;"></textarea>
               <select id="oc-mode" style="background:var(--bg);border:1px solid var(--border2);border-radius:8px;color:var(--text);font-size:11px;padding:8px;">
                 <option value="generate">Generate</option>
                 <option value="edit">Edit (patch)</option>
@@ -1700,8 +1700,44 @@ async function vmScan(){
     ss.textContent=inst.length?('Detected: '+inst.map(p=>p.name).join(', ')):'No virtualization software detected on this machine.';
     ps.innerHTML=(r.platforms||[]).map(p=>'<div style="padding:8px 12px;border-radius:8px;border:1px solid '+(p.installed?'var(--green-border)':'var(--border)')+';background:'+(p.installed?'var(--green-bg)':'var(--s1)')+';font-size:11px;color:'+(p.installed?'var(--green)':'var(--text3)')+';">'+(p.installed?'● ':'○ ')+thEsc(p.name)+(p.version?(' · '+thEsc(String(p.version).slice(0,24))):'')+'</div>').join('');
     const vms=r.vms||[];
-    vl.innerHTML=vms.length?vms.map(v=>'<div style="display:flex;align-items:center;gap:10px;padding:10px 14px;background:var(--s1);border:1px solid var(--border);border-radius:10px;"><span style="width:8px;height:8px;border-radius:50%;background:'+(v.state==='running'?'var(--green)':'var(--text3)')+';"></span><div style="font-size:13px;font-weight:600;">'+thEsc(v.name)+'</div><span style="font-size:10px;color:var(--text3);">'+thEsc(v.provider)+'</span><span style="margin-left:auto;font-size:10px;color:var(--text2);">'+thEsc(v.state)+'</span></div>').join(''):'<div style="color:var(--text3);font-size:12px;">No virtual machines discovered. Install VirtualBox / VMware / enable WSL to use isolated execution.</div>';
+    vl.innerHTML=vms.length?vms.map(v=>{
+      const running=/running/i.test(v.state||''),canCtl=v.provider==='virtualbox';
+      return '<div style="display:flex;align-items:center;gap:10px;padding:10px 14px;background:var(--s1);border:1px solid var(--border);border-radius:10px;">'
+        +'<span style="width:8px;height:8px;border-radius:50%;background:'+(running?'var(--green)':'var(--text3)')+';"></span>'
+        +'<div style="font-size:13px;font-weight:600;">'+thEsc(v.name)+'</div>'
+        +'<span style="font-size:10px;color:var(--text3);">'+thEsc(v.provider)+'</span>'
+        +'<span style="margin-left:auto;font-size:10px;color:var(--text2);margin-right:8px;">'+thEsc(v.state)+'</span>'
+        +(canCtl?(running?'<button class="th-btn danger" data-vmstop="'+thEsc(v.name)+'">Stop</button>':'<button class="th-btn primary" data-vmstart="'+thEsc(v.name)+'">Start</button>'):'')
+        +'</div>';
+    }).join(''):'<div style="color:var(--text3);font-size:12px;">No virtual machines discovered. Install VirtualBox / VMware / enable WSL to use isolated execution.</div>';
+    vl.querySelectorAll('button[data-vmstart]').forEach(b=>b.onclick=async()=>{b.disabled=true;b.textContent='Starting…';ss.textContent='Starting VM “'+b.dataset.vmstart+'”…';const r=await window.oai.vmStart(b.dataset.vmstart);ss.textContent=(r&&r.ok)?('Started “'+b.dataset.vmstart+'”'):('Start failed'+(r&&(r.error||r.stderr)?': '+(r.error||r.stderr):''));setTimeout(vmScan,2000);});
+    vl.querySelectorAll('button[data-vmstop]').forEach(b=>b.onclick=async()=>{b.disabled=true;b.textContent='Stopping…';const r=await window.oai.vmStop(b.dataset.vmstop);ss.textContent=(r&&r.ok)?('Stopped “'+b.dataset.vmstop+'”'):('Stop failed'+(r&&(r.error||r.stderr)?': '+(r.error||r.stderr):''));setTimeout(vmScan,2000);});
   }catch(e){ss.textContent='Error: '+e.message;}
+}
+
+// ── M24: chat tool-use — detect a named tool + action, then actually run it ──
+async function thChatToolIntent(txt){
+  if(!window.oai||!window.oai.toolhubSearch||!window.oai.toolhubRun)return null;
+  if(!/\b(use|run|launch|execute|start|scan|enumerate|recon|fingerprint|crack|fuzz|brute|dork|footprint)\b/i.test(txt))return null;
+  if(/\b(how|what|why|when|where|explain|tell me|difference|vs\.?|should i|can i|is it|meaning of)\b/i.test(txt))return null; // question → let the model answer
+  let hits;try{const r=await window.oai.toolhubSearch(txt,{limit:6});hits=(r&&r.results)||[];}catch(e){return null;}
+  const low=' '+txt.toLowerCase()+' ';
+  return hits.find(t=>low.includes(' '+String(t.name).toLowerCase()+' ')||low.includes(String(t.name).toLowerCase())||low.includes(' '+String(t.id).toLowerCase().replace(/-/g,' ')+' '))||null;
+}
+function thChatArgs(txt){const m=txt.match(/\b((?:https?:\/\/)?[a-z0-9][a-z0-9.-]*\.[a-z]{2,}(?:\/\S*)?|\d{1,3}(?:\.\d{1,3}){3})\b/i);return m?[m[1]]:[];}
+async function thChatRunTool(tool,txt,proj){
+  addMsg('ai','Using <b>'+esc(tool.name)+'</b>…');
+  const args=thChatArgs(txt); let out;
+  try{
+    const r=await window.oai.toolhubRun(tool.id||tool.name,args,{approved:true});
+    if(r&&r.status==='completed'){const so=(r.result&&r.result.stdout)||'(no output)';out='<b>'+esc(tool.name)+'</b> ran'+(args.length?(' on '+esc(args[0])):'')+':<br><br><pre style="white-space:pre-wrap;font-size:11px;color:var(--text2);background:var(--s1);border:1px solid var(--border);border-radius:8px;padding:10px;overflow:auto;max-height:340px;">'+esc(String(so).slice(0,4000))+'</pre>';}
+    else if(r&&r.status==='not-installed'){out='<b>'+esc(tool.name)+'</b> isn’t installed yet. Open the <b>Tools</b> tab, search “'+esc(tool.name)+'”, and click <b>Install</b> — then ask me to run it again.';}
+    else if(r&&r.status==='approval-required'){out='<b>'+esc(tool.name)+'</b> is '+esc(r.risk||'high')+'-risk'+((r.ops&&r.ops.length)?(' ('+esc(r.ops.join(', '))+')'):'')+', so it needs explicit approval'+(r.preferredBackend==='vm'?' and runs inside a VM':'')+'. Run it from the <b>Tools</b> tab where you can approve it.';}
+    else if(r&&r.status==='cannot-run'){out='I couldn’t run <b>'+esc(tool.name)+'</b> here: '+esc(r.reason||'')+'. '+esc(r.recommendation||'');}
+    else out='<b>'+esc(tool.name)+'</b>: '+esc((r&&(r.reason||r.error||r.status))||'could not run');
+  }catch(e){out='Error running '+esc(tool.name)+': '+esc(e.message);}
+  addMsg('ai',out);
+  if(proj){proj.messages.push({role:'assistant',content:out.replace(/<[^>]+>/g,'')});if(OAI)try{OAI.writeStore(DATA);}catch{}}
 }
 
 // ── Resources ──────────────────────────────────────────────────────
@@ -2337,6 +2373,11 @@ async function sendMsg(){
     }
     // If we have web content AND a model, continue to AI with context
     addMsg('ai',cmdRes.msg);
+  }
+
+  // ── Tool-use fast-path: actually RUN a tool the user names (not just explain) ──
+  if(!cmdRes||!cmdRes.handled){
+    try{ const toolHit=await thChatToolIntent(txt); if(toolHit){ await thChatRunTool(toolHit,txt,p); if(OAI)try{OAI.setTrayStatus('idle');}catch{} sending=false; return; } }catch(_){}
   }
 
   // ── Auto realtime web search (fixes outdated knowledge) ──────────

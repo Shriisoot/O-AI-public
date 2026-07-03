@@ -315,6 +315,7 @@ ipcMain.handle('toolhub-installed',  async () => { try { if (!oaiToolhub) return
 ipcMain.handle('toolhub-import',     async (_, { source }) => { try { if (!oaiToolhub) return { ok:false, error:'starting' }; return await oaiToolhub.import(source || {}); } catch (e) { return { ok:false, error:e.message }; } });
 ipcMain.handle('toolhub-install',    async (_, { imported, opts }) => { try { if (!oaiToolhub) return { ok:false, error:'starting' }; return await oaiToolhub.install(imported, opts || {}); } catch (e) { return { ok:false, error:e.message }; } });
 ipcMain.handle('toolhub-execute',    async (_, { tool, invocation, ctx }) => { try { if (!oaiToolhub) return { ok:false, error:'starting' }; return await oaiToolhub.execute(tool, invocation || {}, ctx || {}); } catch (e) { return { ok:false, error:e.message }; } });
+ipcMain.handle('toolhub-run',        async (_, { name, args, ctx }) => { try { if (!oaiToolhub) return { ok:false, status:'starting' }; return await oaiToolhub.runByName(name, args || [], ctx || {}); } catch (e) { return { ok:false, error:e.message }; } });
 ipcMain.handle('toolhub-uninstall',  async (_, { id }) => { try { if (!oaiToolhub) return { ok:false }; return oaiToolhub.uninstall(id); } catch (e) { return { ok:false, error:e.message }; } });
 ipcMain.handle('toolhub-favorite',   async (_, { id, on }) => { try { if (!oaiToolhub) return { ok:false }; return oaiToolhub.favorite(id, on); } catch (e) { return { ok:false, error:e.message }; } });
 ipcMain.handle('toolhub-update',     async (_, { id, opts }) => { try { if (!oaiToolhub) return { ok:false }; return await oaiToolhub.updateTool(id, opts || {}); } catch (e) { return { ok:false, error:e.message }; } });
@@ -329,7 +330,7 @@ ipcMain.handle('vm-detect',  async () => { try { if (!oaiToolhub) return { ok:fa
 ipcMain.handle('vm-list',    async () => { try { if (!oaiToolhub) return { ok:false }; return { ok:true, vms: oaiToolhub.vmList() }; } catch (e) { return { ok:false, error:e.message }; } });
 ipcMain.handle('vm-start',   async (_, { name }) => { try { if (!oaiToolhub) return { ok:false }; return await oaiToolhub.vmStart(name || 'oai-sandbox'); } catch (e) { return { ok:false, error:e.message }; } });
 ipcMain.handle('vm-stop',    async (_, { name }) => { try { if (!oaiToolhub) return { ok:false }; return await oaiToolhub.vmStop(name || 'oai-sandbox'); } catch (e) { return { ok:false, error:e.message }; } });
-ipcMain.handle('vm-status',  async (_, { name }) => { try { if (!oaiToolhub) return { ok:false }; return { ok:true, status: oaiToolhub.vmStatus(name || 'oai-sandbox') }; } catch (e) { return { ok:false, error:e.message }; } });
+ipcMain.handle('vm-status',  async (_, { name }) => { try { if (!oaiToolhub) return { ok:false }; return { ok:true, status: await oaiToolhub.vmStatus(name || 'oai-sandbox') }; } catch (e) { return { ok:false, error:e.message }; } });
 // MCP management
 ipcMain.handle('mcp-list',    async () => { try { if (!oaiToolhub) return { ok:false }; return { ok:true, servers: oaiToolhub.mcpList(), connections: oaiToolhub.mcpConnections() }; } catch (e) { return { ok:false, error:e.message }; } });
 ipcMain.handle('mcp-import',  async (_, { config }) => { try { if (!oaiToolhub) return { ok:false }; return await oaiToolhub.mcpImport(config || {}); } catch (e) { return { ok:false, error:e.message }; } });
@@ -1647,17 +1648,52 @@ function initTraining() {
 //    client/server; VM control (MockVM default, VirtualBox seam); Co-Work sessions;
 //    and a Knowledge Refresh pipeline (skills≠knowledge, refresh without retraining).
 //    Installed tools bridge into the M1 planner ToolRegistry so they work in chat. ──
-// Real VM-software probe: run a version/list command; ENOENT ⇒ not installed (honest).
+// Resolve a VM CLI to its real path — VirtualBox/VMware/etc. are usually NOT on PATH.
+function resolveVmBin(cmd) {
+  const P = process.env; const fs = require('fs'); const cand = [];
+  if (cmd === 'VBoxManage') { if (P.VBOX_MSI_INSTALL_PATH) cand.push(path.join(P.VBOX_MSI_INSTALL_PATH, 'VBoxManage.exe')); if (P.VBOX_INSTALL_PATH) cand.push(path.join(P.VBOX_INSTALL_PATH, 'VBoxManage.exe')); cand.push('C:\\Program Files\\Oracle\\VirtualBox\\VBoxManage.exe', 'C:\\Program Files\\Oracle\\VM VirtualBox\\VBoxManage.exe'); }
+  else if (cmd === 'vmrun') { cand.push('C:\\Program Files (x86)\\VMware\\VMware Workstation\\vmrun.exe', 'C:\\Program Files (x86)\\VMware\\VMware VIX\\vmrun.exe', 'C:\\Program Files\\VMware\\VMware Workstation\\vmrun.exe'); }
+  else if (cmd === 'qemu-system-x86_64') { cand.push('C:\\Program Files\\qemu\\qemu-system-x86_64.exe'); }
+  else if (cmd === 'docker') { cand.push('C:\\Program Files\\Docker\\Docker\\resources\\bin\\docker.exe'); }
+  else if (cmd === 'wsl') { cand.push(path.join(P.SystemRoot || 'C:\\Windows', 'System32', 'wsl.exe')); }
+  for (const c of cand) { try { if (fs.existsSync(c)) return c; } catch (_) {} }
+  return cmd; // fall back to PATH
+}
+// Real VM-software probe (resolves the binary first). ENOENT ⇒ not installed; a
+// command that exists but exits nonzero with output still counts as installed.
 function toolhubVmProbe(cmd, args) {
   return new Promise((resolve) => {
     try {
-      require('child_process').execFile(cmd, args || [], { timeout: 4000, windowsHide: true }, (err, stdout, stderr) => {
+      require('child_process').execFile(resolveVmBin(cmd), args || [], { timeout: 8000, windowsHide: true, maxBuffer: 8 * 1024 * 1024 }, (err, stdout) => {
         if (err && (err.code === 'ENOENT' || err.killed)) return resolve({ ok: false });
-        resolve({ ok: true, stdout: String(stdout || ''), stderr: String(stderr || '') });
+        const out = String(stdout || '');
+        resolve({ ok: !err || out.trim().length > 0, stdout: out });
       });
     } catch (_) { resolve({ ok: false }); }
   });
 }
+// Real VBoxManage seam for the VirtualBox provider (start/stop/status/exec).
+function toolhubVboxExec(cmd, args) {
+  return new Promise((resolve) => {
+    try {
+      require('child_process').execFile(resolveVmBin(cmd), args || [], { timeout: 30000, windowsHide: true, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => {
+        resolve({ ok: !err, exitCode: err && typeof err.code === 'number' ? err.code : (err ? 1 : 0), stdout: String(stdout || ''), stderr: String(stderr || (err && err.message) || '') });
+      });
+    } catch (e) { resolve({ ok: false, exitCode: -1, stderr: e.message }); }
+  });
+}
+// Real host process backend so tools + co-work actually EXECUTE (shell resolves
+// npm.cmd / PATH / builtins). Guarded by the runner's risk + approval gate.
+const toolhubProcessManager = {
+  exec: (command, args, opts = {}) => new Promise((resolve) => {
+    try {
+      const line = [command].concat(args || []).map(a => /\s/.test(String(a)) ? JSON.stringify(a) : a).join(' ');
+      require('child_process').exec(line, { timeout: opts.timeoutMs || 120000, windowsHide: true, cwd: opts.cwd, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => {
+        resolve({ ok: !err, exitCode: err && typeof err.code === 'number' ? err.code : (err ? 1 : 0), stdout: String(stdout || ''), stderr: String(stderr || (err && err.message) || '') });
+      });
+    } catch (e) { resolve({ ok: false, exitCode: -1, stderr: e.message }); }
+  }),
+};
 // Real install executor: clones the repo into oai-data/tools + installs deps. Runs
 // only per-step after approval (opts.execute). Fails gracefully if git/npm absent.
 function toolhubInstallExec(step, imported) {
@@ -1684,7 +1720,21 @@ function toolhubInstallExec(step, imported) {
       }
       if (step.name === 'npm-install') { cp.execFile('npm', ['install'], { cwd: dest, timeout: 240000, windowsHide: true }, (err) => resolve({ ok: !err })); return; }
       if (step.name === 'pip-install') { cp.execFile('pip', ['install', '-r', 'requirements.txt'], { cwd: dest, timeout: 240000, windowsHide: true }, () => resolve({ ok: true, detail: 'pip best-effort' })); return; }
-      resolve({ ok: true }); // detect/generate/derive/verify/register/create-update-channel are internal
+      if (step.name === 'register') {
+        // Detect a real entry point in the cloned repo so the tool is actually runnable
+        // (e.g. `python <dir>/sf.py`), and write it back onto the manifest by reference.
+        try {
+          let cmd = null, sargs = [];
+          const py = ['sf.py', 'main.py', 'cli.py', name + '.py', '__main__.py', 'run.py'];
+          const nd = ['index.js', 'cli.js', 'main.js', path.join('bin', 'cli.js')];
+          for (const f of py) { if (fs.existsSync(path.join(dest, f))) { cmd = 'python'; sargs = [path.join(dest, f)]; break; } }
+          if (!cmd) for (const f of nd) { if (fs.existsSync(path.join(dest, f))) { cmd = 'node'; sargs = [path.join(dest, f)]; break; } }
+          if (!cmd && fs.existsSync(path.join(dest, 'package.json'))) { cmd = 'npm'; sargs = ['start', '--prefix', dest]; }
+          if (cmd && imported && imported.manifest) imported.manifest.entryPoints = [{ id: 'default', command: cmd, args: sargs }];
+        } catch (_) {}
+        return resolve({ ok: true });
+      }
+      resolve({ ok: true }); // detect/generate/derive/verify/create-update-channel are internal
     } catch (e) { resolve({ ok: false, detail: e.message }); }
   });
 }
@@ -1696,17 +1746,30 @@ function initToolhub() {
     persist: { load: readStore, save: writeStore }, // installed tools survive restart (Bug #2/#4)
     load: readStore, save: writeStore,              // MCP server configs persist
     vmProbe: toolhubVmProbe,                         // real auto-detection of VirtualBox/VMware/Hyper-V/WSL/QEMU/Docker
+    vboxExec: toolhubVboxExec,                        // real VirtualBox control (start/stop/status) for the VM Manager
+    processManager: toolhubProcessManager,           // real host execution so tools + co-work actually run (risk+approval gated)
     installExec: toolhubInstallExec,                 // real download/build pipeline (git clone + deps), approval-gated
     mcpTransportFactory: (cfg) => (cfg && cfg.type === 'remote' && cfg.url) ? new oaiToolhubMod.HttpTransport({ url: cfg.url }) : null,
     coworkPlanner: { plan: async (goal, memory, last) => {
-      if (last && last.ok === false) return null;   // stop on unrecoverable failure
+      if (last) return null;                          // plan once; engine completes when the queue empties
+      // Prefer the loaded local model to decompose the goal into real shell commands.
+      try {
+        const e = await getEngine();
+        if (e && e.getStatus && e.getStatus().loaded) {
+          const prompt = 'You are an autonomous engineer on ' + process.platform + '. Break this goal into an ordered list of concrete shell commands to actually run. Goal: "' + goal + '". Reply with ONLY a JSON array of {"command":"...","desc":"..."} (1-8 items), no prose, no markdown.';
+          const r = await e.chat([{ role: 'user', content: prompt }], 500);
+          const txt = (r && (r.content || r.text)) || ''; const m = txt.match(/\[[\s\S]*\]/);
+          if (m) { const arr = JSON.parse(m[0]); if (Array.isArray(arr) && arr.length) { const steps = arr.slice(0, 8).filter(x => x && x.command).map((x, i) => ({ id: 's' + i, type: 'command', command: String(x.command), desc: x.desc || String(x.command) })); if (steps.length) { steps[steps.length - 1].done = true; return steps; } } }
+        }
+      } catch (_) {}
+      // Heuristic fallback when no model is loaded / parsing fails.
       const g = String(goal || '').toLowerCase(); const steps = [];
       if (/install|dependenc/.test(g)) steps.push({ id: 'deps', type: 'command', command: 'npm install', desc: 'Install dependencies' });
       if (/build|compile/.test(g)) steps.push({ id: 'build', type: 'command', command: 'npm run build', desc: 'Build the project' });
       if (/lint/.test(g)) steps.push({ id: 'lint', type: 'command', command: 'npm run lint', desc: 'Lint the code' });
       if (/test/.test(g)) steps.push({ id: 'test', type: 'command', command: 'npm test', desc: 'Run tests' });
-      if (!steps.length) steps.push({ id: 'ack', type: 'command', command: 'echo', args: [goal], desc: 'Acknowledge goal: ' + goal });
-      steps[steps.length - 1].done = true;           // last step ends the session
+      if (!steps.length) steps.push({ id: 'run', type: 'command', command: process.platform === 'win32' ? 'echo' : 'echo', args: [goal], desc: 'No model loaded — load a model in Model Manager for real task planning. Goal: ' + goal });
+      steps[steps.length - 1].done = true;
       return steps;
     } },
     // processManager: null → Mock + VM backends only (safest) for TOOL EXECUTION; install has its own guarded executor

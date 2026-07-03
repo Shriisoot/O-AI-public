@@ -42,8 +42,8 @@ function createToolHub(cfg = {}) {
 
   // VM + auto-detection of installed virtualization software
   const vm = new vmMod.VmProviderRegistry();
-  vm.register(new vmMod.MockVirtualMachineProvider(), { default: !cfg.vboxExec });
-  if (cfg.vboxExec) vm.register(new vmMod.VirtualBoxProvider({ exec: cfg.vboxExec }), { default: true });
+  vm.register(new vmMod.MockVirtualMachineProvider(), { default: true });                 // sandbox for the exec backend (sync status)
+  if (cfg.vboxExec) vm.register(new vmMod.VirtualBoxProvider({ exec: cfg.vboxExec }));      // real VMs for the VM Manager
   const vmDetector = new vmMod.VirtualizationDetector({ probe: cfg.vmProbe || null });
 
   // Guarded execution

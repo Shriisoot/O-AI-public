@@ -128,6 +128,11 @@ suite.run(async (s) => {
   const cw3 = new H.CoWorkEngine({ maxRetries: 2, planner: { plan: async () => (n === 0 ? [{ command: 'flaky', done: true }] : []) }, execute: async () => { n++; return n < 2 ? { ok: false, error: 'transient' } : { ok: true, done: true }; } });
   const s3 = await cw3.start('flaky'); const r3 = await cw3.run(s3.id);
   s.ok('co-work retries a failing step then succeeds', r3.status === 'completed');
+  // regression: a terminating/ack step must NOT loop (was: printed "acknowledge" ~50×)
+  let ackCalls = 0;
+  const cwAck = new H.CoWorkEngine({ planner: { plan: async () => { ackCalls++; return [{ id: 'ack', command: 'echo', args: ['hi'], done: true }]; } }, execute: async () => ({ ok: true }) });
+  const sa = await cwAck.start('do xyz'); const ra = await cwAck.run(sa.id);
+  s.ok('co-work terminates after a done step (no acknowledge loop)', ra.status === 'completed' && ra.completed === 1 && ackCalls === 1);
 
   // ═══ 11. Knowledge refresh (skills ≠ knowledge, attributable) ═══
   const know = svc.knowledge;
@@ -191,6 +196,15 @@ suite.run(async (s) => {
   s.ok('recently-used is tracked', hub2.recentlyUsed().some(t => t.id === 'black'));
   const un = hub2.uninstall('black');
   s.ok('uninstall removes + persists', un.ok && !hub2.registry.isInstalled('black') && !(pstore.installedTools || []).some(r => r.tool && r.tool.id === 'black'));
+
+  // ═══ 15b. runByName — the "use <tool>" chat entry point (M24 fix) ═══
+  const runHub = H.createToolHub({ installExec: async () => ({ ok: true }) });
+  s.eq('runByName rejects an unknown tool', (await runHub.runByName('totally-unknown-xyz')).status, 'unknown-tool');
+  s.eq('runByName reports a known-but-not-installed tool (offers install)', (await runHub.runByName('nmap')).status, 'not-installed');
+  const imR = await runHub.import({ type: 'github', url: 'https://github.com/psf/black', name: 'black' });
+  await runHub.install(imR, { execute: true });
+  const rr = await runHub.runByName('black', ['.']);
+  s.ok('runByName runs an INSTALLED tool through the guarded runner', rr.ok && rr.status === 'completed' && rr.tool.id === 'black');
 
   // ═══ 16. Tool updates with rollback (M23 Feature #6) ═══
   const upRec = { manifest: { name: 'black', version: '24.1.0' }, tool: { id: 'black' }, updateChannel: { type: 'git', source: 'x' } };

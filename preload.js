@@ -129,6 +129,7 @@ contextBridge.exposeInMainWorld('oai', {
   toolhubImport:     (source)      => ipcRenderer.invoke('toolhub-import', { source }),
   toolhubInstall:    (imported, opts) => ipcRenderer.invoke('toolhub-install', { imported, opts }),
   toolhubExecute:    (tool, invocation, ctx) => ipcRenderer.invoke('toolhub-execute', { tool, invocation, ctx }),
+  toolhubRun:        (name, args, ctx) => ipcRenderer.invoke('toolhub-run', { name, args, ctx }),
   toolhubUninstall:  (id)         => ipcRenderer.invoke('toolhub-uninstall', { id }),
   toolhubFavorite:   (id, on)     => ipcRenderer.invoke('toolhub-favorite', { id, on }),
   toolhubUpdate:     (id, opts)   => ipcRenderer.invoke('toolhub-update', { id, opts }),

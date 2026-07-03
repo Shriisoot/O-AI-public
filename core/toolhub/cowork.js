@@ -38,7 +38,9 @@ class CoWorkEngine {
     const s = this._sessions.get(id); if (!s) return { ok: false, error: 'unknown session' };
     if (s.status !== 'running') return this._snapshot(s);
     if (s.step >= this._maxSteps) { s.status = 'stopped'; s.reason = 'max steps reached'; return this._snapshot(s); }
-    if (!s.tasks.length) { const more = await this._plan(s, s.lastResult); if (more.length) s.tasks.push(...more); else { s.status = 'completed'; this._emit('cowork:done', { id }); return this._snapshot(s); } }
+    // Queue empty ⇒ the plan is done. We do NOT re-plan here (that would loop on a
+    // non-idempotent planner). Recovery re-planning happens only in the failure branch.
+    if (!s.tasks.length) { s.status = 'completed'; this._emit('cowork:done', { id }); return this._snapshot(s); }
     const task = s.tasks.shift(); s.step++;
     this._emit('cowork:step', { id, step: s.step, task: task.desc || task.type });
     let result, attempt = 0;
@@ -73,7 +75,7 @@ class CoWorkEngine {
   _log(a, m) { if (this._audit && this._audit.record) { try { this._audit.record({ action: a, meta: m }); } catch (_) {} } }
 }
 
-function normTask(t) { if (typeof t === 'string') return { type: 'command', command: t, desc: t }; return { id: t.id, type: t.type || 'command', command: t.command, args: t.args || [], desc: t.desc || t.command || t.type, tool: t.tool }; }
+function normTask(t) { if (typeof t === 'string') return { type: 'command', command: t, desc: t }; return { id: t.id, type: t.type || 'command', command: t.command, args: t.args || [], desc: t.desc || t.command || t.type, tool: t.tool, done: !!t.done, risk: t.risk, approved: t.approved }; }
 
 assertImplements(CoWorkEngine.prototype, ICoWorkEngine, 'CoWorkEngine');
 module.exports = { CoWorkEngine };

@@ -42,6 +42,18 @@ class ToolHubService {
     return this.runner.run(tool, invocation, ctx);
   }
 
+  /** Resolve a tool by name/id and RUN it — the entry point for "use <tool>" in chat. */
+  async runByName(name, args = [], ctx = {}) {
+    let tool = this.registry.get(name) || this.registry.list().find(t => String(t.name).toLowerCase() === String(name).toLowerCase());
+    if (!tool) { const res = await this.search(name, { limit: 1 }); const top = res && res[0]; tool = (top && (top._relevance == null || top._relevance >= 0.5)) ? top : null; } // avoid low-confidence fuzzy noise
+    if (!tool) return { ok: false, status: 'unknown-tool', error: 'no tool matches “' + name + '”' };
+    if (!this.registry.isInstalled(tool.id)) return { ok: false, status: 'not-installed', tool: { id: tool.id, name: tool.name, repo: tool.repo, risk: tool.riskHint } };
+    this.registry.markUsed(tool.id);
+    const ep = (tool.manifest && tool.manifest.entryPoints && tool.manifest.entryPoints[0]) || null;
+    const r = await this.runner.run(tool, { command: ep && ep.command, args: (args && args.length) ? args : (ep && ep.args) || [] }, ctx);
+    return { ok: r.status === 'completed', status: r.status, tool: { id: tool.id, name: tool.name }, result: r.result, risk: r.risk, ops: r.ops, reason: r.reason, message: r.message, preferredBackend: r.preferredBackend, recommendation: r.recommendation };
+  }
+
   // ── MCP ──
   async mcpConnect(name, transport, opts) { const g = this._gate('mcp:connect', { name }); if (!g.ok) return { ok: false, error: g.reason }; return this.mcp.connect(name, transport, opts); }
   async mcpCall(name, tool, args, ctx = {}) { const g = this._gate('mcp:connect', { name, tool }); if (!g.ok) return { ok: false, error: g.reason }; return this.mcp.call(name, tool, args); }
@@ -50,13 +62,14 @@ class ToolHubService {
   async mcpHealth(name) { return this.mcp ? this.mcp.health(name) : { ok: false }; }
   async mcpDisconnect(name) { return this.mcp ? this.mcp.disconnect(name) : { ok: false }; }
 
-  // ── VM ──
-  async vmStart(name, opts) { const g = this._gate('vm:control', { op: 'start', name }); if (!g.ok) return { ok: false, error: g.reason }; return this.vm.default().start(name, opts); }
-  async vmStop(name) { const g = this._gate('vm:control', { op: 'stop', name }); if (!g.ok) return { ok: false, error: g.reason }; return this.vm.default().stop(name); }
-  async vmSnapshot(name, snap) { const g = this._gate('vm:control', { op: 'snapshot', name }); if (!g.ok) return { ok: false, error: g.reason }; return this.vm.default().snapshot(name, snap); }
-  async vmRestore(name, snap) { const g = this._gate('vm:control', { op: 'restore', name }); if (!g.ok) return { ok: false, error: g.reason }; return this.vm.default().restore(name, snap); }
-  async vmExec(name, command, args, opts) { const g = this._gate('vm:control', { op: 'exec', name }); if (!g.ok) return { ok: false, error: g.reason }; return this.vm.default().exec(name, command, args, opts); }
-  vmStatus(name) { return this.vm ? this.vm.default().status(name) : null; }
+  // ── VM (real provider — VirtualBox — preferred for management) ──
+  _vmCtl() { return (this.vm && this.vm.get('virtualbox')) || (this.vm && this.vm.default()); }
+  async vmStart(name, opts) { const g = this._gate('vm:control', { op: 'start', name }); if (!g.ok) return { ok: false, error: g.reason }; return this._vmCtl().start(name, opts); }
+  async vmStop(name) { const g = this._gate('vm:control', { op: 'stop', name }); if (!g.ok) return { ok: false, error: g.reason }; return this._vmCtl().stop(name); }
+  async vmSnapshot(name, snap) { const g = this._gate('vm:control', { op: 'snapshot', name }); if (!g.ok) return { ok: false, error: g.reason }; return this._vmCtl().snapshot(name, snap); }
+  async vmRestore(name, snap) { const g = this._gate('vm:control', { op: 'restore', name }); if (!g.ok) return { ok: false, error: g.reason }; return this._vmCtl().restore(name, snap); }
+  async vmExec(name, command, args, opts) { const g = this._gate('vm:control', { op: 'exec', name }); if (!g.ok) return { ok: false, error: g.reason }; return this._vmCtl().exec(name, command, args, opts); }
+  async vmStatus(name) { return this.vm ? this._vmCtl().status(name) : null; }
   vmList() { return this.vm ? this.vm.list() : []; }
 
   // ── Co-Work ──
