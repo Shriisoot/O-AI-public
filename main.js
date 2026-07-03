@@ -139,6 +139,7 @@ const { E2EValidator, AcceptanceSuite } = require('./core/production/validation'
 const { CertificationManager, GoLiveManager } = require('./core/production/certification');
 const { ProductionReadinessService } = require('./core/production/production-service');
 const oaiTrainingMod = require('./core/training'); // M21: dataset intelligence + training pipeline
+const oaiToolhubMod = require('./core/toolhub'); // M22: tool ecosystem + MCP + VM + co-work + knowledge
 let oaiBus = null, oaiTools = null, oaiMemory = null, oaiPerms = null, oaiAudit = null, oaiRag = null; // initialized in startOaiBridge()
 let oaiAgentReg = null, oaiAgents = null; // M8: agent registry + orchestrator
 let oaiSources = null, oaiPlugins = null; // M9: RAG source registry ref + plugin manager
@@ -154,6 +155,7 @@ let oaiOps = null; // M18: operations service
 let oaiQa = null; // M19: QA service
 let oaiProd = null; // M20: production readiness service (capstone)
 let oaiTraining = null; // M21: dataset intelligence + training pipeline service
+let oaiToolhub = null; // M22: tool ecosystem service (library + MCP + VM + co-work + knowledge)
 
 // ── Crash prevention: never let an unexpected error take the whole app down ──
 process.on('uncaughtException', (err) => {
@@ -302,6 +304,15 @@ ipcMain.handle('save-session',       (_, e) => { const s=readStore(); s.savedSes
 ipcMain.handle('clear-session',      ()     => { const s=readStore(); s.savedSession=null; writeStore(s); return true; });
 ipcMain.handle('get-saved-session',  ()     => { const s=readStore(); return s.savedSession||null; });
 ipcMain.handle('restore-session',    (_, e) => auth.restoreSession(e));
+
+// ── M22: Tool Ecosystem IPC (renderer TOOLS panel). Read ops are open; import/
+//    install/execute run through the service's permission+governance+risk gating. ──
+ipcMain.handle('toolhub-search',     async (_, { query, opts }) => { try { if (!oaiToolhub) return { ok:false, error:'tool ecosystem still starting' }; return { ok:true, results: await oaiToolhub.search(query || '', opts || {}) }; } catch (e) { return { ok:false, error:e.message }; } });
+ipcMain.handle('toolhub-categories', async () => { try { if (!oaiToolhub) return { ok:false, error:'starting' }; return { ok:true, categories: oaiToolhub.categories(), stats: oaiToolhub.stats() }; } catch (e) { return { ok:false, error:e.message }; } });
+ipcMain.handle('toolhub-installed',  async () => { try { if (!oaiToolhub) return { ok:false }; return { ok:true, installed: oaiToolhub.installed() }; } catch (e) { return { ok:false, error:e.message }; } });
+ipcMain.handle('toolhub-import',     async (_, { source }) => { try { if (!oaiToolhub) return { ok:false, error:'starting' }; return await oaiToolhub.import(source || {}); } catch (e) { return { ok:false, error:e.message }; } });
+ipcMain.handle('toolhub-install',    async (_, { imported, opts }) => { try { if (!oaiToolhub) return { ok:false, error:'starting' }; return await oaiToolhub.install(imported, opts || {}); } catch (e) { return { ok:false, error:e.message }; } });
+ipcMain.handle('toolhub-execute',    async (_, { tool, invocation, ctx }) => { try { if (!oaiToolhub) return { ok:false, error:'starting' }; return await oaiToolhub.execute(tool, invocation || {}, ctx || {}); } catch (e) { return { ok:false, error:e.message }; } });
 
 // ── Activity tracker (init after DATA_DIR is ready) ───────────────
 let activityTracker = null;
@@ -1602,6 +1613,28 @@ function initTraining() {
   log('[training] ready — ' + oaiTraining.providers().length + ' training providers, ' + oaiTraining.capabilities().length + ' known capabilities, /api/v1 training.* (GPU ' + (hw.gpu && hw.gpu.present ? 'present' : 'absent — real training runs via exportable providers') + ')');
 }
 
+// ── M22: Tool Ecosystem init. The AI-OS layer — a hybrid tool registry (curated
+//    seed catalog + live discovery + community + installed) with capability search;
+//    a GUARDED execution pipeline (Permission→Governance→Risk→Policy→Backend, VM-
+//    preferred for high/critical, approval-gated — nothing arbitrary runs); MCP
+//    client/server; VM control (MockVM default, VirtualBox seam); Co-Work sessions;
+//    and a Knowledge Refresh pipeline (skills≠knowledge, refresh without retraining).
+//    Installed tools bridge into the M1 planner ToolRegistry so they work in chat. ──
+function initToolhub() {
+  if (oaiToolhub) return;
+  oaiToolhub = oaiToolhubMod.createToolHub({
+    audit: oaiAudit, bus: oaiBus, permission: oaiPerms, governance: oaiGov, // gate() consulted for every side-effect
+    github: true,          // live discovery opt-in (graceful without network; only on {live:true} searches)
+    // processManager: null → Mock + VM backends only (safest); real local exec is opt-in later
+    // vboxExec: null → MockVM default; wire VBoxManage via the M16 process seam where VirtualBox exists
+    // rag: null → local knowledge store (offline); wire M7 RAG later for shared retrieval
+  });
+  if (oaiApi) oaiToolhub.registerApi(oaiApi);
+  try { oaiToolhub.registry.bridgeToPlanner(oaiTools, oaiToolhub.runner); } catch (_) {} // installed tools → usable in chat
+  const st = oaiToolhub.stats();
+  log('[toolhub] ready — ' + st.tools + ' catalog tools / ' + oaiToolhub.categories().length + ' categories, guarded exec (perm+gov, VM-preferred), MCP+VM+co-work+knowledge, /api/v1 toolhub.*');
+}
+
 function startOaiBridge() {
   if (oaiBridge) return;
   // ── M1: initialize Core seams (once). Behavior-preserving wrappers. ──
@@ -1632,6 +1665,7 @@ function startOaiBridge() {
     initQa(); // M19: QA layer (test runner + quality gates + coverage + security + validation)
     initProduction(); // M20 (FINAL): production readiness + certification capstone over M1–M19
     initTraining(); // M21: dataset intelligence + training pipeline (orchestrator + providers + capability verifier)
+    initToolhub(); // M22: tool ecosystem (hybrid registry + guarded exec + MCP + VM + co-work + knowledge)
     initRag().catch(e => log('[rag] init failed: ' + e.message));
   }
   const setCors = (res) => {
@@ -2050,6 +2084,41 @@ function startOaiBridge() {
           if (oaiPerms.check('training:run', {}).decision === 'deny') return sendJson(res, 403, { ok:false, error:'permission denied: training:run' });
           if (url === '/training/verify') return sendJson(res, 200, { ok:true, verification: await oaiTraining.verify(d.model, d.prompt || '', d.opts || {}) });
           return sendJson(res, 200, Object.assign({ ok:true }, await oaiTraining.run(d.prompt || '', d.opts || {})));
+        } catch (err) { sendJson(res, 500, { ok:false, error: err.message }); }
+      });
+      return;
+    }
+
+    // M22: Tool Ecosystem. Read routes (search/discover/categories/installed/vm-list/
+    // mcp-connections) are low-risk; import/install/execute/vm-control/cowork are
+    // permission-gated (tool:install / tool:run / vm:control / cowork:run). Dangerous
+    // execution is additionally risk-classified + approval-gated inside the runner.
+    if (req.method === 'GET' && url === '/toolhub/categories') { sendJson(res, 200, oaiToolhub ? { ok:true, categories: oaiToolhub.categories(), stats: oaiToolhub.stats() } : { ok:false, error:'toolhub not initialized' }); return; }
+    if (req.method === 'GET' && url === '/toolhub/installed') { sendJson(res, 200, oaiToolhub ? { ok:true, installed: oaiToolhub.installed() } : { ok:false, error:'toolhub not initialized' }); return; }
+    if (req.method === 'GET' && url === '/vm/list') { sendJson(res, 200, oaiToolhub ? { ok:true, vms: oaiToolhub.vmList() } : { ok:false, error:'toolhub not initialized' }); return; }
+    if (req.method === 'GET' && url === '/mcp/connections') { sendJson(res, 200, oaiToolhub ? { ok:true, connections: oaiToolhub.mcpConnections(), tools: oaiToolhub.mcpTools() } : { ok:false, error:'toolhub not initialized' }); return; }
+    if (req.method === 'POST' && (url === '/toolhub/search' || url === '/toolhub/discover' || url === '/toolhub/import' || url === '/toolhub/install' || url === '/toolhub/execute'
+      || url === '/vm/start' || url === '/vm/stop' || url === '/vm/exec'
+      || url === '/cowork/start' || url === '/cowork/step' || url === '/cowork/status' || url === '/cowork/interrupt'
+      || url === '/knowledge/refresh' || url === '/knowledge/query')) {
+      let body = '';
+      req.on('data', c => { body += c; if (body.length > 2e6) req.destroy(); });
+      req.on('end', async () => {
+        try {
+          if (!oaiToolhub) return sendJson(res, 503, { ok:false, error:'toolhub not initialized' });
+          const d = JSON.parse(body || '{}');
+          const gate = (perm) => oaiPerms.check(perm, {}).decision !== 'deny';
+          if (url === '/toolhub/search') return sendJson(res, 200, { ok:true, results: await oaiToolhub.search(d.query || '', d.opts || {}) });
+          if (url === '/toolhub/discover') return sendJson(res, 200, { ok:true, found: await oaiToolhub.discover(d.query || '', d.opts || {}) });
+          if (url === '/knowledge/query') return sendJson(res, 200, { ok:true, ...(await oaiToolhub.knowledgeQuery(d.query || '', d.opts || {})) });
+          if (url === '/cowork/status') return sendJson(res, 200, { ok:true, status: oaiToolhub.coworkStatus(d.id) });
+          // high-risk from here — permission gated (runner adds risk + approval gating)
+          if (url === '/toolhub/import' || url === '/toolhub/install') { if (!gate('tool:install')) return sendJson(res, 403, { ok:false, error:'permission denied: tool:install' }); return sendJson(res, 200, url === '/toolhub/import' ? await oaiToolhub.import(d.source || {}, d.opts || {}) : await oaiToolhub.install(d.imported, d.opts || {})); }
+          if (url === '/toolhub/execute') { if (!gate('tool:run')) return sendJson(res, 403, { ok:false, error:'permission denied: tool:run' }); return sendJson(res, 200, await oaiToolhub.execute(d.tool, d.invocation || {}, d.ctx || {})); }
+          if (url.startsWith('/vm/')) { if (!gate('vm:control')) return sendJson(res, 403, { ok:false, error:'permission denied: vm:control' }); if (url === '/vm/start') return sendJson(res, 200, await oaiToolhub.vmStart(d.name || 'oai-sandbox', d.opts || {})); if (url === '/vm/stop') return sendJson(res, 200, await oaiToolhub.vmStop(d.name || 'oai-sandbox')); return sendJson(res, 200, await oaiToolhub.vmExec(d.name || 'oai-sandbox', d.command, d.args || [])); }
+          if (url.startsWith('/cowork/')) { if (!gate('cowork:run')) return sendJson(res, 403, { ok:false, error:'permission denied: cowork:run' }); if (url === '/cowork/start') return sendJson(res, 200, await oaiToolhub.coworkStart(d.goal || '', d.opts || {})); if (url === '/cowork/step') return sendJson(res, 200, await oaiToolhub.coworkStep(d.id)); return sendJson(res, 200, oaiToolhub.coworkInterrupt(d.id)); }
+          if (url === '/knowledge/refresh') { if (!gate('knowledge:refresh')) return sendJson(res, 403, { ok:false, error:'permission denied: knowledge:refresh' }); return sendJson(res, 200, await oaiToolhub.knowledgeRefresh(d.opts || {})); }
+          return sendJson(res, 404, { ok:false, error:'unknown toolhub route' });
         } catch (err) { sendJson(res, 500, { ok:false, error: err.message }); }
       });
       return;

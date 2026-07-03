@@ -122,6 +122,13 @@ contextBridge.exposeInMainWorld('oai', {
   aiTeachTest:   (o)  =>ipcRenderer.invoke('ai-teach-test',o),
   showNotification:(t,b)=>ipcRenderer.send('show-notification',{title:t,body:b}),
   openExternal:     url =>ipcRenderer.send('open-external',url),
+  // Tool Ecosystem (M22)
+  toolhubSearch:     (query, opts) => ipcRenderer.invoke('toolhub-search', { query, opts }),
+  toolhubCategories: ()            => ipcRenderer.invoke('toolhub-categories'),
+  toolhubInstalled:  ()            => ipcRenderer.invoke('toolhub-installed'),
+  toolhubImport:     (source)      => ipcRenderer.invoke('toolhub-import', { source }),
+  toolhubInstall:    (imported, opts) => ipcRenderer.invoke('toolhub-install', { imported, opts }),
+  toolhubExecute:    (tool, invocation, ctx) => ipcRenderer.invoke('toolhub-execute', { tool, invocation, ctx }),
   // Desktop pet (floating overlay window)
   setPetMood:     (mood, ms) => ipcRenderer.send('pet-mood',      { mood, ms }),
   petSay:         (text, ms) => ipcRenderer.send('pet-say',       { text, ms }),
