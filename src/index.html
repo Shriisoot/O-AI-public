@@ -763,9 +763,17 @@ button, .ni, .ibtn, .sbtn, .btn, .pi, .tb-dot,
         </div>
         <button id="install-engine-btn" style="display:none;padding:8px 16px;background:var(--bright);color:#000;border:none;border-radius:7px;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap">Install AI Engine</button>
       </div>
+      <div style="background:linear-gradient(180deg,var(--s2),var(--s1));border:1px solid var(--border2);border-radius:10px;padding:13px 16px;margin-bottom:2px;">
+        <div style="font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--text3);margin-bottom:9px;">Which model should I load?</div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px 18px;font-size:12px;color:var(--text2);line-height:1.5;">
+          <div><span style="color:#f59e0b;">🤖 Everyday + Agent</span> → <strong style="color:var(--text);">O&#8209;AI Core 3B</strong> <span style="color:var(--text3);">(best all-rounder)</span></div>
+          <div><span style="color:#60a5fa;">‹‹ Coding / O&#8209;Code</span> → <strong style="color:var(--text);">O&#8209;AI Coder 3B</strong></div>
+          <div><span style="color:var(--text2);">🪶 Only 4&#8209;8 GB RAM</span> → <strong style="color:var(--text);">O&#8209;AI Lite 1.5B</strong></div>
+        </div>
+      </div>
       <div id="model-list" style="display:flex;flex-direction:column;gap:10px;"></div>
       <div style="background:var(--s1);border:1px solid var(--border);border-radius:9px;padding:12px 16px;font-size:12px;color:var(--text2);line-height:1.6;">
-        <strong style="color:var(--text);">100% Built-in</strong> — O&#8209;AI downloads and runs models directly. No Ollama. No terminal. Just click Download then Load.
+        <strong style="color:var(--text);">100% Built-in</strong> — O&#8209;AI downloads and runs models directly. No Ollama. No terminal. Just click Download then Load. One model loads at a time — switch anytime.
       </div>
     </div>
 
@@ -2285,12 +2293,12 @@ ${actCtx}
 function localReply(txt,webCtx){
   if(webCtx)return`I've loaded the page at <strong>${esc(webCtx.url)}</strong>. Here's what I found:\n\n${webCtx.text.substring(0,800)}\u2026\n\n<em>Load a model in Model Manager for deeper AI analysis of this content.</em>`;
   const l=txt.toLowerCase();
-  if(/^(hi|hello|hey|howdy)/.test(l))return'Hey! I\'m O\u2011AI. I\'m in demo mode right now (no AI model loaded). Head to <strong>Model Manager</strong> to download O-AI Swift 3B \u2014 it\'s the recommended starting model (2 GB, very fast). Or try: "Visit youtube.com", "Open Chrome", or attach a file!';
-  if(/model|download|load/.test(l))return'Go to <strong>Model Manager</strong> \u2192 Download <em>O-AI Swift 3B</em> (2 GB, recommended) \u2192 click <strong>Load</strong>. No external tools or internet account needed. Fully local.';
+  if(/^(hi|hello|hey|howdy)/.test(l))return'Hey! I\'m O\u2011AI. I\'m in demo mode right now (no AI model loaded). Head to <strong>Model Manager</strong> to download O-AI Core 3B \u2014 the recommended all-rounder (2 GB, great for chat & agent). Or try: "Visit youtube.com", "Open Chrome", or attach a file!';
+  if(/model|download|load/.test(l))return'Go to <strong>Model Manager</strong> \u2192 Download <em>O-AI Core 3B</em> (2 GB, recommended) \u2014 or <em>O-AI Coder 3B</em> for coding \u2192 click <strong>Load</strong>. No external tools or internet account needed. Fully local.';
   if(/token/.test(l))return SESSION?.isAdmin?'You have <strong>infinite tokens (\u221e)</strong> as Admin.':'You have <strong>'+fmtTok(SESSION?.tokens||0)+' tokens</strong>.';
   const n=txt.match(/[\d\s\+\-\*\/\.\(\)]+/);
   if(n){try{const r=new Function('return '+n[0])();return'= <strong>'+r+'</strong>';}catch{}}
-  return'I\'m in demo mode \u2014 no AI model loaded. Go to <strong>Model Manager</strong>, download O-AI Swift 3B, click Load. Or try: <em>"Visit wikipedia.org"</em>, <em>"Open Spotify"</em>, or attach a file with the paperclip.';
+  return'I\'m in demo mode \u2014 no AI model loaded. Go to <strong>Model Manager</strong>, download O-AI Core 3B, click Load. Or try: <em>"Visit wikipedia.org"</em>, <em>"Open Spotify"</em>, or attach a file with the paperclip.';
 }
 
 // ── Voice mode (fix: works in Electron with permissions granted) ───
@@ -2526,12 +2534,14 @@ function renderModels(){
     const badge=isLoaded?'<div class="mbadge on">LOADED</div>':isInst?'<div class="mbadge rdy">READY</div>':'<div class="mbadge">AVAIL</div>';
     const rec=m.rec?'<span style="font-size:9px;margin-left:5px;padding:1px 6px;background:var(--green-bg);border:1px solid var(--green-border);border-radius:10px;color:var(--green);">\u2605 Rec.</span>':'';
     const agentRec=m.agentRec?'<span style="font-size:9px;margin-left:5px;padding:1px 6px;background:rgba(245,158,11,.12);border:1px solid rgba(245,158,11,.4);border-radius:10px;color:#f59e0b;">\ud83e\udd16 Best as Agent</span>':'';
+    const codeRec=m.codeRec?'<span style="font-size:9px;margin-left:5px;padding:1px 6px;background:rgba(96,165,250,.12);border:1px solid rgba(96,165,250,.4);border-radius:10px;color:#60a5fa;">\u2039\u2039 Best for Code</span>':'';
+    const lowSpec=m.lowSpec?'<span style="font-size:9px;margin-left:5px;padding:1px 6px;background:var(--dim);border:1px solid var(--border2);border-radius:10px;color:var(--text2);">\ud83e\udeb6 Low-spec (4GB)</span>':'';
     let btn;
     if(isLoaded)btn='<button class="mdl-btn inst" disabled>Loaded \u2713</button><button class="mdl-btn" data-unloadfn="'+m.fn+'" style="margin-left:4px;color:var(--red-c);border-color:var(--red-border);">Unload</button>';
     else if(isInst&&!isDl)btn=`<button class="mdl-btn load" data-lid="${m.id}" data-lfn="${m.fn}">Load</button><button class="mdl-btn" data-delfn="${m.fn}" style="margin-left:4px;color:var(--red-c);border-color:var(--red-border);">Del</button>`;
     else if(isDl)btn=`<div style="text-align:right;min-width:90px"><div style="font-size:10px;color:var(--text2);margin-bottom:3px;">${pct}%</div><div style="width:90px;height:3px;background:var(--dim);border-radius:2px;overflow:hidden;"><div style="width:${pct}%;height:100%;background:var(--accent);transition:width .3s;"></div></div><button class="mdl-btn" data-cancelid="${m.id}" style="margin-top:4px;font-size:10px;padding:2px 8px;">Cancel</button></div>`;
     else btn=`<button class="mdl-btn" data-dlid="${m.id}" data-dlurl="${m.url}" data-dlfn="${m.fn}">Download</button>`;
-    return`<div class="model-row">${badge}<div class="minfo"><div class="mname">${esc(m.name)}${rec}${agentRec}</div><div class="mmeta">${esc(m.fam)} \u00b7 ${m.sz} \u00b7 ${m.ram} GB RAM</div></div><div class="mstats"><div class="mstat"><div class="mstat-v">${m.spd}</div><div class="mstat-l">Speed</div></div><div class="mstat"><div class="mstat-v">${m.q}</div><div class="mstat-l">Quality</div></div><div class="mstat"><div class="mstat-v">${m.sz.replace(' GB','G')}</div><div class="mstat-l">Size</div></div></div>${btn}</div>`;
+    return`<div class="model-row">${badge}<div class="minfo"><div class="mname">${esc(m.name)}${rec}${agentRec}${codeRec}${lowSpec}</div><div class="mmeta">${esc(m.fam)} \u00b7 ${m.sz} \u00b7 ${m.ram} GB RAM</div></div><div class="mstats"><div class="mstat"><div class="mstat-v">${m.spd}</div><div class="mstat-l">Speed</div></div><div class="mstat"><div class="mstat-v">${m.q}</div><div class="mstat-l">Quality</div></div><div class="mstat"><div class="mstat-v">${m.sz.replace(' GB','G')}</div><div class="mstat-l">Size</div></div></div>${btn}</div>`;
   }).join('');
   list.querySelectorAll('[data-dlid]').forEach(b=>b.addEventListener('click',async()=>{const{dlid,dlurl,dlfn}=b.dataset;dlMap[dlid]={pct:0};renderModels();if(!OAI){notify('OAI not available');return;}try{const r=await OAI.downloadModel({modelId:dlid,url:dlurl,filename:dlfn});if(r?.ok){delete dlMap[dlid];const l=await OAI.getInstalledModels();instFiles=l||[];renderModels();notify(dlfn.replace('.gguf','')+' downloaded! Click Load.','var(--green)');}else if(r?.error!=='cancelled'){delete dlMap[dlid];renderModels();notify('Download failed: '+(r?.error||'unknown'));}}catch(e){delete dlMap[dlid];renderModels();notify('Error: '+e.message);}}));
   list.querySelectorAll('[data-cancelid]').forEach(b=>b.addEventListener('click',()=>{if(OAI)try{OAI.cancelDownload({modelId:b.dataset.cancelid});}catch{}delete dlMap[b.dataset.cancelid];renderModels();notify('Cancelled');}));
@@ -2544,8 +2554,8 @@ function renderModels(){
       if(r?.ok){modelLoaded=true;DATA.loadedModelPath=inst.path;try{await OAI.writeStore(DATA);}catch{}updateModelStat();notify(fn.replace('.gguf','')+' ready!','var(--green)');}
       else if(r&&/not enough free memory/i.test(r.error||'')){
         notify(r.error,'var(--red-c)');
-        var swift=instFiles.find(function(f){return f.filename==='Llama-3.2-3B-Instruct-Q4_K_M.gguf';});
-        agentLog&&agentLog((swift?'O-AI Swift 3B is already downloaded and only needs ~3GB free — try loading that instead.':'O-AI Swift 3B (2GB, recommended) needs much less RAM — download it from Model Manager.'),'warn');
+        var lite=instFiles.find(function(f){return f.filename==='Qwen2.5-1.5B-Instruct-Q4_K_M.gguf';});
+        agentLog&&agentLog((lite?'O-AI Lite 1.5B is already downloaded and only needs ~1.5GB free — try loading that instead.':'O-AI Lite 1.5B (1.1GB) needs far less RAM — download it from Model Manager for low-spec machines.'),'warn');
       }
       else notify('Load failed: '+(r?.error||'unknown'));
     }catch(e){notify('Error: '+e.message);}
