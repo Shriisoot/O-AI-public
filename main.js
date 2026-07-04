@@ -4048,7 +4048,8 @@ ipcMain.handle('desktop-screenshot', async (_, opts) => {
 // ── M24: Agent cursor overlay (opt-in). A tiny, click-through, always-on-top window
 //    showing a glowing pointer at the agent's action point so you can SEE what it does.
 //    Off by default — set store.agentCursor = true (Settings toggle) to enable. ──
-function agentCursorEnabled() { try { const s = readStore(); return !!(s && s.agentCursor); } catch (_) { return false; } }
+let _agentCursorOn = null; // cached — avoids a store file-read on every mouse move
+function agentCursorEnabled() { if (_agentCursorOn === null) { try { const s = readStore(); _agentCursorOn = !!(s && s.agentCursor); } catch (_) { _agentCursorOn = false; } } return _agentCursorOn; }
 function ensureAgentCursor() {
   if (!agentCursorEnabled()) return null;
   if (agentCursorWindow && !agentCursorWindow.isDestroyed()) return agentCursorWindow;
@@ -4070,7 +4071,7 @@ function moveAgentCursor(x, y, action) {
   } catch (_) {}
 }
 ipcMain.handle('agent-cursor-toggle', (_, { on }) => {
-  try { const s = readStore() || {}; s.agentCursor = !!on; writeStore(s);
+  try { const s = readStore() || {}; s.agentCursor = !!on; writeStore(s); _agentCursorOn = !!on;
     if (!on && agentCursorWindow && !agentCursorWindow.isDestroyed()) { agentCursorWindow.close(); agentCursorWindow = null; }
     return { ok: true, on: !!on };
   } catch (e) { return { ok: false, error: e.message }; }

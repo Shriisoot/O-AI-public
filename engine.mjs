@@ -107,32 +107,52 @@ async function chatInner(messages, maxTokens) {
   const lastUser   = history[lastUserIdx];
   const priorTurns = history.slice(0, lastUserIdx);
 
-  // Convert prior turns to node-llama-cpp v3 chat-history format so the model
-  // actually remembers what was said before. Without this, every turn looks like
-  // a fresh conversation — the model never sees its own previous responses.
-  const chatHistory = [];
-  for (const m of priorTurns) {
-    if (m.role === 'user')      chatHistory.push({ type: 'user',  text: m.content });
-    else if (m.role === 'assistant') chatHistory.push({ type: 'model', response: [m.content] });
-  }
-
   let ctx = null;
   try {
     const { LlamaChatSession } = await import('node-llama-cpp');
 
     // Create context — retries with smaller sizes if it fails
     ctx = await createCtxWithRetry();
-    const seq  = ctx.getSequence();
-    const sess = new LlamaChatSession({ contextSequence: seq, systemPrompt: sys });
 
-    // Replay prior conversation turns before the current prompt
-    if (chatHistory.length > 0) {
-      try { await sess.setChatHistory(chatHistory); } catch (_) {}
+    // ── Context-fit guard (prevents big-prompt crashes) ──────────────────────
+    // A prompt + history larger than the model's ACTUAL context window can HARD-
+    // CRASH node-llama-cpp natively (uncatchable) — which looks like the app just
+    // closing. So we bound system + history + prompt to the real context size
+    // before prompting. ~2.5 chars/token is a conservative estimate (code/CJK are
+    // token-dense), so we stay safely under even for non-English input.
+    const actualCtx = ctx.contextSize || _ctxSize || 4096;
+    const outTok = Math.min(maxTokens || 768, Math.max(128, Math.floor(actualCtx * 0.45)));
+    const CPT = 2.5;
+    const budget = Math.max(400, Math.floor((actualCtx - outTok - 96) * CPT));
+    const sysFit = String(sys || '').slice(0, Math.min(2500, Math.floor(budget * 0.25)));
+    let left = budget - sysFit.length;
+    const histBudget = Math.floor(budget * 0.4);
+    let hUsed = 0; const keptTurns = [];
+    for (let i = priorTurns.length - 1; i >= 0; i--) {
+      const c = String(priorTurns[i].content || ''); if (hUsed + c.length > histBudget) break;
+      hUsed += c.length; keptTurns.unshift(priorTurns[i]);
+    }
+    left -= hUsed;
+    let promptText = String(lastUser.content || '');
+    const pMax = Math.max(200, left);
+    if (promptText.length > pMax) {
+      const h = Math.floor(pMax * 0.72), t = Math.max(0, pMax - h - 60);
+      promptText = promptText.slice(0, h) + '\n\n…[trimmed ' + (promptText.length - pMax) + ' characters to fit the model context]…\n\n' + promptText.slice(promptText.length - t);
+    }
+    // node-llama-cpp v3 chat-history format so the model remembers prior turns.
+    const chatHistory = [];
+    for (const m of keptTurns) {
+      if (m.role === 'user')      chatHistory.push({ type: 'user',  text: String(m.content || '') });
+      else if (m.role === 'assistant') chatHistory.push({ type: 'model', response: [String(m.content || '')] });
     }
 
+    const seq  = ctx.getSequence();
+    const sess = new LlamaChatSession({ contextSequence: seq, systemPrompt: sysFit });
+    if (chatHistory.length > 0) { try { await sess.setChatHistory(chatHistory); } catch (_) {} }
+
     let response = '';
-    await sess.prompt(lastUser.content, {
-      maxTokens: maxTokens || 768,
+    await sess.prompt(promptText, {
+      maxTokens: outTok,
       onTextChunk: chunk => { response += chunk; },
     });
 
