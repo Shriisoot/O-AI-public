@@ -1258,6 +1258,7 @@ button, .ni, .ibtn, .sbtn, .btn, .pi, .tb-dot,
           <div class="srow"><div class="sinfo"><div class="sname">Auto-speak responses</div><div class="sdesc">O-AI speaks every reply aloud</div></div><div class="tog on" id="tog-speak"></div></div>
           <div class="srow"><div class="sinfo"><div class="sname">Neural voice (Kokoro)</div><div class="sdesc">Natural offline TTS. Loads on first use (~90 MB, one-time); uses the system voice while it loads. Needs: npm install kokoro-js</div></div><div class="tog on" id="tog-kokoro"></div></div>
           <div class="srow"><div class="sinfo"><div class="sname">Kokoro voice</div><div class="sdesc">Which neural voice O-AI speaks with</div></div><select id="kokoro-voice-sel" style="background:var(--s2);border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:12px;padding:6px 10px;"><option value="af_heart">Heart · US female</option><option value="af_bella">Bella · US female</option><option value="am_michael">Michael · US male</option><option value="am_adam">Adam · US male</option><option value="bf_emma">Emma · UK female</option><option value="bm_george">George · UK male</option><option value="bm_lewis">Lewis · UK male</option></select></div>
+          <div id="kokoro-status-line" style="padding:2px 0 6px;font-size:11px;color:var(--text3);"></div>
           <div class="srow"><div class="sinfo"><div class="sname">Speech rate</div></div><div class="slider-wrap"><input type="range" id="sl-spd" min="50" max="200" value="100"/><div class="sval" id="sv-spd">100</div></div></div>
           <div class="srow"><div class="sinfo"><div class="sname">Language</div><div class="sdesc">O-AI will speak &amp; understand this language</div></div><select class="sselect" id="lang-sel"><option value="">Auto-detect</option><option value="english">English</option><option value="hindi">Hindi (हिंदी)</option><option value="marathi">Marathi (मराठी)</option><option value="hinglish">Hinglish (Hindi + English)</option></select></div>
         </div>
@@ -2637,7 +2638,16 @@ function stopVoice(){
 var _kokoroAudio=null, _kokoroReady=false, _kokoroPreloading=false;
 function _useKokoro(){ return DATA.ttsKokoro!==false && window.OAI && OAI.kokoroSpeak; }
 function _cleanForTTS(txt){ return String(txt||'').replace(/```[\s\S]*?```/g,'. (code shown on screen). ').replace(/`([^`]+)`/g,'$1').replace(/https?:\/\/\S+/g,'the link').replace(/[*_#~>|]/g,'').replace(/\n{2,}/g,'. ').replace(/\s+/g,' ').trim().substring(0,1200); }
-function _kokoroWarm(){ if(_kokoroReady||_kokoroPreloading||!(window.OAI&&OAI.kokoroPreload))return; _kokoroPreloading=true; OAI.kokoroPreload().then(function(r){ _kokoroReady=!!(r&&r.ok); _kokoroPreloading=false; if(_kokoroReady){try{notify('Neural voice (Kokoro) ready.');}catch(_){}} }).catch(function(){ _kokoroPreloading=false; }); }
+function _setKokoroStatus(t,color){ var el=document.getElementById('kokoro-status-line'); if(el){ el.textContent=t; el.style.color=color||'var(--text3)'; } }
+function _kokoroWarm(announce){
+  if(_kokoroReady||_kokoroPreloading||!(window.OAI&&OAI.kokoroPreload))return;
+  _kokoroPreloading=true; _setKokoroStatus('Loading Kokoro neural voice… (first time downloads ~90 MB, then offline)','var(--gold)');
+  OAI.kokoroPreload().then(function(r){
+    _kokoroPreloading=false; _kokoroReady=!!(r&&r.ok);
+    if(_kokoroReady){ _setKokoroStatus('✓ Kokoro neural voice ready.','var(--green)'); if(announce){try{notify('Neural voice (Kokoro) ready.');}catch(_){}} }
+    else { var err=(r&&r.error)||'failed to load'; var hint=/install|module|find|cannot|resolve/i.test(err)?'  →  run "npm install kokoro-js" in the app folder, then restart':''; _setKokoroStatus('Kokoro unavailable: '+err+hint,'var(--red-c)'); if(announce){try{notify('Kokoro voice unavailable: '+err,'var(--red-c)');}catch(_){}} }
+  }).catch(function(e){ _kokoroPreloading=false; _setKokoroStatus('Kokoro error: '+((e&&e.message)||e),'var(--red-c)'); });
+}
 function stopKokoro(){ if(_kokoroAudio){ try{_kokoroAudio.pause();}catch(_){} _kokoroAudio=null; } }
 async function _kokoroSpeak(txt){
   var clean=_cleanForTTS(txt); if(!clean){ if(typeof onSpeakDone==='function')onSpeakDone(); return; }
@@ -2654,7 +2664,7 @@ async function _kokoroSpeak(txt){
       a.play().catch(function(){ _kokoroAudio=null; _speakBrowser(txt); });
       return;
     }
-    if(r&&r.error)_kokoroReady=false; // model unavailable → fall back + re-warm next time
+    if(r&&r.error){ _kokoroReady=false; _setKokoroStatus('Kokoro: '+r.error,'var(--red-c)'); if(!window._kokErrShown){ window._kokErrShown=true; try{notify('Kokoro voice error — using system voice. '+r.error,'var(--gold)');}catch(_){} } }
   }catch(e){}
   _speakBrowser(txt);
 }
@@ -3118,7 +3128,7 @@ function initSettings(){
       _kTog.classList.toggle('on');
       DATA.ttsKokoro=_kTog.classList.contains('on');
       if(OAI)try{OAI.writeStore(DATA);}catch(_){}
-      if(DATA.ttsKokoro){ if(typeof _kokoroWarm==='function')_kokoroWarm(); notify('Neural voice on — loading Kokoro on first use.'); }
+      if(DATA.ttsKokoro){ if(typeof _kokoroWarm==='function')_kokoroWarm(true); notify('Neural voice on — loading Kokoro…'); }
       else { if(typeof stopKokoro==='function')stopKokoro(); notify('Neural voice off — using the system voice.'); }
     });
   }
@@ -3127,9 +3137,15 @@ function initSettings(){
     if(DATA.kokoroVoice)_kSel.value=DATA.kokoroVoice;
     _kSel.addEventListener('change',function(){
       DATA.kokoroVoice=_kSel.value; if(OAI)try{OAI.writeStore(DATA);}catch(_){}
-      if(typeof speak==='function'){ try{ speak('This is my '+_kSel.options[_kSel.selectedIndex].text.split('·')[0].trim()+' voice.'); }catch(_){} }
+      var _kvl=_kSel.options[_kSel.selectedIndex].text.split('·')[0].trim();
+      // Force the Kokoro path for the preview so you actually hear Kokoro (or get the real error).
+      if(DATA.ttsKokoro!==false && typeof _kokoroSpeak==='function'){ _kokoroWarm(false); _kokoroSpeak('This is my '+_kvl+' voice.'); }
+      else if(typeof speak==='function'){ try{ speak('This is my '+_kvl+' voice.'); }catch(_){} }
     });
   }
+  // Preload Kokoro in the background at startup when enabled, so it's ready by the
+  // time O-AI first speaks (and any "not installed / download" error shows up early).
+  try{ if(DATA.ttsKokoro!==false && typeof _kokoroWarm==='function') setTimeout(function(){ _kokoroWarm(false); }, 4000); }catch(_){}
 
   // ── Memory panel ───────────────────────────────────────────────────
   function renderMemory(){
@@ -7028,17 +7044,30 @@ function concatChunks(chunks){
 function rmsOf(buf){ var s=0; for(var i=0;i<buf.length;i++) s+=buf[i]*buf[i]; return Math.sqrt(s/buf.length); }
 function peakOf(buf){ var p=0; for(var i=0;i<buf.length;i++){ var a=buf[i]<0?-buf[i]:buf[i]; if(a>p)p=a; } return p; }
 
+function _resampleTo16k(buf, srcRate){
+  if(!srcRate || srcRate===16000 || !buf || !buf.length) return buf;
+  var ratio=16000/srcRate, outLen=Math.max(1,Math.round(buf.length*ratio)), out=new Float32Array(outLen);
+  for(var i=0;i<outLen;i++){ var idx=i/ratio, i0=Math.floor(idx), i1=Math.min(i0+1,buf.length-1), f=idx-i0; out[i]=buf[i0]*(1-f)+buf[i1]*f; }
+  return out;
+}
 async function startAudioPipeline(){
   if(AudioPipe.ctx) return true;
   try{
-    AudioPipe.stream = await navigator.mediaDevices.getUserMedia({audio:{channelCount:1}});
+    // Use the mic the user picked in Settings; fall back to the default if that
+    // device is gone/unavailable (the old code always used the default → if the
+    // real mic wasn't default, it captured silence = "mic not working").
+    var _ac={ channelCount:1, echoCancellation:true, noiseSuppression:true };
+    if(DATA && DATA.micDeviceId) _ac.deviceId={ exact: DATA.micDeviceId };
+    try{ AudioPipe.stream = await navigator.mediaDevices.getUserMedia({audio:_ac}); }
+    catch(eDev){ if(_ac.deviceId){ AudioPipe.stream = await navigator.mediaDevices.getUserMedia({audio:{channelCount:1}}); } else { throw eDev; } }
   }catch(e){
-    notify('Microphone access denied. Allow it in Windows Settings → Privacy → Microphone.','var(--red-c)');
+    notify('Microphone access denied. Allow it in Windows Settings → Privacy → Microphone (and for O-AI).','var(--red-c)');
     return false;
   }
   try{
     var Ctx = window.AudioContext || window.webkitAudioContext;
     AudioPipe.ctx = new Ctx({sampleRate:16000});
+    AudioPipe.sampleRate = AudioPipe.ctx.sampleRate || 16000; // actual rate (may differ from requested)
     AudioPipe.source = AudioPipe.ctx.createMediaStreamSource(AudioPipe.stream);
     AudioPipe.processor = AudioPipe.ctx.createScriptProcessor(4096,1,1);
     AudioPipe.gain = AudioPipe.ctx.createGain(); AudioPipe.gain.gain.value = 0; // never play mic audio back out
@@ -7069,7 +7098,7 @@ async function checkWakeWord(samples){
   if(AudioPipe.wakeBusy||!OAI||!OAI.transcribeAudio) return;
   AudioPipe.wakeBusy=true;
   try{
-    var r=await OAI.transcribeAudio({samples:samples,sampleRate:16000});
+    var r=await OAI.transcribeAudio({samples:_resampleTo16k(samples, AudioPipe.sampleRate),sampleRate:16000});
     if(r&&r.ok&&r.text){
       var variants=wakeVariants(DATA.wakeWord||'O-AI');
       var t=r.text.toLowerCase().replace(/[^a-z0-9 ]/g,' ').replace(/\s+/g,' ').trim();
@@ -7131,14 +7160,14 @@ async function finishUtterance(){
   var samples=AudioPipe.utterance; AudioPipe.utterance=[]; AudioPipe.speaking=false; AudioPipe.silenceMs=0;
   try{ if(OAI&&OAI.setPetListening) OAI.setPetListening(false); }catch(_){}
   try{ jarvisSetState('idle'); }catch(_){}
-  var buf=concatChunks(samples);
-  if(buf.length<16000*0.4) return; // too short — likely noise, ignore
+  var buf=_resampleTo16k(concatChunks(samples), AudioPipe.sampleRate);
+  if(buf.length<16000*0.4) return; // <0.4s — likely noise, ignore
   if(!OAI||!OAI.transcribeAudio) return;
   // Pass language hint to Whisper: if user set Hindi/Marathi pref or last input was Devanagari,
   // hint 'hi' so Whisper picks the right language model path for better accuracy.
   var _wLang=(DATA.langPref&&/hindi|hi\b|marathi|mr\b/i.test(DATA.langPref))?'hi':(window._detectedLang==='hi'?'hi':undefined);
   var r=await OAI.transcribeAudio({samples:buf,sampleRate:16000,language:_wLang});
-  if(!r||!r.ok||!r.text) return;
+  if(!r||!r.ok||!r.text){ if(r&&r.error&&!window._micErrShown){ window._micErrShown=true; notify('Speech engine issue: '+r.error,'var(--gold)'); } return; }
   var text=r.text.trim();
   // Whisper emits bracketed non-speech tags for silence/noise/music instead of real words
   // (e.g. "[BLANK_AUDIO]", "(silence)", "[MUSIC]") — these used to get sent as literal chat
