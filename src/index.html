@@ -1194,6 +1194,21 @@ button, .ni, .ibtn, .sbtn, .btn, .pi, .tb-dot,
       <div id="vm-platforms" style="display:flex;flex-wrap:wrap;gap:8px;"></div>
       <div style="font-size:11px;color:var(--text2);font-weight:600;margin-top:6px;">Discovered virtual machines</div>
       <div id="vm-list" style="display:flex;flex-direction:column;gap:8px;"></div>
+      <div style="margin-top:10px;padding:14px;background:var(--s1);border:1px solid var(--border);border-radius:10px;">
+        <div style="font-size:12px;color:var(--text2);font-weight:600;margin-bottom:6px;">Run a command inside a VM (full guest access)</div>
+        <div style="font-size:10px;color:var(--text3);margin-bottom:10px;">Runs inside the guest via VirtualBox Guest Additions (install them in the VM) using the guest login. O-AI runs the command in the VM and shows the output — dangerous work stays isolated from your host.</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+          <input id="vm-user" placeholder="guest username" style="width:150px;padding:8px 10px;background:var(--s2);border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:12px;outline:none;">
+          <input id="vm-pass" type="password" placeholder="guest password" style="width:150px;padding:8px 10px;background:var(--s2);border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:12px;outline:none;">
+          <button id="vm-creds-save" class="th-btn">Save credentials</button>
+        </div>
+        <div style="display:flex;gap:8px;">
+          <input id="vm-name" placeholder="VM name (from the list above)" style="width:180px;padding:8px 10px;background:var(--s2);border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:12px;outline:none;">
+          <input id="vm-cmd" placeholder="command to run in the guest — e.g. spiderfoot -s example.com" style="flex:1;padding:8px 10px;background:var(--s2);border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:12px;outline:none;">
+          <button id="vm-run" class="th-btn primary">Run in VM</button>
+        </div>
+        <pre id="vm-out" style="margin-top:10px;white-space:pre-wrap;font-size:11px;color:var(--text2);max-height:240px;overflow:auto;"></pre>
+      </div>
     </div>
 
     <!-- SETTINGS -->
@@ -1248,6 +1263,7 @@ button, .ni, .ibtn, .sbtn, .btn, .pi, .tb-dot,
           <div class="sgroup-title">🤖 JARVIS Mode</div>
           <div class="srow"><div class="sinfo"><div class="sname">Enable JARVIS mode</div><div class="sdesc">Arc-reactor HUD, British voice &amp; the JARVIS persona ("sir")</div></div><div class="tog" id="tog-jarvis"></div></div>
           <div class="srow"><div class="sinfo"><div class="sname">Double-clap activation</div><div class="sdesc">Clap twice to wake O-AI — it greets you &amp; briefs you if you stay quiet (needs mic listening on)</div></div><div class="tog" id="tog-clap"></div></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Agent cursor</div><div class="sdesc">Show a glowing cursor the Agent controls, so you can see where it's clicking and typing on screen</div></div><div class="tog" id="tog-agentcursor"></div></div>
           <div class="srow"><button class="sbtn" id="jarvis-test-btn" style="font-size:11px;padding:4px 12px;border-radius:6px;border:1px solid var(--border2);background:var(--dim);color:var(--text2);cursor:pointer;">▶ Run boot sequence</button><button class="sbtn" id="clap-test-btn" style="font-size:11px;padding:4px 12px;border-radius:6px;border:1px solid var(--border2);background:var(--dim);color:var(--text2);cursor:pointer;margin-left:8px;">👏 Test clap response</button></div>
         </div>
         <div class="sgroup">
@@ -1482,6 +1498,7 @@ const MODELS=[
   {id:'oai-core', name:'O-AI Core 3B',  brand:'O-AI Core',  fam:'Qwen2.5 (Alibaba)',sz:'2.0 GB',ram:4, spd:9, q:9, fn:'Qwen2.5-3B-Instruct-Q4_K_M.gguf',          url:'https://huggingface.co/bartowski/Qwen2.5-3B-Instruct-GGUF/resolve/main/Qwen2.5-3B-Instruct-Q4_K_M.gguf', agentRec:true, rec:true},
   {id:'oai-coder',name:'O-AI Coder 3B', brand:'O-AI Coder', fam:'Qwen2.5-Coder (Alibaba)',sz:'2.0 GB',ram:4,spd:9,q:9,fn:'Qwen2.5-Coder-3B-Instruct-Q4_K_M.gguf',url:'https://huggingface.co/bartowski/Qwen2.5-Coder-3B-Instruct-GGUF/resolve/main/Qwen2.5-Coder-3B-Instruct-Q4_K_M.gguf', codeRec:true},
   {id:'oai-lite', name:'O-AI Lite 1.5B',brand:'O-AI Lite',  fam:'Qwen2.5 (Alibaba)',sz:'1.1 GB',ram:3, spd:10,q:7, fn:'Qwen2.5-1.5B-Instruct-Q4_K_M.gguf',        url:'https://huggingface.co/bartowski/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/Qwen2.5-1.5B-Instruct-Q4_K_M.gguf', lowSpec:true},
+  {id:'oai-max',  name:'O-AI Max 14B',  brand:'O-AI Max',   fam:'Qwen2.5-14B (Alibaba)',sz:'9.0 GB',ram:12,spd:5, q:10,fn:'Qwen2.5-14B-Instruct-Q4_K_M.gguf',       url:'https://huggingface.co/bartowski/Qwen2.5-14B-Instruct-GGUF/resolve/main/Qwen2.5-14B-Instruct-Q4_K_M.gguf', flagship:true, agentRec:true},
   {id:'oai-edge', name:'O-AI Edge',     brand:'O-AI Edge',  fam:'Microsoft',       sz:'2.2 GB',ram:4, spd:9, q:8,  fn:'Phi-3-mini-4k-instruct-q4.gguf',           url:'https://huggingface.co/microsoft/Phi-3-mini-4k-instruct-gguf/resolve/main/Phi-3-mini-4k-instruct-q4.gguf'},
   {id:'oai-spark',name:'O-AI Spark 2B', brand:'O-AI Spark', fam:'Google',          sz:'1.6 GB',ram:4, spd:9, q:7,  fn:'gemma-2-2b-it-Q4_K_M.gguf',                url:'https://huggingface.co/bartowski/gemma-2-2b-it-GGUF/resolve/main/gemma-2-2b-it-Q4_K_M.gguf'},
   {id:'oai-mega', name:'O-AI Mega',     brand:'O-AI Mega',  fam:'Mistral AI',      sz:'4.1 GB',ram:9, spd:8, q:9,  fn:'mistral-7b-instruct-v0.2.Q4_K_M.gguf',     url:'https://huggingface.co/TheBloke/Mistral-7B-Instruct-v0.2-GGUF/resolve/main/mistral-7b-instruct-v0.2.Q4_K_M.gguf'},
@@ -1687,7 +1704,21 @@ let __vmReady=false;
 async function vmInit(){
   const ss=document.getElementById('vm-scan-status');
   if(!window.oai||!window.oai.vmDetect){if(ss)ss.textContent='VM manager unavailable in this build.';return;}
-  if(!__vmReady){__vmReady=true;document.getElementById('vm-rescan').addEventListener('click',vmScan);}
+  if(!__vmReady){
+    __vmReady=true;
+    document.getElementById('vm-rescan').addEventListener('click',vmScan);
+    const cs=document.getElementById('vm-creds-save');
+    if(cs)cs.addEventListener('click',async()=>{const u=document.getElementById('vm-user').value,p=document.getElementById('vm-pass').value;const r=await window.oai.vmCreds(u,p);ss.textContent=(r&&r.ok)?'Guest credentials saved (used for “Run in VM”).':'Could not save credentials';});
+    const vr=document.getElementById('vm-run');
+    if(vr)vr.addEventListener('click',async()=>{
+      const name=document.getElementById('vm-name').value.trim(),cmd=document.getElementById('vm-cmd').value.trim(),out=document.getElementById('vm-out');
+      if(!name||!cmd){out.textContent='Enter a VM name and a command.';return;}
+      out.textContent='Running “'+cmd+'” inside '+name+'…';
+      try{const parts=cmd.split(/\s+/);const r=await window.oai.vmExec(name,parts[0],parts.slice(1));
+        out.textContent=(r&&r.ok)?(((r.stdout||'')+(r.stderr?('\n'+r.stderr):'')).trim()||'(no output — command ran)'):('Failed: '+((r&&(r.stderr||r.error))||'unknown — is the VM running with Guest Additions + correct credentials?'));
+      }catch(e){out.textContent='Error: '+e.message;}
+    });
+  }
   vmScan();
 }
 async function vmScan(){
@@ -2816,12 +2847,13 @@ function renderModels(){
     const agentRec=m.agentRec?'<span style="font-size:9px;margin-left:5px;padding:1px 6px;background:rgba(245,158,11,.12);border:1px solid rgba(245,158,11,.4);border-radius:10px;color:#f59e0b;">\ud83e\udd16 Best as Agent</span>':'';
     const codeRec=m.codeRec?'<span style="font-size:9px;margin-left:5px;padding:1px 6px;background:rgba(96,165,250,.12);border:1px solid rgba(96,165,250,.4);border-radius:10px;color:#60a5fa;">\u2039\u2039 Best for Code</span>':'';
     const lowSpec=m.lowSpec?'<span style="font-size:9px;margin-left:5px;padding:1px 6px;background:var(--dim);border:1px solid var(--border2);border-radius:10px;color:var(--text2);">\ud83e\udeb6 Low-spec (4GB)</span>':'';
+    const flagship=m.flagship?'<span style="font-size:9px;margin-left:5px;padding:1px 6px;background:var(--gold-bg);border:1px solid var(--gold-border);border-radius:10px;color:var(--gold);">\u2605 Best quality</span>':'';
     let btn;
     if(isLoaded)btn='<button class="mdl-btn inst" disabled>Loaded \u2713</button><button class="mdl-btn" data-unloadfn="'+m.fn+'" style="margin-left:4px;color:var(--red-c);border-color:var(--red-border);">Unload</button>';
     else if(isInst&&!isDl)btn=`<button class="mdl-btn load" data-lid="${m.id}" data-lfn="${m.fn}">Load</button><button class="mdl-btn" data-delfn="${m.fn}" style="margin-left:4px;color:var(--red-c);border-color:var(--red-border);">Del</button>`;
     else if(isDl)btn=`<div style="text-align:right;min-width:90px"><div style="font-size:10px;color:var(--text2);margin-bottom:3px;">${pct}%</div><div style="width:90px;height:3px;background:var(--dim);border-radius:2px;overflow:hidden;"><div style="width:${pct}%;height:100%;background:var(--accent);transition:width .3s;"></div></div><button class="mdl-btn" data-cancelid="${m.id}" style="margin-top:4px;font-size:10px;padding:2px 8px;">Cancel</button></div>`;
     else btn=`<button class="mdl-btn" data-dlid="${m.id}" data-dlurl="${m.url}" data-dlfn="${m.fn}">Download</button>`;
-    return`<div class="model-row">${badge}<div class="minfo"><div class="mname">${esc(m.name)}${rec}${agentRec}${codeRec}${lowSpec}</div><div class="mmeta">${esc(m.fam)} \u00b7 ${m.sz} \u00b7 ${m.ram} GB RAM</div></div><div class="mstats"><div class="mstat"><div class="mstat-v">${m.spd}</div><div class="mstat-l">Speed</div></div><div class="mstat"><div class="mstat-v">${m.q}</div><div class="mstat-l">Quality</div></div><div class="mstat"><div class="mstat-v">${m.sz.replace(' GB','G')}</div><div class="mstat-l">Size</div></div></div>${btn}</div>`;
+    return`<div class="model-row">${badge}<div class="minfo"><div class="mname">${esc(m.name)}${rec}${agentRec}${codeRec}${lowSpec}${flagship}</div><div class="mmeta">${esc(m.fam)} \u00b7 ${m.sz} \u00b7 ${m.ram} GB RAM</div></div><div class="mstats"><div class="mstat"><div class="mstat-v">${m.spd}</div><div class="mstat-l">Speed</div></div><div class="mstat"><div class="mstat-v">${m.q}</div><div class="mstat-l">Quality</div></div><div class="mstat"><div class="mstat-v">${m.sz.replace(' GB','G')}</div><div class="mstat-l">Size</div></div></div>${btn}</div>`;
   }).join('');
   list.querySelectorAll('[data-dlid]').forEach(b=>b.addEventListener('click',async()=>{const{dlid,dlurl,dlfn}=b.dataset;dlMap[dlid]={pct:0};renderModels();if(!OAI){notify('OAI not available');return;}try{const r=await OAI.downloadModel({modelId:dlid,url:dlurl,filename:dlfn});if(r?.ok){delete dlMap[dlid];const l=await OAI.getInstalledModels();instFiles=l||[];renderModels();notify(dlfn.replace('.gguf','')+' downloaded! Click Load.','var(--green)');}else if(r?.error!=='cancelled'){delete dlMap[dlid];renderModels();notify('Download failed: '+(r?.error||'unknown'));}}catch(e){delete dlMap[dlid];renderModels();notify('Error: '+e.message);}}));
   list.querySelectorAll('[data-cancelid]').forEach(b=>b.addEventListener('click',()=>{if(OAI)try{OAI.cancelDownload({modelId:b.dataset.cancelid});}catch{}delete dlMap[b.dataset.cancelid];renderModels();notify('Cancelled');}));
@@ -3031,6 +3063,19 @@ function initSettings(){
     });
   }
   $('clap-test-btn')?.addEventListener('click',function(){ if(typeof onDoubleClap==='function') onDoubleClap(); });
+
+  // ── Agent cursor toggle (default off) ──────────────────────────────
+  var _acTog=$('tog-agentcursor');
+  if(_acTog){
+    if(DATA.agentCursor) _acTog.classList.add('on');
+    _acTog.addEventListener('click',async function(){
+      _acTog.classList.toggle('on');
+      var on=_acTog.classList.contains('on');
+      DATA.agentCursor=on; if(OAI)try{OAI.writeStore(DATA);}catch(_){}
+      if(OAI&&OAI.setAgentCursor)try{await OAI.setAgentCursor(on);}catch(_){}
+      notify(on?'Agent cursor on — a glowing pointer will follow the Agent.':'Agent cursor off.');
+    });
+  }
 
   // ── Memory panel ───────────────────────────────────────────────────
   function renderMemory(){
@@ -4276,11 +4321,16 @@ async function executeAgentStep(step,num,total){
       await new Promise(r=>setTimeout(r,400)); return{ok:true};
 
     } else if(step.type==='scroll'||step.type==='scroll_page'){
-      var _scDir=step.direction||step.dir||'down';
+      var _scDir=(step.direction||step.dir||'down').toLowerCase();
       var _scAmt=step.amount||step.lines||3;
-      var _scKey=_scDir==='up'?'page up':_scDir==='down'?'page down':(_scDir==='left'?null:null);
-      if(_scKey&&OAI.hotkey){for(var _si=0;_si<_scAmt;_si++){await OAI.hotkey(_scKey);await new Promise(r=>setTimeout(r,80));}}
-      agentLog('Scrolled '+_scDir,'ok'); return{ok:true};
+      // SendKeys notation — desktop-hotkey feeds `keys` straight to SendKeys. The old
+      // code sent literal 'page up'/'page down' TEXT (never scrolled) and dead-coded
+      // left/right to null (logged a false "Scrolled left"). Both fixed here.
+      var _scKey={up:'{PGUP}',down:'{PGDN}',top:'{HOME}',bottom:'{END}',left:'{LEFT}',right:'{RIGHT}'}[_scDir];
+      if(!_scKey){ agentLog('Cannot scroll "'+_scDir+'" — use up/down/top/bottom/left/right','warn'); return{ok:false,error:'unknown scroll direction'}; }
+      var _scOk=true, _scReps=(_scDir==='top'||_scDir==='bottom')?1:_scAmt;
+      if(OAI.hotkey){ for(var _si=0;_si<_scReps;_si++){ var _scR=await OAI.hotkey(_scKey); if(_scR&&_scR.ok===false)_scOk=false; await new Promise(r=>setTimeout(r,80)); } } else _scOk=false;
+      agentLog(_scOk?('Scrolled '+_scDir):('Could not scroll '+_scDir),_scOk?'ok':'warn'); return{ok:_scOk};
 
     } else if(step.type==='mouse_drag'||step.type==='drag'){
       // Drag from (x1,y1) to (x2,y2) — used for drawing in Paint, resizing, etc.
@@ -4312,29 +4362,37 @@ async function executeAgentStep(step,num,total){
       return{ok:true};
 
     } else if(step.type==='type'){
-      if(OAI.typeText)await OAI.typeText(step.text||'');
-      await new Promise(r=>setTimeout(r,300)); return{ok:true};
+      // Honor the IPC result — SendKeys can fail (no foreground window, PS blocked).
+      // Returning ok:true unconditionally is the "says done but isn't" bug.
+      var _tr=OAI.typeText?await OAI.typeText(step.text||''):{ok:false,error:'typing not supported'};
+      await new Promise(r=>setTimeout(r,300)); return{ok:_tr&&_tr.ok!==false,error:_tr&&_tr.error};
     } else if(step.type==='save_file'||step.type==='save'){
-      if(OAI.hotkey) await OAI.hotkey('^s');
+      var _sr=OAI.hotkey?await OAI.hotkey('^s'):{ok:false,error:'hotkeys not supported'};
       await new Promise(r=>setTimeout(r,400));
-      agentLog('Saved (Ctrl+S)','ok'); return{ok:true};
+      var _sok=_sr&&_sr.ok!==false;
+      agentLog(_sok?'Saved (Ctrl+S)':'Could not send Ctrl+S',_sok?'ok':'warn'); return{ok:_sok,error:_sr&&_sr.error};
     } else if(step.type==='type_url'||step.type==='navigate_to'){
       // Focus browser URL bar (Ctrl+L), type the URL, press Enter — works in Chrome/Edge/Firefox
       var _tuUrl=_resolveAgentUrl(step.url||step.address||step.site||'');
       if(!_tuUrl){ agentLog('type_url: no URL specified','err'); return{ok:false}; }
-      if(OAI.hotkey) await OAI.hotkey('^l');
+      var _tu1=OAI.hotkey?await OAI.hotkey('^l'):{ok:false};
       await new Promise(r=>setTimeout(r,400));
-      if(OAI.typeText) await OAI.typeText(_tuUrl);
+      var _tu2=OAI.typeText?await OAI.typeText(_tuUrl):{ok:false};
       await new Promise(r=>setTimeout(r,300));
-      if(OAI.hotkey) await OAI.hotkey('{ENTER}');
+      var _tu3=OAI.hotkey?await OAI.hotkey('{ENTER}'):{ok:false};
       await new Promise(r=>setTimeout(r,1500));
-      agentLog('Navigated to: '+_tuUrl,'ok'); return{ok:true};
+      var _tuOk=(_tu1&&_tu1.ok!==false)&&(_tu2&&_tu2.ok!==false)&&(_tu3&&_tu3.ok!==false);
+      agentLog(_tuOk?('Navigated to: '+_tuUrl):('Could not type the URL (keystrokes failed)'),_tuOk?'ok':'warn'); return{ok:_tuOk,url:_tuUrl};
     } else if(step.type==='select_all_and_replace'||step.type==='replace_text'){
-      // Ctrl+A to select all, then type the new content — common pattern for replacing text in a field
+      // Ctrl+A to select all, then type the new content — common pattern for replacing text in a field.
+      // If the typing IPC fails AFTER select-all, the field is now empty — report failure honestly.
       if(OAI.hotkey) await OAI.hotkey('^a');
       await new Promise(r=>setTimeout(r,200));
-      if(OAI.typeText) await OAI.typeText(step.text||step.content||'');
-      await new Promise(r=>setTimeout(r,300)); return{ok:true};
+      var _rr=OAI.typeText?await OAI.typeText(step.text||step.content||''):{ok:false,error:'typing not supported'};
+      await new Promise(r=>setTimeout(r,300));
+      var _rok=_rr&&_rr.ok!==false;
+      if(!_rok) agentLog('Replace failed — the new text may not have been entered','warn');
+      return{ok:_rok,error:_rr&&_rr.error};
     } else if(step.type==='hotkey'||step.type==='press'||step.type==='press_key'){
       // Normalize human-readable key names to AutoHotkey/SendKeys notation
       var _hk=(step.keys||'');
@@ -4354,8 +4412,8 @@ async function executeAgentStep(step,num,total){
         'win+up':'#{UP}','win+down':'#{DOWN}','win+left':'#{LEFT}','win+right':'#{RIGHT}'
       };
       var _hkNorm=_hkMap[_hk.toLowerCase()]||_hk;
-      if(OAI.hotkey)await OAI.hotkey(_hkNorm);
-      await new Promise(r=>setTimeout(r,300)); return{ok:true};
+      var _hr=OAI.hotkey?await OAI.hotkey(_hkNorm):{ok:false,error:'hotkeys not supported'};
+      await new Promise(r=>setTimeout(r,300)); return{ok:_hr&&_hr.ok!==false,error:_hr&&_hr.error};
     } else if(step.type==='wait'){
       await new Promise(r=>setTimeout(r,(step.seconds||1)*1000)); return{ok:true};
     } else if(step.type==='analyze_resources'){
@@ -5206,8 +5264,15 @@ async function runAgentTask(){
     }
 
     // ── Remember / Recall fast-path ──────────────────────────────────
+    var _remVerb=(task.match(/^(remember|note|save|store)\b/i)||[])[1]||'';
     var _remM=task.match(/^(?:remember|note|save|store)\s+(?:that\s+|this[:\s]+)?(.+)$/i);
-    if(_remM){
+    // "save"/"store" are ambiguous — don't let them swallow real save-to-file / research /
+    // browser-history actions that have their own fast-paths below. "remember"/"note" are
+    // unambiguous memory intents and always fall through to storage.
+    var _remIsAction=/^(?:save|store)$/i.test(_remVerb) && (
+      /\bresearch\b/i.test(task) || /\b(?:browser|browsing)\s*history\b/i.test(task) ||
+      /\.(?:txt|md|docx?|csv|json|pdf)\b/i.test(task) || /\bto\s+(?:my\s+)?desktop\b/i.test(task));
+    if(_remM && !_remIsAction){
       DATA.agentNotes=DATA.agentNotes||[];
       var _remTxt=_remM[1].trim();
       DATA.agentNotes.push({text:_remTxt,at:new Date().toLocaleDateString()});
@@ -5342,10 +5407,13 @@ async function runAgentTask(){
     var _wiIntent=/\b(?:get|take|read|fetch|find|gather|grab|pull|extract|collect|scrape|summari[sz]e|tell me about|learn about|research|look (?:at|up|through)|go through|check out|analyse|analyze)\b/i;
     var _wiSiteWord=/\b(?:website|site|webpage|web page|homepage|portfolio|blog)\b/i;
     var _wiDomainM=task.match(/(?:https?:\/\/)?(?:www\.)?([a-z0-9][a-z0-9-]{1,}\.(?:com|net|org|io|dev|me|co|ai|in|app|xyz|tech|site|online|info|biz)(?:\/[^\s]*)?)\b/i);
+    // Explicit navigation ("open/visit/pull up/go to X") means OPEN the site, not
+    // fetch-and-summarise it — don't let read-intent verbs (pull/get) hijack those.
+    var _wiNav=/\b(?:open|go\s*to|visit|launch|bring\s*up|pull\s*up|take\s*me\s*to|navigate\s*to|play)\b/i.test(task);
     var _wiIsWebsiteTask=false, _wiUrl='';
-    if(_wiDomainM && (_wiIntent.test(task) || /\b(about me|about myself|info|information|details|say|says|contain)\b/i.test(task))){
+    if(_wiDomainM && !_wiNav && (_wiIntent.test(task) || /\b(about me|about myself|info|information|details|say|says|contain)\b/i.test(task))){
       _wiIsWebsiteTask=true; _wiUrl=_wiDomainM[1];
-    } else if(_wiIntent.test(task) && _wiSiteWord.test(task)){
+    } else if(_wiIntent.test(task) && !_wiNav && _wiSiteWord.test(task)){
       // "read my website" with no domain → use saved website if we have one
       _wiIsWebsiteTask=true;
       _wiUrl=(DATA.userWebsite||'').replace(/^https?:\/\//,'');
@@ -5430,8 +5498,13 @@ async function runAgentTask(){
     var _mtFpM=task.match(/open\s+(\d+)\s+tabs?\s+(?:in\s+)?(?:my\s+)?(?:the\s+)?([\w@.\-]+(?:\s[\w@.\-]+)?)\s+(?:account|profile|gmail|google)/i)
       || task.match(/in\s+(?:my\s+)?([\w@.\-]+(?:\s[\w@.\-]+)?)\s+(?:account|profile).*open\s+(\d+)\s+tabs/i);
     if(_mtFpM){
-      var _mtCount=parseInt(_mtFpM[1]||_mtFpM[2])||6;
-      var _mtProfile=(_mtFpM[2]||_mtFpM[1]||'').trim();
+      // The two regexes capture (count, profile) and (profile, count) respectively.
+      // Detect which group is the number instead of assuming group order (the old
+      // code mislabelled "in my work account open 5 tabs" → profile "5", count 6).
+      var _mtG1=(_mtFpM[1]||'').trim(), _mtG2=(_mtFpM[2]||'').trim();
+      var _mtG1Num=/^\d+$/.test(_mtG1);
+      var _mtCount=parseInt(_mtG1Num?_mtG1:_mtG2)||6;
+      var _mtProfile=(_mtG1Num?_mtG2:_mtG1).trim();
       // Find the matching Chrome profile
       var _mtProfiles=window._chromeProfiles||DATA.chromeProfiles||[];
       var _mtPKey=_mtProfile.toLowerCase();

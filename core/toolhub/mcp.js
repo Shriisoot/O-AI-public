@@ -97,10 +97,13 @@ class McpManager {
     if (entry.enabled) await this._connect(entry);
     return { ok: true, server: entry };
   }
-  async enable(name) { const c = this._find(name); if (!c) return { ok: false, error: 'unknown server' }; c.enabled = true; this._commit(this._configs()); const r = await this._connect(c); return { ok: r.ok, connected: r.ok, error: r.error }; }
-  async disable(name) { const c = this._find(name); if (!c) return { ok: false, error: 'unknown server' }; c.enabled = false; this._commit(this._configs()); await this._client.disconnect(name); return { ok: true }; }
+  // NOTE: mutate + commit the SAME list. _configs() re-parses the store on every
+  // call when persistence is wired (load=readStore), so mutating the object from one
+  // _configs() then committing a fresh _configs() would silently drop the change.
+  async enable(name) { const list = this._configs(); const c = list.find(x => x.name === name); if (!c) return { ok: false, error: 'unknown server' }; c.enabled = true; this._commit(list); const r = await this._connect(c); return { ok: r.ok, connected: r.ok, error: r.error }; }
+  async disable(name) { const list = this._configs(); const c = list.find(x => x.name === name); if (!c) return { ok: false, error: 'unknown server' }; c.enabled = false; this._commit(list); await this._client.disconnect(name); return { ok: true }; }
   async remove(name) { await this._client.disconnect(name); this._commit(this._configs().filter(c => c.name !== name)); this._emit('mcp:delete', { name }); return { ok: true }; }
-  async update(name, patch = {}) { const c = this._find(name); if (!c) return { ok: false, error: 'unknown server' }; Object.assign(c, patch); this._commit(this._configs()); if (c.enabled) { await this._client.disconnect(name); await this._connect(c); } return { ok: true, server: c }; }
+  async update(name, patch = {}) { const list = this._configs(); const c = list.find(x => x.name === name); if (!c) return { ok: false, error: 'unknown server' }; Object.assign(c, patch); this._commit(list); if (c.enabled) { await this._client.disconnect(name); await this._connect(c); } return { ok: true, server: c }; }
   async health(name) { return this._client.health(name); }
 
   /** Connect all enabled servers (call at startup). */

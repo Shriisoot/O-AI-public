@@ -36,7 +36,14 @@ class VirtualBoxProvider {
   async pause(name) { return this._vbox(['controlvm', name, 'pause']); }
   async snapshot(name, snap) { return this._vbox(['snapshot', name, 'take', snap || 'oai-' + Date.now()]); }
   async restore(name, snap) { return this._vbox(['snapshot', name, snap ? 'restore' : 'restorecurrent', ...(snap ? [snap] : [])]); }
-  async exec(name, command, args = [], opts = {}) { const gc = ['guestcontrol', name, 'run', '--exe', command, ...(opts.username ? ['--username', opts.username] : []), '--', command, ...args]; return this._vbox(gc); }
+  async exec(name, command, args = [], opts = {}) {
+    // Run a command INSIDE the guest via VBoxManage guestcontrol (needs Guest Additions
+    // + valid guest credentials). Returns a clear hint if creds are missing.
+    if (!opts.username) return { ok: false, exitCode: -1, stderr: 'guest username required — set VM guest credentials first (Guest Additions must be installed in the VM)' };
+    const cred = ['--username', opts.username]; if (opts.password != null) cred.push('--password', String(opts.password));
+    const gc = ['guestcontrol', name, 'run', '--exe', command, ...cred, '--wait-stdout', '--wait-stderr', '--', command, ...args];
+    return this._vbox(gc);
+  }
   async transfer(name, src, dst, dir = 'to') { return this._vbox(['guestcontrol', name, dir === 'from' ? 'copyfrom' : 'copyto', src, dst]); }
   async screenshot(name) { const path = `oai-vm-${name}-${Date.now()}.png`; const r = await this._vbox(['controlvm', name, 'screenshotpng', path]); return { ...r, path: r.ok ? path : null }; }
   async status(name) { const r = await this._vbox(['showvminfo', name, '--machinereadable']); const m = /VMState="([^"]+)"/.exec(r.stdout || ''); return { name, state: m ? m[1] : (r.ok ? 'unknown' : 'absent'), raw: r.ok }; }

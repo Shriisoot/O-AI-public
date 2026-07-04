@@ -56,7 +56,7 @@ class KnowledgeRefreshPipeline {
     const batches = await Promise.all(ids.map(async id => { const p = this._providers.get(id); if (!p) return []; try { const docs = await p.fetch(opts) || []; return docs.map(d => ({ ...d, provider: id })); } catch (_) { return []; } }));
     const docs = batches.flat().filter(d => d && d.id && d.text);
     let indexed = 0;
-    if (this._rag && typeof this._rag.index === 'function') { try { indexed = (await this._rag.index(docs)) || docs.length; } catch (_) { indexed = this._store.index(docs); } }
+    if (this._rag && typeof this._rag.index === 'function') { try { const r = await this._rag.index(docs); indexed = (typeof r === 'number') ? r : docs.length; } catch (_) { indexed = this._store.index(docs); } } // honor a real 0 (all-dupes) instead of over-reporting
     else indexed = this._store.index(docs);
     docs.forEach(d => this._sources.set(d.id, { source: d.source, url: d.url, provider: d.provider, fetchedAt: d.fetchedAt }));
     this._audit && this._audit.record && this._audit.record({ action: 'knowledge.refresh', meta: { indexed, sources: ids } });

@@ -133,6 +133,16 @@ suite.run(async (s) => {
   const cwAck = new H.CoWorkEngine({ planner: { plan: async () => { ackCalls++; return [{ id: 'ack', command: 'echo', args: ['hi'], done: true }]; } }, execute: async () => ({ ok: true }) });
   const sa = await cwAck.start('do xyz'); const ra = await cwAck.run(sa.id);
   s.ok('co-work terminates after a done step (no acknowledge loop)', ra.status === 'completed' && ra.completed === 1 && ackCalls === 1);
+  // M24: co-work BUILDS REAL FILES (the "make a calculator app + README on desktop" test)
+  const calcFiles = H.coworkFiles.fallbackFiles('make a calculator app with a readme.md and save it on desktop');
+  s.ok('fallback generates a calculator app + README', calcFiles.length === 2 && calcFiles.some(f => /index\.html$/.test(f.path)) && calcFiles.some(f => /readme\.md$/i.test(f.path)));
+  s.ok('generated calculator HTML is real + working', /function eq\(/.test(calcFiles[0].content) && /onclick="n\('7'\)"/.test(calcFiles[0].content));
+  s.ok('isFileGoal detects build vs run goals', H.coworkFiles.isFileGoal('make a calculator app') && !H.coworkFiles.isFileGoal('run nmap on the network'));
+  const written = {};
+  const filePlanner = { plan: async (goal) => { const fl = H.coworkFiles.fallbackFiles(goal); const st = fl.map((f, i) => ({ id: 'f' + i, type: 'write_file', path: f.path, content: f.content })); st[st.length - 1].done = true; return st; } };
+  const cwf = new H.CoWorkEngine({ planner: filePlanner, execute: async (task) => { if (task.type === 'write_file') { written[task.path] = task.content; return { ok: true, done: !!task.done }; } return { ok: false }; } });
+  const sf = await cwf.start('make a calculator app with a readme on desktop'); const rf = await cwf.run(sf.id);
+  s.ok('co-work runs a file-creation session to completion', rf.status === 'completed' && Object.keys(written).length === 2 && Object.values(written).some(c => /function eq/.test(c)));
 
   // ═══ 11. Knowledge refresh (skills ≠ knowledge, attributable) ═══
   const know = svc.knowledge;

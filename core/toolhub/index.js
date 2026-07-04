@@ -17,6 +17,7 @@ const execMod = require('./execution');
 const vmMod = require('./vm');
 const mcpMod = require('./mcp');
 const { CoWorkEngine } = require('./cowork');
+const coworkFiles = require('./cowork-files');
 const knowledgeMod = require('./knowledge');
 const { ToolHubRegistry } = require('./registry');
 const { ToolHubService } = require('./toolhub-service');
@@ -78,5 +79,5 @@ function createToolHub(cfg = {}) {
 
 module.exports = Object.assign({}, interfaces, providersMod, execMod, vmMod, mcpMod, knowledgeMod, {
   SEED, ToolAnalyzer, ToolIndexer, ToolSearch, ManifestBuilder, ToolInstaller, ToolUpdater,
-  CoWorkEngine, ToolHubRegistry, ToolHubService, createToolHub,
+  CoWorkEngine, ToolHubRegistry, ToolHubService, createToolHub, coworkFiles,
 });

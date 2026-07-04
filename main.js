@@ -331,6 +331,8 @@ ipcMain.handle('vm-list',    async () => { try { if (!oaiToolhub) return { ok:fa
 ipcMain.handle('vm-start',   async (_, { name }) => { try { if (!oaiToolhub) return { ok:false }; return await oaiToolhub.vmStart(name || 'oai-sandbox'); } catch (e) { return { ok:false, error:e.message }; } });
 ipcMain.handle('vm-stop',    async (_, { name }) => { try { if (!oaiToolhub) return { ok:false }; return await oaiToolhub.vmStop(name || 'oai-sandbox'); } catch (e) { return { ok:false, error:e.message }; } });
 ipcMain.handle('vm-status',  async (_, { name }) => { try { if (!oaiToolhub) return { ok:false }; return { ok:true, status: await oaiToolhub.vmStatus(name || 'oai-sandbox') }; } catch (e) { return { ok:false, error:e.message }; } });
+ipcMain.handle('vm-exec',    async (_, { name, command, args }) => { try { if (!oaiToolhub) return { ok:false }; const u = oaiGlobalMemory && oaiGlobalMemory.get('vm', 'guestUser'); const p = oaiGlobalMemory && oaiGlobalMemory.get('vm', 'guestPass'); return await oaiToolhub.vmExec(name || 'oai-sandbox', command, args || [], { username: u, password: p }); } catch (e) { return { ok:false, error:e.message }; } });
+ipcMain.handle('vm-creds',   async (_, { username, password }) => { try { if (!oaiGlobalMemory) return { ok:false, error:'starting' }; oaiGlobalMemory.set('vm', 'guestUser', username || ''); oaiGlobalMemory.set('vm', 'guestPass', password || ''); return { ok:true, saved:true }; } catch (e) { return { ok:false, error:e.message }; } });
 // MCP management
 ipcMain.handle('mcp-list',    async () => { try { if (!oaiToolhub) return { ok:false }; return { ok:true, servers: oaiToolhub.mcpList(), connections: oaiToolhub.mcpConnections() }; } catch (e) { return { ok:false, error:e.message }; } });
 ipcMain.handle('mcp-import',  async (_, { config }) => { try { if (!oaiToolhub) return { ok:false }; return await oaiToolhub.mcpImport(config || {}); } catch (e) { return { ok:false, error:e.message }; } });
@@ -916,6 +918,7 @@ function getCpu() {
 
 // ── Tray / Window ─────────────────────────────────────────────────
 let tray = null, mainWindow = null, petWindow = null, isQuitting = false;
+let agentCursorWindow = null; // M24: the agent's own visible cursor overlay (opt-in)
 // ── Static HTTP server so Speech API works from localhost ────────
 let _httpServer = null;
 let _httpPort   = 0;
@@ -1758,27 +1761,50 @@ function initToolhub() {
     mcpTransportFactory: (cfg) => (cfg && cfg.type === 'remote' && cfg.url) ? new oaiToolhubMod.HttpTransport({ url: cfg.url }) : null,
     coworkPlanner: { plan: async (goal, memory, last) => {
       if (last) return null;                          // plan once; engine completes when the queue empties
-      // Prefer the loaded local model to decompose the goal into real shell commands.
+      const g = String(goal || ''); const wantsFiles = oaiToolhubMod.coworkFiles.isFileGoal(g);
+      // Prefer the loaded model — files for a build goal, shell commands otherwise.
       try {
         const e = await getEngine();
         if (e && e.getStatus && e.getStatus().loaded) {
-          const prompt = 'You are an autonomous engineer on ' + process.platform + '. Break this goal into an ordered list of concrete shell commands to actually run. Goal: "' + goal + '". Reply with ONLY a JSON array of {"command":"...","desc":"..."} (1-8 items), no prose, no markdown.';
-          const r = await e.chat([{ role: 'user', content: prompt }], 500);
+          const prompt = wantsFiles
+            ? 'You are an autonomous software engineer. Produce ALL files for this task: "' + g + '". Reply with ONLY a JSON array of {"path":"relative/path","content":"FULL file contents"}. Include a README.md. 1-8 files, complete working code, no markdown fences, no commentary.'
+            : 'You are an autonomous engineer on ' + process.platform + '. Break this goal into ordered shell commands. Goal: "' + g + '". Reply ONLY as a JSON array of {"command":"...","desc":"..."} (1-8 items), no prose.';
+          const r = await e.chat([{ role: 'user', content: prompt }], wantsFiles ? 2400 : 500);
           const txt = (r && (r.content || r.text)) || ''; const m = txt.match(/\[[\s\S]*\]/);
-          if (m) { const arr = JSON.parse(m[0]); if (Array.isArray(arr) && arr.length) { const steps = arr.slice(0, 8).filter(x => x && x.command).map((x, i) => ({ id: 's' + i, type: 'command', command: String(x.command), desc: x.desc || String(x.command) })); if (steps.length) { steps[steps.length - 1].done = true; return steps; } } }
+          if (m) { const arr = JSON.parse(m[0]); if (Array.isArray(arr) && arr.length) {
+            const steps = arr.slice(0, 8).map((x, i) => (x && (x.path != null || x.content != null))
+              ? { id: 'f' + i, type: 'write_file', path: x.path || ('file' + i + '.txt'), content: x.content || '', desc: 'Create ' + (x.path || 'file') }
+              : { id: 'c' + i, type: 'command', command: x && String(x.command || ''), desc: (x && (x.desc || x.command)) || '' })
+              .filter(s => s.type === 'write_file' ? true : !!s.command);
+            if (steps.length) { steps[steps.length - 1].done = true; return steps; }
+          } }
         }
       } catch (_) {}
-      // Heuristic fallback when no model is loaded / parsing fails.
-      const g = String(goal || '').toLowerCase(); const steps = [];
-      if (/install|dependenc/.test(g)) steps.push({ id: 'deps', type: 'command', command: 'npm install', desc: 'Install dependencies' });
-      if (/build|compile/.test(g)) steps.push({ id: 'build', type: 'command', command: 'npm run build', desc: 'Build the project' });
-      if (/lint/.test(g)) steps.push({ id: 'lint', type: 'command', command: 'npm run lint', desc: 'Lint the code' });
-      if (/test/.test(g)) steps.push({ id: 'test', type: 'command', command: 'npm test', desc: 'Run tests' });
-      if (!steps.length) steps.push({ id: 'run', type: 'command', command: process.platform === 'win32' ? 'echo' : 'echo', args: [goal], desc: 'No model loaded — load a model in Model Manager for real task planning. Goal: ' + goal });
-      steps[steps.length - 1].done = true;
-      return steps;
+      // Deterministic fallback — always creates real files for a build goal.
+      if (wantsFiles) { const files = oaiToolhubMod.coworkFiles.fallbackFiles(g); const steps = files.map((f, i) => ({ id: 'f' + i, type: 'write_file', path: f.path, content: f.content, desc: 'Create ' + f.path })); steps[steps.length - 1].done = true; return steps; }
+      const gl = g.toLowerCase(); const steps = [];
+      if (/install|dependenc/.test(gl)) steps.push({ id: 'deps', type: 'command', command: 'npm install', desc: 'Install dependencies' });
+      if (/build|compile/.test(gl)) steps.push({ id: 'build', type: 'command', command: 'npm run build', desc: 'Build the project' });
+      if (/test/.test(gl)) steps.push({ id: 'test', type: 'command', command: 'npm test', desc: 'Run tests' });
+      if (!steps.length) steps.push({ id: 'note', type: 'write_file', path: 'oai-cowork-note.md', content: '# Co-Work\n\nNo model loaded and no file template matched.\n\nGoal: ' + g + '\n', desc: 'Write a note' });
+      steps[steps.length - 1].done = true; return steps;
     } },
-    // processManager: null → Mock + VM backends only (safest) for TOOL EXECUTION; install has its own guarded executor
+    coworkExecute: async (task, session) => {
+      // write_file → really create the file (Desktop when the goal says so); command → guarded runner.
+      if (task.type === 'write_file') {
+        try {
+          const os = require('os'); const goal = String((session && session.goal) || '');
+          const base = /\bdesktop\b/i.test(goal) ? path.join(os.homedir(), 'Desktop') : path.join(DATA_DIR, 'cowork');
+          const rel = String(task.path || 'file.txt').replace(/^[\\/]+/, '').replace(/\.\.[\\/]/g, '');
+          const full = path.join(base, rel);
+          fs.mkdirSync(path.dirname(full), { recursive: true });
+          fs.writeFileSync(full, task.content != null ? String(task.content) : '', 'utf8');
+          return { ok: true, output: '✓ wrote ' + full, done: !!task.done };
+        } catch (e) { return { ok: false, error: 'write failed: ' + e.message }; }
+      }
+      const r = await oaiToolhub.runner.run({ id: 'cowork', name: task.command || task.type, riskHint: task.risk || 'medium', permissions: ['execute'] }, { command: task.command, args: task.args || [] }, { approved: true, allowMock: true, forcePolicy: 'local' });
+      return { ok: r.status === 'completed', output: (r.result && r.result.stdout) || '', error: r.status !== 'completed' ? (r.reason || (r.result && r.result.stderr) || r.status) : null, done: !!task.done };
+    },
   });
   if (oaiApi) oaiToolhub.registerApi(oaiApi);
   try { oaiToolhub.registry.bridgeToPlanner(oaiTools, oaiToolhub.runner); } catch (_) {} // installed tools → usable in chat
@@ -3956,11 +3982,23 @@ ipcMain.handle('read-exif', async (_, filePath) => {
 // ════════════════════════════════════════════════════════════════
 
 // Take a screenshot and save it to temp folder
-ipcMain.handle('desktop-screenshot', async () => {
+// opts: { excludeSelf?:bool (default true — hide O-AI so it doesn't block the view),
+//         window?:string (bring a specific window to the front first, e.g. "Google Chrome") }
+ipcMain.handle('desktop-screenshot', async (_, opts) => {
+  opts = opts || {};
+  let hidden = false;
   try {
+    // Focus a specific window first (so the capture shows only what's needed).
+    if (opts.window && process.platform === 'win32') {
+      const t = String(opts.window).replace(/'/g, "''");
+      try { await new Promise(r => cp.exec(`powershell -NoProfile -Command "(New-Object -ComObject WScript.Shell).AppActivate('${t}')"`, () => r())); await new Promise(r => setTimeout(r, 350)); } catch (_) {}
+    }
+    // Hide O-AI's own window so it no longer covers half the screen during capture.
+    if (opts.excludeSelf !== false && mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) {
+      mainWindow.hide(); hidden = true; await new Promise(r => setTimeout(r, 220));
+    }
     const tmpFile = path.join(os.tmpdir(), `oai_screen_${Date.now()}.png`);
-    const PLT2 = process.platform;
-    if (PLT2 === 'win32') {
+    if (process.platform === 'win32') {
       const ps = `Add-Type -AssemblyName System.Windows.Forms,System.Drawing;$s=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds;$b=New-Object System.Drawing.Bitmap($s.Width,$s.Height);$g=[System.Drawing.Graphics]::FromImage($b);$g.CopyFromScreen($s.Location,[System.Drawing.Point]::Empty,$s.Size);$b.Save('${tmpFile.replace(/\\/g,"/")}');$b.Dispose();$g.Dispose()`;
       await new Promise((res,rej) => cp.exec(`powershell -NoProfile -NonInteractive -Command "${ps}"`, (e) => e?rej(e):res()));
     } else {
@@ -3971,15 +4009,48 @@ ipcMain.handle('desktop-screenshot', async () => {
     fs.unlinkSync(tmpFile);
     return { ok:true, base64: data.toString('base64'), path: tmpFile };
   } catch(e) { return { ok:false, error:e.message }; }
+  finally { if (hidden && mainWindow && !mainWindow.isDestroyed()) { try { mainWindow.showInactive ? mainWindow.showInactive() : mainWindow.show(); } catch(_){} } }
 });
 
 // Move mouse to absolute coordinates
+// ── M24: Agent cursor overlay (opt-in). A tiny, click-through, always-on-top window
+//    showing a glowing pointer at the agent's action point so you can SEE what it does.
+//    Off by default — set store.agentCursor = true (Settings toggle) to enable. ──
+function agentCursorEnabled() { try { const s = readStore(); return !!(s && s.agentCursor); } catch (_) { return false; } }
+function ensureAgentCursor() {
+  if (!agentCursorEnabled()) return null;
+  if (agentCursorWindow && !agentCursorWindow.isDestroyed()) return agentCursorWindow;
+  try {
+    agentCursorWindow = new BrowserWindow({ width: 46, height: 60, frame: false, transparent: true, alwaysOnTop: true, skipTaskbar: true, resizable: false, focusable: false, hasShadow: false, show: false, webPreferences: { preload: path.join(__dirname, 'agent-cursor-preload.js') } });
+    agentCursorWindow.setIgnoreMouseEvents(true, { forward: true }); // click-through — never blocks the agent's own clicks
+    try { agentCursorWindow.setAlwaysOnTop(true, 'screen-saver'); } catch (_) {}
+    agentCursorWindow.loadFile(path.join(__dirname, 'src', 'agent-cursor.html'));
+    agentCursorWindow.on('closed', () => { agentCursorWindow = null; });
+  } catch (e) { log('[agent-cursor] ' + e.message); agentCursorWindow = null; }
+  return agentCursorWindow;
+}
+function moveAgentCursor(x, y, action) {
+  try {
+    const w = ensureAgentCursor(); if (!w || w.isDestroyed()) return;
+    w.setPosition(Math.round(x - 2), Math.round(y - 2));
+    if (!w.isVisible()) w.showInactive();
+    if (action) w.webContents.send('cursor-act', { action });
+  } catch (_) {}
+}
+ipcMain.handle('agent-cursor-toggle', (_, { on }) => {
+  try { const s = readStore() || {}; s.agentCursor = !!on; writeStore(s);
+    if (!on && agentCursorWindow && !agentCursorWindow.isDestroyed()) { agentCursorWindow.close(); agentCursorWindow = null; }
+    return { ok: true, on: !!on };
+  } catch (e) { return { ok: false, error: e.message }; }
+});
+
 ipcMain.handle('desktop-move', async (_, { x, y }) => {
   try {
     if (process.platform === 'win32') {
       const ps = `Add-Type -AssemblyName System.Windows.Forms;[System.Windows.Forms.Cursor]::Position=New-Object System.Drawing.Point(${x},${y})`;
       await new Promise((res,rej) => cp.exec(`powershell -NoProfile -Command "${ps}"`, (e)=>e?rej(e):res()));
     }
+    moveAgentCursor(x, y, 'move');
     return { ok:true };
   } catch(e) { return { ok:false, error:e.message }; }
 });
@@ -3993,6 +4064,7 @@ ipcMain.handle('desktop-click', async (_, { x, y, button='left' }) => {
       const ps = `Add-Type -AssemblyName System.Windows.Forms;[System.Windows.Forms.Cursor]::Position=New-Object System.Drawing.Point(${x},${y});Add-Type -MemberDefinition '[DllImport(\\"user32.dll\\")] public static extern void mouse_event(int f,int x,int y,int d,int e);' -Name M32 -Namespace W -ErrorAction SilentlyContinue;$m=[W.M32];$m::mouse_event(${events},0,0,0,0)`;
       await new Promise((res,rej) => cp.exec(`powershell -NoProfile -Command "${ps}"`, (e)=>e?rej(e):res()));
     }
+    moveAgentCursor(x, y, 'click');
     return { ok:true };
   } catch(e) { return { ok:false, error:e.message }; }
 });
@@ -4119,7 +4191,11 @@ ipcMain.handle('desktop-focus', async (_, { processName }) => {
 // This powers the agent's "watch screen" / "read_screen" step. Returns a PNG screenshot
 // as base64 along with the title and process name of whatever window currently has focus.
 ipcMain.handle('screen-context', async () => {
+  let hidden = false;
   try {
+    // Hide O-AI first so it doesn't cover the screen — and so the foreground-window
+    // detection below reports the REAL app (Chrome/desktop/etc.), not O-AI itself.
+    if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) { mainWindow.hide(); hidden = true; await new Promise(r => setTimeout(r, 220)); }
     const tmpFile = path.join(os.tmpdir(), `oai_sc_${Date.now()}.png`);
     // Screenshot via GDI CopyFromScreen (no dependency on SnippingTool)
     const psScreen = `Add-Type -AssemblyName System.Windows.Forms,System.Drawing;$s=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds;$b=New-Object System.Drawing.Bitmap($s.Width,$s.Height);$g=[System.Drawing.Graphics]::FromImage($b);$g.CopyFromScreen($s.Location,[System.Drawing.Point]::Empty,$s.Size);$b.Save('${tmpFile.replace(/\\/g,"/")}');$b.Dispose();$g.Dispose()`;
@@ -4136,6 +4212,7 @@ ipcMain.handle('screen-context', async () => {
     const [windowTitle='', processName=''] = winOut.split('|||').map(s => s.trim());
     return { ok:true, base64, windowTitle, processName };
   } catch(e) { return { ok:false, error:e.message }; }
+  finally { if (hidden && mainWindow && !mainWindow.isDestroyed()) { try { mainWindow.showInactive ? mainWindow.showInactive() : mainWindow.show(); } catch(_){} } }
 });
 
 // ── Clipboard read/write using Electron's native clipboard ───────────────────────

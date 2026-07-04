@@ -49,6 +49,9 @@ class CoWorkEngine {
     s.log.push(entry); s.done.push(task); s.lastResult = result;
     s.memory[task.id || ('t' + s.step)] = { ok: !!result.ok, output: result.output || null }; // task memory
     this._log('cowork.step', { id, step: s.step, ok: !!result.ok });
+    // An interrupt that arrived WHILE this step was in flight must be honored: record
+    // the step (work isn't lost) but do NOT flip to completed or continue/recover.
+    if (s.status === 'interrupted') { return { ...this._snapshot(s), lastStep: entry }; }
     if (result.done) { s.status = 'completed'; this._emit('cowork:done', { id }); }
     else if (!result.ok && attempt > this._maxRetries) { const recovery = await this._plan(s, result); if (recovery.length) s.tasks.unshift(...recovery); else if (!s.tasks.length) { s.status = 'failed'; s.reason = 'unrecoverable: ' + (result.error || 'step failed'); } }
     return { ...this._snapshot(s), lastStep: entry };
@@ -75,7 +78,7 @@ class CoWorkEngine {
   _log(a, m) { if (this._audit && this._audit.record) { try { this._audit.record({ action: a, meta: m }); } catch (_) {} } }
 }
 
-function normTask(t) { if (typeof t === 'string') return { type: 'command', command: t, desc: t }; return { id: t.id, type: t.type || 'command', command: t.command, args: t.args || [], desc: t.desc || t.command || t.type, tool: t.tool, done: !!t.done, risk: t.risk, approved: t.approved }; }
+function normTask(t) { if (typeof t === 'string') return { type: 'command', command: t, desc: t }; return { id: t.id, type: t.type || 'command', command: t.command, args: t.args || [], path: t.path, content: t.content, desc: t.desc || t.command || t.path || t.type, tool: t.tool, done: !!t.done, risk: t.risk, approved: t.approved }; }
 
 assertImplements(CoWorkEngine.prototype, ICoWorkEngine, 'CoWorkEngine');
 module.exports = { CoWorkEngine };

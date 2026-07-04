@@ -94,7 +94,9 @@ class SqliteVectorStore {
   _row(r) {
     return {
       id: r.id, docId: r.docId, index: r.idx, text: r.text, tokens: r.tokens, embModel: r.model,
-      vector: Array.from(new Float32Array(r.vector.buffer, r.vector.byteOffset, r.dim)),
+      // Copy into a fresh, 4-byte-aligned buffer first — a Float32Array view over a
+      // non-aligned sql.js BLOB byteOffset throws RangeError.
+      vector: (() => { const u8 = Uint8Array.from(r.vector); return Array.from(new Float32Array(u8.buffer, 0, r.dim)); })(),
       source: _json(r.source, {}), contentHash: r.contentHash, scope: r.scope, owner: r.owner,
       accessTags: _json(r.accessTags, []), sourceTrust: r.trust, createdAt: r.createdAt, updatedAt: r.updatedAt,
     };

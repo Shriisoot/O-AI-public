@@ -145,6 +145,8 @@ contextBridge.exposeInMainWorld('oai', {
   vmStart:   (name)   => ipcRenderer.invoke('vm-start', { name }),
   vmStop:    (name)   => ipcRenderer.invoke('vm-stop', { name }),
   vmStatus:  (name)   => ipcRenderer.invoke('vm-status', { name }),
+  vmExec:    (name, command, args) => ipcRenderer.invoke('vm-exec', { name, command, args }),
+  vmCreds:   (username, password)  => ipcRenderer.invoke('vm-creds', { username, password }),
   // MCP
   mcpList:    ()          => ipcRenderer.invoke('mcp-list'),
   mcpImport:  (config)    => ipcRenderer.invoke('mcp-import', { config }),
@@ -155,6 +157,8 @@ contextBridge.exposeInMainWorld('oai', {
   gmemGet:   (ns, key)        => ipcRenderer.invoke('gmem-get', { ns, key }),
   gmemSet:   (ns, key, value) => ipcRenderer.invoke('gmem-set', { ns, key, value }),
   gmemStats: ()               => ipcRenderer.invoke('gmem-stats'),
+  // Agent cursor overlay (opt-in)
+  setAgentCursor: (on) => ipcRenderer.invoke('agent-cursor-toggle', { on }),
   // Desktop pet (floating overlay window)
   setPetMood:     (mood, ms) => ipcRenderer.send('pet-mood',      { mood, ms }),
   petSay:         (text, ms) => ipcRenderer.send('pet-say',       { text, ms }),

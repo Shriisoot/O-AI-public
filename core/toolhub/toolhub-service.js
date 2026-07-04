@@ -105,8 +105,16 @@ class ToolHubService {
   mcpList() { return this.mcpManager ? this.mcpManager.list() : []; }
 
   _gate(perm, meta) {
-    if (this._perm && typeof this._perm.check === 'function') { try { if (this._perm.check(perm, meta || {}).decision === 'deny') return { ok: false, reason: 'permission denied: ' + perm }; } catch (_) {} }
-    if (this._gov && typeof this._gov.gate === 'function') { try { if (this._gov.gate({ tool: 'toolhub', permission: perm, meta }).decision === 'deny') return { ok: false, reason: 'governance denied' }; } catch (_) {} }
+    // Fail CLOSED: an error while checking permission/governance must never be read
+    // as "allowed". (Prior code swallowed the throw and fell through to ok:true.)
+    if (this._perm && typeof this._perm.check === 'function') {
+      let d; try { d = this._perm.check(perm, meta || {}).decision; } catch (e) { return { ok: false, reason: 'permission check error: ' + e.message }; }
+      if (d === 'deny') return { ok: false, reason: 'permission denied: ' + perm };
+    }
+    if (this._gov && typeof this._gov.gate === 'function') {
+      let d; try { d = this._gov.gate({ tool: 'toolhub', permission: perm, meta }).decision; } catch (e) { return { ok: false, reason: 'governance error: ' + e.message }; }
+      if (d === 'deny') return { ok: false, reason: 'governance denied' };
+    }
     return { ok: true };
   }
 
