@@ -11,7 +11,7 @@ const { createSuite } = require('./framework');
 
 const { AudioInputPipeline, VAD, NoiseGate, rms } = require('../core/voice/audio-pipeline');
 const { STTManager, TranscriptNormalizer, MockSTTProvider } = require('../core/voice/stt');
-const { TTSManager, UtterancePlanner, DelegatingTTSProvider, splitSentences } = require('../core/voice/tts');
+const { TTSManager, UtterancePlanner, DelegatingTTSProvider, KokoroTTSProvider, splitSentences } = require('../core/voice/tts');
 const { AudioOutputManager } = require('../core/voice/output-manager');
 const { SpeakerRegistry, cosine } = require('../core/voice/speaker');
 const { VoiceCommandFramework } = require('../core/voice/command-framework');
@@ -66,6 +66,12 @@ createSuite('voice').run(async (s) => {
     const del = new TTSManager({ providers: [new DelegatingTTSProvider({ synthesize: async (text) => { seen = text; return { voice: 'neural' }; } })] });
     const u2 = await del.synthesize('hey');
     s.ok('tts: delegating provider wraps renderer fn', seen === 'hey' && u2.voice === 'neural' && !!u2.id);
+    // Kokoro neural TTS (offline) — synth seam returns wav audio
+    const kok = new TTSManager({ providers: [new KokoroTTSProvider({ synth: async (text, o) => ({ wav: 'BASE64WAV', sampleRate: 24000, voice: o.voice }) })] });
+    const u3 = await kok.synthesize('hi there', { voice: 'bm_george' });
+    s.ok('tts: kokoro synthesizes wav audio with the chosen voice', u3.ok && u3.audio === 'BASE64WAV' && u3.voice === 'bm_george' && u3.format === 'wav' && u3.sampleRate === 24000);
+    s.eq('tts: kokoro falls back to default voice for an unknown voice', (await kok.synthesize('hi', { voice: 'nope' })).voice, 'af_heart');
+    s.throws('tts: kokoro requires a synth seam', () => new KokoroTTSProvider({}));
   }
 
   // ════════════════ Audio output manager (queue + barge-in) ════════════════

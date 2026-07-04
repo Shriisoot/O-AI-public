@@ -864,6 +864,37 @@ ipcMain.handle('transcribe-audio', async (_, { samples, sampleRate, language }) 
   } catch (e) { return { ok:false, error: e.message }; }
 });
 
+// ── Kokoro neural TTS (offline, natural, CPU-friendly). Loaded lazily on first
+//    use (same pattern as Whisper) via kokoro-js. Generates a WAV the renderer
+//    plays. Graceful fallback if the package/model isn't available. ──
+let kokoroTTS = null, kokoroLoading = false, kokoroError = null;
+async function getKokoroTTS() {
+  if (kokoroTTS) return kokoroTTS;
+  if (kokoroLoading) { while (kokoroLoading) await new Promise(r => setTimeout(r, 200)); return kokoroTTS; }
+  kokoroLoading = true;
+  try {
+    const { KokoroTTS } = await import('kokoro-js');
+    kokoroTTS = await KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX', { dtype: 'q8' });
+    kokoroError = null; log('[kokoro] ready');
+  } catch (e) {
+    kokoroError = e.message; kokoroTTS = null;
+    log('[kokoro] load failed: ' + e.message + ' (run: npm install kokoro-js)');
+  } finally { kokoroLoading = false; }
+  return kokoroTTS;
+}
+ipcMain.handle('kokoro-preload', async () => { await getKokoroTTS(); return { ok: !!kokoroTTS, error: kokoroError }; });
+ipcMain.handle('kokoro-status',  async () => ({ ok:true, ready: !!kokoroTTS, loading: kokoroLoading, error: kokoroError }));
+ipcMain.handle('tts-kokoro', async (_, { text, voice }) => {
+  try {
+    const tts = await getKokoroTTS();
+    if (!tts) return { ok:false, error: kokoroError || 'Kokoro TTS not installed (run: npm install kokoro-js)' };
+    const audio = await tts.generate(String(text || '').slice(0, 1000), { voice: voice || 'af_heart' });
+    const wav = audio && typeof audio.toWav === 'function' ? audio.toWav() : null;
+    if (!wav) return { ok:false, error: 'Kokoro produced no audio' };
+    return { ok:true, wav: Buffer.from(wav).toString('base64'), sampleRate: (audio && audio.sampling_rate) || 24000, voice: voice || 'af_heart' };
+  } catch (e) { return { ok:false, error: e.message }; }
+});
+
 // ── PC scan state ─────────────────────────────────────────────────
 let activeScan = false;
 let scanData = null;

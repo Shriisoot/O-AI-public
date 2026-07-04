@@ -31,6 +31,10 @@ contextBridge.exposeInMainWorld('oai', {
   transcribeAudio: o=>ipcRenderer.invoke('transcribe-audio',o),
   whisperStatus:   ()=>ipcRenderer.invoke('whisper-status'),
   whisperPreload:  ()=>ipcRenderer.invoke('whisper-preload'),
+  // Kokoro neural TTS (offline)
+  kokoroSpeak:     (text,voice)=>ipcRenderer.invoke('tts-kokoro',{text,voice}),
+  kokoroStatus:    ()=>ipcRenderer.invoke('kokoro-status'),
+  kokoroPreload:   ()=>ipcRenderer.invoke('kokoro-preload'),
   // Commands
   runCommand:  t=>ipcRenderer.invoke('run-command',t),
   // PC Scanner
