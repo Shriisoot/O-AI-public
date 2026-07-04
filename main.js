@@ -4024,8 +4024,9 @@ ipcMain.handle('desktop-screenshot', async (_, opts) => {
       const t = String(opts.window).replace(/'/g, "''");
       try { await new Promise(r => cp.exec(`powershell -NoProfile -Command "(New-Object -ComObject WScript.Shell).AppActivate('${t}')"`, () => r())); await new Promise(r => setTimeout(r, 350)); } catch (_) {}
     }
-    // Hide O-AI's own window so it no longer covers half the screen during capture.
-    if (opts.excludeSelf !== false && mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) {
+    // Hide O-AI's own window only when explicitly requested (an agent screen-read),
+    // so a repeated/background caller can never make the window flicker on a loop.
+    if (opts.excludeSelf === true && mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) {
       mainWindow.hide(); hidden = true; await new Promise(r => setTimeout(r, 220));
     }
     const tmpFile = path.join(os.tmpdir(), `oai_screen_${Date.now()}.png`);
@@ -4221,12 +4222,14 @@ ipcMain.handle('desktop-focus', async (_, { processName }) => {
 // ── Screen context: screenshot + foreground window title/process ──────────────────
 // This powers the agent's "watch screen" / "read_screen" step. Returns a PNG screenshot
 // as base64 along with the title and process name of whatever window currently has focus.
-ipcMain.handle('screen-context', async () => {
+ipcMain.handle('screen-context', async (_, opts) => {
+  opts = opts || {};
   let hidden = false;
   try {
-    // Hide O-AI first so it doesn't cover the screen — and so the foreground-window
-    // detection below reports the REAL app (Chrome/desktop/etc.), not O-AI itself.
-    if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) { mainWindow.hide(); hidden = true; await new Promise(r => setTimeout(r, 220)); }
+    // Only hide O-AI when the caller explicitly asks (an agent screen-read). The
+    // background screen-watcher polls this every few seconds and must NOT hide the
+    // window — doing so made it vanish + reappear on a loop (looked like restarting).
+    if (opts.excludeSelf && mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) { mainWindow.hide(); hidden = true; await new Promise(r => setTimeout(r, 220)); }
     const tmpFile = path.join(os.tmpdir(), `oai_sc_${Date.now()}.png`);
     // Screenshot via GDI CopyFromScreen (no dependency on SnippingTool)
     const psScreen = `Add-Type -AssemblyName System.Windows.Forms,System.Drawing;$s=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds;$b=New-Object System.Drawing.Bitmap($s.Width,$s.Height);$g=[System.Drawing.Graphics]::FromImage($b);$g.CopyFromScreen($s.Location,[System.Drawing.Point]::Empty,$s.Size);$b.Save('${tmpFile.replace(/\\/g,"/")}');$b.Dispose();$g.Dispose()`;

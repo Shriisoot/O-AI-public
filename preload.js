@@ -105,7 +105,7 @@ contextBridge.exposeInMainWorld('oai', {
   openFolder:   p=>ipcRenderer.invoke('open-folder',p),
   chooseFolder: ()=>ipcRenderer.invoke('choose-folder'),
   // Desktop Agent controls
-  screenshot:    ()=>ipcRenderer.invoke('desktop-screenshot'),
+  screenshot:    (opts)=>ipcRenderer.invoke('desktop-screenshot', opts||{}),
   mouseMove:     (x,y)=>ipcRenderer.invoke('desktop-move',{x,y}),
   mouseClick:    (x,y,btn)=>ipcRenderer.invoke('desktop-click',{x,y,button:btn||'left'}),
   typeText:      (text)=>ipcRenderer.invoke('desktop-type',{text}),
@@ -115,7 +115,7 @@ contextBridge.exposeInMainWorld('oai', {
   getProcesses:  ()=>ipcRenderer.invoke('get-processes'),
   manageProcess: (action,target)=>ipcRenderer.invoke('manage-process',{action,target}),
   focusWindow:   (name)=>ipcRenderer.invoke('desktop-focus',{processName:name}),
-  screenContext:    ()=>ipcRenderer.invoke('screen-context'),
+  screenContext:    (opts)=>ipcRenderer.invoke('screen-context', opts||{}),
   readClipboard:    ()=>ipcRenderer.invoke('read-clipboard'),
   writeClipboard:   (text)=>ipcRenderer.invoke('write-clipboard',{text}),
   getChromeProfiles:()=>ipcRenderer.invoke('get-chrome-profiles'),

@@ -2030,7 +2030,7 @@ function launchUI(){
       }
       async function _snap(){
         if(!OAI||!OAI.screenContext) return;
-        var r=await OAI.screenContext(); _showScreenshot(r);
+        var r=await OAI.screenContext({excludeSelf:true}); _showScreenshot(r);
       }
       if(_swSnap)_swSnap.addEventListener('click',_snap);
       if(_swImg)_swImg.addEventListener('click',function(){
@@ -4545,7 +4545,7 @@ async function executeAgentStep(step,num,total){
       agentLog('Could not get system info','err'); return{ok:false};
     } else if(step.type==='screenshot'){
       if(OAI.screenContext||OAI.screenshot){
-        var sc=OAI.screenContext?await OAI.screenContext():await OAI.screenshot();
+        var sc=OAI.screenContext?await OAI.screenContext({excludeSelf:true}):await OAI.screenshot({excludeSelf:true});
         if(sc.ok){
           agentLog('Screenshot captured'+(sc.windowTitle?' — '+sc.windowTitle:''),'ok');
           window._lastScreenshot=sc.base64||null;
@@ -4560,7 +4560,7 @@ async function executeAgentStep(step,num,total){
     } else if(step.type==='read_screen'||step.type==='watch_screen'||step.type==='see_screen'||step.type==='look_at_screen'){
       // Capture screen AND report active window context — agent's "vision"
       if(!OAI.screenContext&&!OAI.screenshot){ agentLog('Screen capture not available','err'); return{ok:false}; }
-      var _rs=OAI.screenContext?await OAI.screenContext():await OAI.screenshot();
+      var _rs=OAI.screenContext?await OAI.screenContext({excludeSelf:true}):await OAI.screenshot({excludeSelf:true});
       if(_rs.ok){
         var _rsCtx='Active window: '+(_rs.windowTitle||'Unknown')+(_rs.processName?' ('+_rs.processName+')':'');
         agentLog('Screen captured — '+_rsCtx,'ok');
