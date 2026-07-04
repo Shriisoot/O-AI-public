@@ -350,24 +350,30 @@ function getTracker() {
 }
 
 // ── Web fetch ─────────────────────────────────────────────────────
-function fetchUrl(url, maxBytes = 300000, timeoutMs = 20000) {
+function fetchUrl(url, maxBytes = 300000, timeoutMs = 20000, _redirs = 0) {
   return new Promise((resolve, reject) => {
-    const proto = url.startsWith('https') ? https : http;
+    let proto;
+    try { proto = url.startsWith('https') ? https : http; } catch { return reject(new Error('Bad URL')); }
     const req = proto.get(url, {
       headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/121 Safari/537.36', 'Accept': 'text/html,*/*', 'Accept-Language': 'en-US,en;q=0.9' },
       timeout: timeoutMs,
     }, res => {
       // Skip error pages
       if (res.statusCode === 404 || res.statusCode === 403 || res.statusCode >= 500) {
+        res.resume(); // drain so the socket is freed
         reject(new Error('HTTP ' + res.statusCode));
         return;
       }
       if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-        let loc = res.headers.location;
-        if (loc.startsWith('/')) { try { const u=new URL(url); loc=u.origin+loc; } catch {} }
-        return resolve(fetchUrl(loc, maxBytes));
+        res.resume();
+        // Bounded redirects — a self-referential or A→B→A loop must NOT recurse forever.
+        if (_redirs >= 6) { reject(new Error('Too many redirects')); return; }
+        let loc;
+        try { loc = new URL(res.headers.location, url).href; } catch { loc = res.headers.location; }
+        // Thread timeout + depth through the hop (was resetting timeout and unbounded before).
+        return resolve(fetchUrl(loc, maxBytes, timeoutMs, _redirs + 1));
       }
-      if (res.statusCode !== 200) return reject(new Error('HTTP ' + res.statusCode));
+      if (res.statusCode !== 200) { res.resume(); return reject(new Error('HTTP ' + res.statusCode)); }
       const chunks = []; let total = 0;
       res.on('data', c => { total += c.length; if (total < maxBytes) chunks.push(c); });
       res.on('end', () => resolve(Buffer.concat(chunks).toString('utf8', 0, maxBytes)));
@@ -2566,6 +2572,8 @@ function aiPostJson(hostname, path_, headers, body) {
       });
     });
     req.on('error', reject);
+    // Never hang the "Test Connection" / teach call forever on a stalled TLS socket.
+    req.setTimeout(60000, () => req.destroy(new Error('AI request timed out after 60s')));
     req.write(bodyStr); req.end();
   });
 }
@@ -2584,6 +2592,7 @@ function aiGetJson(hostname, path_, headers) {
       });
     });
     req.on('error', reject);
+    req.setTimeout(30000, () => req.destroy(new Error('AI request timed out after 30s')));
     req.end();
   });
 }
@@ -3882,14 +3891,23 @@ ipcMain.handle('read-exif', async (_, filePath) => {
     // Parse basic JPEG EXIF markers manually (no external library needed)
     if (data[0] === 0xFF && data[1] === 0xD8) {
       results.format = 'JPEG';
+      // Correct JPEG marker walk: only segments with a length payload carry one.
+      // Standalone markers (SOI/EOI/RST/TEM) have no length, and after SOS the
+      // entropy-coded scan data is full of 0xFF bytes that are NOT markers — the
+      // old code read a "length" off those and jumped to garbage (or threw).
       let i = 2;
-      while (i < data.length - 2) {
+      while (i < data.length - 1) {
         if (data[i] !== 0xFF) { i++; continue; }
-        const marker = data[i+1];
+        let marker = data[i+1];
+        while (marker === 0xFF && i + 1 < data.length) { i++; marker = data[i+1]; } // skip fill bytes
+        if (marker === 0xD8 || marker === 0xD9 || marker === 0x01 || (marker >= 0xD0 && marker <= 0xD7)) { i += 2; continue; } // standalone, no length
+        if (marker === 0xDA) break; // Start Of Scan — image data follows, stop
+        if (i + 4 > data.length) break;
+        const segLen = data.readUInt16BE(i+2);
+        if (segLen < 2) break; // malformed — bail instead of looping
         if (marker === 0xE1) {
           // APP1 / EXIF data
-          const segLen = data.readUInt16BE(i+2);
-          const seg = data.slice(i+4, i+2+segLen);
+          const seg = data.slice(i+4, Math.min(i+2+segLen, data.length));
           if (seg.slice(0,4).toString() === 'Exif') {
             results.hasExif = true;
             // Basic EXIF parsing - look for GPS and timestamp strings
@@ -3902,8 +3920,7 @@ ipcMain.handle('read-exif', async (_, filePath) => {
             if (softMatch) results.exif.Software = softMatch[1].trim();
           }
         }
-        const segLen2 = data.readUInt16BE(i+2);
-        i += 2 + segLen2;
+        i += 2 + segLen;
       }
     } else if (data[0] === 0x89 && data[1] === 0x50) {
       results.format = 'PNG';

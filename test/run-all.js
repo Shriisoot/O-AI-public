@@ -35,6 +35,8 @@ const SUITES = [
   { id: 'memory_hub', file: 'memory_hub_test.js', area: 'Global memory: cross-module sync + persistence' },
   { id: 'extension', file: 'extension_routing_test.js', area: 'Browser extension routing' },
   { id: 'desktop', file: 'agent_routing_test.js', area: 'Desktop agent routing + _planSane' },
+  { id: 'features', file: 'feature_tasks_test.js', area: 'Feature tasks: routing/sanity/URL/path/verdict (live-extracted)' },
+  { id: 'backend_fetch', file: 'backend_fetch_test.js', area: 'Backend fetchUrl: bounded redirects (live-extracted)' },
 ];
 
 // Quality gates — release is blocked unless every one holds.
