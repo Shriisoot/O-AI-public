@@ -141,6 +141,7 @@ const { ProductionReadinessService } = require('./core/production/production-ser
 const oaiTrainingMod = require('./core/training'); // M21: dataset intelligence + training pipeline
 const oaiToolhubMod = require('./core/toolhub'); // M22: tool ecosystem + MCP + VM + co-work + knowledge
 const { GlobalMemory } = require('./core/memory-hub'); // M23: unified cross-module memory
+const oaiStudioMod = require('./core/studio'); // M25: O-AI Studio (AI creation platform)
 let oaiBus = null, oaiTools = null, oaiMemory = null, oaiPerms = null, oaiAudit = null, oaiRag = null; // initialized in startOaiBridge()
 let oaiAgentReg = null, oaiAgents = null; // M8: agent registry + orchestrator
 let oaiSources = null, oaiPlugins = null; // M9: RAG source registry ref + plugin manager
@@ -158,6 +159,7 @@ let oaiProd = null; // M20: production readiness service (capstone)
 let oaiTraining = null; // M21: dataset intelligence + training pipeline service
 let oaiToolhub = null; // M22: tool ecosystem service (library + MCP + VM + co-work + knowledge)
 let oaiGlobalMemory = null; // M23: unified memory shared by chat/agent/cowork/vm/toolrunner/mcp
+let oaiStudio = null; // M25: O-AI Studio service (AI creation platform)
 
 // ── Crash prevention: never let an unexpected error take the whole app down ──
 process.on('uncaughtException', (err) => {
@@ -343,6 +345,15 @@ ipcMain.handle('mcp-delete',  async (_, { name }) => { try { if (!oaiToolhub) re
 ipcMain.handle('gmem-get', async (_, { ns, key }) => { try { if (!oaiGlobalMemory) return { ok:false }; return { ok:true, value: oaiGlobalMemory.get(ns || 'shared', key) }; } catch (e) { return { ok:false, error:e.message }; } });
 ipcMain.handle('gmem-set', async (_, { ns, key, value }) => { try { if (!oaiGlobalMemory) return { ok:false }; oaiGlobalMemory.set(ns || 'shared', key, value); return { ok:true }; } catch (e) { return { ok:false, error:e.message }; } });
 ipcMain.handle('gmem-stats', async () => { try { if (!oaiGlobalMemory) return { ok:false }; return { ok:true, stats: oaiGlobalMemory.stats() }; } catch (e) { return { ok:false, error:e.message }; } });
+// O-AI Studio (M25)
+ipcMain.handle('studio-blueprint', async (_, { description, opts }) => { try { if (!oaiStudio) return { ok:false, error:'studio starting' }; return { ok:true, blueprint: oaiStudio.blueprint(description || '', opts || {}) }; } catch (e) { return { ok:false, error:e.message }; } });
+ipcMain.handle('studio-create',    async (_, { description, opts }) => { try { if (!oaiStudio) return { ok:false, error:'studio starting' }; return await oaiStudio.createAI(description || '', Object.assign({ autoApprove:true }, opts || {})); } catch (e) { return { ok:false, error:e.message }; } });
+ipcMain.handle('studio-build',     async (_, { blueprint, opts }) => { try { if (!oaiStudio) return { ok:false }; return await oaiStudio.build(blueprint, Object.assign({ autoApprove:true }, opts || {})); } catch (e) { return { ok:false, error:e.message }; } });
+ipcMain.handle('studio-list',      async (_, { filter }) => { try { if (!oaiStudio) return { ok:false }; return { ok:true, ais: oaiStudio.list(filter || {}) }; } catch (e) { return { ok:false, error:e.message }; } });
+ipcMain.handle('studio-get',       async (_, { id }) => { try { if (!oaiStudio) return { ok:false }; return { ok:true, ai: oaiStudio.get(id) }; } catch (e) { return { ok:false, error:e.message }; } });
+ipcMain.handle('studio-templates', async () => { try { if (!oaiStudio) return { ok:false }; return { ok:true, templates: oaiStudio.templates() }; } catch (e) { return { ok:false, error:e.message }; } });
+ipcMain.handle('studio-remove',    async (_, { id }) => { try { if (!oaiStudio) return { ok:false }; return oaiStudio.remove(id); } catch (e) { return { ok:false, error:e.message }; } });
+ipcMain.handle('studio-favorite',  async (_, { id, on }) => { try { if (!oaiStudio) return { ok:false }; return oaiStudio.favorite(id, on); } catch (e) { return { ok:false, error:e.message }; } });
 
 // ── Activity tracker (init after DATA_DIR is ready) ───────────────
 let activityTracker = null;
@@ -1843,6 +1854,29 @@ function initToolhub() {
   log('[toolhub] ready — ' + st.tools + ' catalog tools / ' + oaiToolhub.categories().length + ' categories, ' + st.installed + ' installed, guarded exec (perm+gov, VM-preferred), MCP+VM+co-work+knowledge, /api/v1 toolhub.*');
 }
 
+// ── M25: O-AI Studio init. The AI CREATION PLATFORM — the user describes an AI
+//    ("an AI cybersecurity expert", "an AI that builds desktop apps") and the
+//    Builder orchestrates planners (capability→knowledge→memory→tools→workflows→
+//    agents→model→deployment→training-decision→evaluation), generates an editable
+//    Blueprint with reasoning, then on approval builds → validates → benchmarks →
+//    certifies → packages → documents → stores in the AI Library. Training is only
+//    ONE optional strategy (rarely chosen). Reuses M21 (dataset/eval/verify/hardware),
+//    M22 (tool registry + MCP), M23 (global memory). ──
+function initStudio() {
+  if (oaiStudio) return;
+  oaiStudio = oaiStudioMod.createStudio({
+    audit: oaiAudit, bus: oaiBus, permission: oaiPerms, governance: oaiGov,
+    load: readStore, save: writeStore,                          // AI Library persistence
+    toolhub: oaiToolhub, toolRegistry: oaiToolhub && oaiToolhub.registry, // tool + MCP planning
+    memoryView: oaiGlobalMemory ? oaiGlobalMemory.view('shared') : null,  // personalization profile/consent
+    memory: oaiGlobalMemory,
+    gpuProbe: null,                                              // honest: no GPU asserted unless probed
+  });
+  if (oaiApi) oaiStudio.registerApi(oaiApi);
+  const s = oaiStudio.stats();
+  log('[studio] ready — AI creation platform, ' + s.templates + ' templates, ' + s.count + ' AIs in library, /api/v1 studio.*');
+}
+
 function startOaiBridge() {
   if (oaiBridge) return;
   // ── M1: initialize Core seams (once). Behavior-preserving wrappers. ──
@@ -1875,6 +1909,7 @@ function startOaiBridge() {
     initProduction(); // M20 (FINAL): production readiness + certification capstone over M1–M19
     initTraining(); // M21: dataset intelligence + training pipeline (orchestrator + providers + capability verifier)
     initToolhub(); // M22: tool ecosystem (hybrid registry + guarded exec + MCP + VM + co-work + knowledge)
+    initStudio(); // M25: O-AI Studio (AI creation platform — builder + planners + blueprint + validation + library)
     initRag().catch(e => log('[rag] init failed: ' + e.message));
   }
   const setCors = (res) => {

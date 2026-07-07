@@ -37,6 +37,7 @@
     'prod:read': 'low', 'prod:certify': 'high',
     'training:read': 'low', 'training:run': 'high',
     'tool:read': 'low', 'tool:install': 'high', 'tool:run': 'high',
+    'studio:read': 'low', 'studio:build': 'medium', 'studio:deploy': 'high',
     'mcp:connect': 'high', 'vm:control': 'high', 'cowork:run': 'high', 'knowledge:refresh': 'medium',
     'filesystem:write': 'high', 'terminal': 'high', 'execute': 'high',
     'process': 'high', 'admin': 'high', 'administrator': 'high', 'system': 'high',

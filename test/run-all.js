@@ -33,6 +33,7 @@ const SUITES = [
   { id: 'training', file: 'training_test.js', area: 'Training: intent/discovery/rank/clean/plan/orchestrator/verify/report' },
   { id: 'toolhub', file: 'toolhub_test.js', area: 'Tool ecosystem: registry/search/install/exec/MCP/VM/co-work/knowledge' },
   { id: 'memory_hub', file: 'memory_hub_test.js', area: 'Global memory: cross-module sync + persistence' },
+  { id: 'studio', file: 'studio_test.js', area: 'O-AI Studio: builder/planners/blueprint/validation/package/library' },
   { id: 'extension', file: 'extension_routing_test.js', area: 'Browser extension routing' },
   { id: 'desktop', file: 'agent_routing_test.js', area: 'Desktop agent routing + _planSane' },
   { id: 'features', file: 'feature_tasks_test.js', area: 'Feature tasks: routing/sanity/URL/path/verdict (live-extracted)' },
@@ -40,7 +41,7 @@ const SUITES = [
 ];
 
 // Quality gates — release is blocked unless every one holds.
-const GATES = { requireAllPass: true, minSuites: 23, minTotalTests: 300 };
+const GATES = { requireAllPass: true, minSuites: 26, minTotalTests: 300 };
 
 function runSuite(s) {
   const p = path.join(__dirname, s.file);

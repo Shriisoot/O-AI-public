@@ -44,3 +44,8 @@ credentials.json
 
 # Claude Code private settings
 .claude/
+
+# Private master-spec / design prompts (keep OUT of the public repo)
+O-Ai DOC PROMPT/
+Start_here.txt
+o-ai Fable prompt.md

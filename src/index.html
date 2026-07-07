@@ -674,7 +674,7 @@ button, .ni, .ibtn, .sbtn, .btn, .pi, .tb-dot,
         <button class="ni" data-view="v-scanner">
           <svg class="ni-ico" viewBox="0 0 15 15" fill="none"><rect x="1" y="1" width="13" height="13" rx="2" stroke="currentColor" stroke-width="1.2"/><line x1="4" y1="5" x2="11" y2="5" stroke="currentColor" stroke-width="1"/><line x1="4" y1="7.5" x2="11" y2="7.5" stroke="currentColor" stroke-width="1"/><line x1="4" y1="10" x2="8" y2="10" stroke="currentColor" stroke-width="1"/></svg>PC Scanner
         </button>
-        <button class="ni gold" data-view="v-train"><svg class="ni-ico" viewBox="0 0 15 15" fill="none"><path d="M7.5 1l1.8 3.6L13 5.6l-2.8 2.7.7 3.8L7.5 10l-3.4 2.1.7-3.8L2 5.6l3.7-.5z" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/></svg>Train LLM</button>
+        <button class="ni gold" data-view="v-studio"><svg class="ni-ico" viewBox="0 0 15 15" fill="none"><path d="M7.5 1l1.8 3.6L13 5.6l-2.8 2.7.7 3.8L7.5 10l-3.4 2.1.7-3.8L2 5.6l3.7-.5z" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/></svg>AI Studio</button>
         <button class="ni" data-view="v-ocode"><svg class="ni-ico" viewBox="0 0 15 15" fill="none"><path d="M5 4L2 7.5 5 11M10 4l3 3.5L10 11M8.5 2.5l-2 10" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>O-Code</button>
         <button class="ni" data-view="v-settings"><svg class="ni-ico" viewBox="0 0 15 15" fill="none"><circle cx="7.5" cy="7.5" r="2" stroke="currentColor" stroke-width="1.2"/><path d="M7.5 1v2M7.5 12v2M1 7.5h2M12 7.5h2M3.2 3.2l1.4 1.4M10.4 10.4l1.4 1.4M3.2 11.8l1.4-1.4M10.4 4.6l1.4-1.4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>Settings</button>
       </div>
@@ -1211,6 +1211,27 @@ button, .ni, .ibtn, .sbtn, .btn, .pi, .tb-dot,
       </div>
     </div>
 
+    <!-- O-AI STUDIO -->
+    <div class="view" id="v-studio" style="padding:24px;gap:14px;">
+      <div class="sec-hd"><div class="sec-title">O-AI Studio</div><div class="sec-cnt">Describe the AI you want — the Builder plans its knowledge, memory, tools, agents, model &amp; deployment (training only if it helps), shows you a Blueprint with reasoning, then builds, validates and stores it in your AI Library.</div></div>
+      <div id="std-tabs" style="display:flex;gap:2px;border-bottom:1px solid var(--border);flex-wrap:wrap;">
+        <button class="th-tab act" data-stab="create">Create AI</button>
+        <button class="th-tab" data-stab="library">My AI Library</button>
+        <button class="th-tab" data-stab="templates">Templates</button>
+      </div>
+      <div id="std-create">
+        <div style="display:flex;gap:8px;">
+          <input id="std-desc" placeholder="e.g. an AI cybersecurity expert · an AI that builds desktop apps · an AI teacher" style="flex:1;padding:11px 13px;background:var(--s2);border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:13px;outline:none;">
+          <button id="std-plan" style="padding:11px 18px;background:var(--s2);border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:13px;cursor:pointer;">Plan</button>
+          <button id="std-build" style="padding:11px 18px;background:var(--gold);border:1px solid var(--gold-border);border-radius:8px;color:#111;font-size:13px;font-weight:600;cursor:pointer;">⚡ Build AI</button>
+        </div>
+        <div id="std-status" style="font-size:11px;color:var(--text3);min-height:14px;margin-top:8px;"></div>
+        <div id="std-blueprint" style="margin-top:10px;"></div>
+      </div>
+      <div id="std-library" style="display:none;flex-direction:column;gap:8px;"></div>
+      <div id="std-templates" style="display:none;flex-wrap:wrap;gap:8px;"></div>
+    </div>
+
     <!-- SETTINGS -->
     <div class="view" id="v-settings" style="padding:24px;gap:0;">
       <div class="sec-title" style="margin-bottom:14px;">Settings</div>
@@ -1536,7 +1557,7 @@ function notify(msg,color){
 }
 
 // ── Nav ────────────────────────────────────────────────────────────
-const VT={'v-dash':'Dashboard','v-scanner':'PC Scanner','v-chat':'Chat','v-memory':'Memory','v-modules':'Modules','v-models':'Model Manager','v-tools':'Tools','v-cowork':'Co-Work','v-vm':'Virtual Machines','v-train':'Train LLM','v-settings':'Settings','v-scan':'PC Scanner','v-ocode':'O-Code'};
+const VT={'v-dash':'Dashboard','v-scanner':'PC Scanner','v-chat':'Chat','v-memory':'Memory','v-modules':'Modules','v-models':'Model Manager','v-tools':'Tools','v-cowork':'Co-Work','v-vm':'Virtual Machines','v-studio':'O-AI Studio','v-train':'Train LLM','v-settings':'Settings','v-scan':'PC Scanner','v-ocode':'O-Code'};
 function navTo(id){
   if(typeof _activity!=='undefined')_activity.activeView=id;
   document.querySelectorAll('.view').forEach(v=>v.classList.remove('act'));
@@ -1546,6 +1567,7 @@ function navTo(id){
   if(id==='v-tools')toolhubInit();
   if(id==='v-cowork')coworkInit();
   if(id==='v-vm')vmInit();
+  if(id==='v-studio')studioInit();
   if(id==='v-agent')renderAgentSelectors();
   document.querySelectorAll('.ni[data-view]').forEach(n=>n.classList.toggle('act',n.dataset.view===id));
 }
@@ -1747,6 +1769,78 @@ async function vmScan(){
     vl.querySelectorAll('button[data-vmstart]').forEach(b=>b.onclick=async()=>{b.disabled=true;b.textContent='Starting…';ss.textContent='Starting VM “'+b.dataset.vmstart+'”…';const r=await window.oai.vmStart(b.dataset.vmstart);ss.textContent=(r&&r.ok)?('Started “'+b.dataset.vmstart+'”'):('Start failed'+(r&&(r.error||r.stderr)?': '+(r.error||r.stderr):''));setTimeout(vmScan,2000);});
     vl.querySelectorAll('button[data-vmstop]').forEach(b=>b.onclick=async()=>{b.disabled=true;b.textContent='Stopping…';const r=await window.oai.vmStop(b.dataset.vmstop);ss.textContent=(r&&r.ok)?('Stopped “'+b.dataset.vmstop+'”'):('Stop failed'+(r&&(r.error||r.stderr)?': '+(r.error||r.stderr):''));setTimeout(vmScan,2000);});
   }catch(e){ss.textContent='Error: '+e.message;}
+}
+
+// ── M25: O-AI Studio panel ──────────────────────────────────────────
+let __stdReady=false, __stdTab='create', __stdBlueprint=null;
+function stdEsc(s){return String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
+function studioInit(){
+  var st=document.getElementById('std-status');
+  if(!window.oai||!window.oai.studioBlueprint){if(st)st.textContent='O-AI Studio unavailable in this build.';return;}
+  if(__stdReady){stdTab(__stdTab);return;} __stdReady=true;
+  document.querySelectorAll('#std-tabs .th-tab').forEach(b=>b.addEventListener('click',()=>stdTab(b.dataset.stab)));
+  var pb=document.getElementById('std-plan'),bb=document.getElementById('std-build'),di=document.getElementById('std-desc');
+  if(pb)pb.addEventListener('click',stdPlan); if(bb)bb.addEventListener('click',stdBuild);
+  if(di)di.addEventListener('keydown',e=>{if(e.key==='Enter')stdPlan();});
+  stdTab('create');
+}
+function stdTab(tab){
+  __stdTab=tab;
+  document.querySelectorAll('#std-tabs .th-tab').forEach(b=>b.classList.toggle('act',b.dataset.stab===tab));
+  var c=document.getElementById('std-create'),l=document.getElementById('std-library'),t=document.getElementById('std-templates');
+  if(c)c.style.display=(tab==='create')?'block':'none';
+  if(l)l.style.display=(tab==='library')?'flex':'none';
+  if(t)t.style.display=(tab==='templates')?'flex':'none';
+  if(tab==='library')stdLoadLibrary(); else if(tab==='templates')stdLoadTemplates();
+}
+async function stdPlan(){
+  var desc=(document.getElementById('std-desc').value||'').trim(); if(!desc)return;
+  var st=document.getElementById('std-status'); st.textContent='Planning your AI…';
+  try{ var r=await window.oai.studioBlueprint(desc,{});
+    if(!r||!r.ok){st.textContent='Plan failed'+(r&&r.error?': '+r.error:'');return;}
+    __stdBlueprint=r.blueprint; stdRenderBlueprint(r.blueprint); st.textContent='Blueprint ready — review it, then Build AI.';
+  }catch(e){st.textContent='Error: '+e.message;}
+}
+function stdRenderBlueprint(bp){
+  var el=document.getElementById('std-blueprint'); if(!el)return;
+  var sec=(t,v)=>'<div style="margin-bottom:8px;"><div style="font-size:10px;color:var(--text3);text-transform:uppercase;letter-spacing:.5px;">'+t+'</div><div style="font-size:12px;color:var(--text);">'+v+'</div></div>';
+  var caps=(bp.capabilities||[]).map(stdEsc).join(', ')||'—';
+  var tools=(bp.tools||[]).map(x=>stdEsc(x.name||x)).join(', ')||'—';
+  var agents=(bp.agents||[]).map(a=>stdEsc(a.role||a.name)).join(', ')||'—';
+  var reasoning=(bp.reasoning||[]).map(x=>'<li style="margin:2px 0;">'+stdEsc(x)+'</li>').join('');
+  el.innerHTML='<div style="background:var(--s1);border:1px solid var(--border);border-radius:12px;padding:16px;">'
+    +'<div style="font-size:15px;font-weight:700;">'+stdEsc(bp.name)+'</div><div style="font-size:12px;color:var(--text2);margin-bottom:12px;">'+stdEsc(bp.purpose)+'</div>'
+    +'<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">'
+    +sec('Capabilities',caps)+sec('Knowledge',stdEsc((bp.knowledge&&bp.knowledge.strategy)||'—'))
+    +sec('Memory',stdEsc((bp.memory&&bp.memory.type)||'—'))+sec('Model',stdEsc((bp.model&&bp.model.baseModel)||'—')+' · '+stdEsc((bp.model&&bp.model.provider)||''))
+    +sec('Tools',tools)+sec('Agents',agents)
+    +sec('Deployment',stdEsc((bp.deployment&&bp.deployment.target)||'—'))+sec('Training',stdEsc((bp.training&&bp.training.strategy)||'no-training'))
+    +'</div><div style="margin-top:12px;"><div style="font-size:10px;color:var(--text3);text-transform:uppercase;">Why these choices</div><ul style="font-size:11px;color:var(--text2);margin:6px 0 0;padding-left:18px;">'+reasoning+'</ul></div>'
+    +(bp.estimatedCost?'<div style="font-size:10px;color:var(--text3);margin-top:10px;">Est. cost: '+(bp.estimatedCost.monthlyUsd?('$'+bp.estimatedCost.monthlyUsd+'/mo'):'free (local)')+' · Est. build: '+((bp.estimatedTime&&bp.estimatedTime.human)||'—')+'</div>':'')+'</div>';
+}
+async function stdBuild(){
+  var desc=(document.getElementById('std-desc').value||'').trim(); if(!desc)return;
+  var st=document.getElementById('std-status'), bb=document.getElementById('std-build');
+  bb.disabled=true; st.textContent='Building your AI — planning, validating, packaging…';
+  try{ var r=await window.oai.studioCreate(desc,{name:__stdBlueprint&&__stdBlueprint.name});
+    if(!r||!r.ok){st.textContent='Build failed'+(r&&r.error?': '+r.error:'');bb.disabled=false;return;}
+    st.innerHTML='✓ Built <b>'+stdEsc((r.ai&&r.ai.name)||'AI')+'</b> — certification <b>'+stdEsc(r.certification||'?')+'</b> · quality '+((r.validation&&r.validation.quality&&r.validation.quality.overall)||'?')+'. Saved to your AI Library.';
+    bb.disabled=false;
+  }catch(e){st.textContent='Build error: '+e.message;bb.disabled=false;}
+}
+async function stdLoadLibrary(){
+  var el=document.getElementById('std-library'); if(!el)return; el.innerHTML='<div style="color:var(--text3);font-size:12px;">Loading…</div>';
+  try{ var r=await window.oai.studioList({}); var ais=(r&&r.ais)||[];
+    el.innerHTML=ais.length?ais.map(a=>'<div style="padding:12px 14px;background:var(--s1);border:1px solid var(--border);border-radius:10px;"><div style="display:flex;align-items:center;gap:8px;"><div style="font-weight:600;font-size:13px;">'+stdEsc(a.name)+'</div><span style="font-size:9px;padding:2px 7px;border-radius:20px;background:var(--gold-bg);color:var(--gold);border:1px solid var(--gold-border);">'+stdEsc(a.certification||'?')+'</span><span style="font-size:10px;color:var(--text3);">v'+stdEsc(a.version)+' · quality '+(a.qualityScore||'?')+'</span><button data-del="'+stdEsc(a.id)+'" class="th-btn danger" style="margin-left:auto;">Delete</button></div><div style="font-size:12px;color:var(--text2);margin-top:4px;">'+stdEsc(a.description||'')+'</div><div style="font-size:10px;color:var(--text3);margin-top:4px;">'+(a.capabilities||[]).slice(0,6).map(stdEsc).join(' · ')+'</div></div>').join(''):'<div style="color:var(--text3);font-size:12px;">No AIs yet — create one in the Create AI tab.</div>';
+    el.querySelectorAll('button[data-del]').forEach(b=>b.onclick=async()=>{await window.oai.studioRemove(b.dataset.del);stdLoadLibrary();});
+  }catch(e){el.innerHTML='<div style="color:var(--red-c);font-size:12px;">Error: '+stdEsc(e.message)+'</div>';}
+}
+async function stdLoadTemplates(){
+  var el=document.getElementById('std-templates'); if(!el)return;
+  try{ var r=await window.oai.studioTemplates(); var ts=(r&&r.templates)||[];
+    el.innerHTML=ts.map(t=>'<button data-tpl="'+stdEsc(t.description)+'" style="text-align:left;padding:12px 14px;background:var(--s1);border:1px solid var(--border);border-radius:10px;cursor:pointer;width:230px;color:var(--text);"><div style="font-weight:600;font-size:13px;">'+stdEsc(t.name)+'</div><div style="font-size:11px;color:var(--text2);margin-top:4px;">'+stdEsc(t.description)+'</div></button>').join('');
+    el.querySelectorAll('button[data-tpl]').forEach(b=>b.onclick=()=>{document.getElementById('std-desc').value=b.dataset.tpl;stdTab('create');stdPlan();});
+  }catch(e){el.innerHTML='<div style="color:var(--red-c);">'+stdEsc(e.message)+'</div>';}
 }
 
 // ── M24: chat tool-use — detect a named tool + action, then actually run it ──

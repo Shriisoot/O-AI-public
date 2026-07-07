@@ -163,6 +163,15 @@ contextBridge.exposeInMainWorld('oai', {
   gmemStats: ()               => ipcRenderer.invoke('gmem-stats'),
   // Agent cursor overlay (opt-in)
   setAgentCursor: (on) => ipcRenderer.invoke('agent-cursor-toggle', { on }),
+  // O-AI Studio (AI creation platform)
+  studioBlueprint: (description, opts) => ipcRenderer.invoke('studio-blueprint', { description, opts }),
+  studioCreate:    (description, opts) => ipcRenderer.invoke('studio-create', { description, opts }),
+  studioBuild:     (blueprint, opts)   => ipcRenderer.invoke('studio-build', { blueprint, opts }),
+  studioList:      (filter)            => ipcRenderer.invoke('studio-list', { filter }),
+  studioGet:       (id)                => ipcRenderer.invoke('studio-get', { id }),
+  studioTemplates: ()                  => ipcRenderer.invoke('studio-templates'),
+  studioRemove:    (id)                => ipcRenderer.invoke('studio-remove', { id }),
+  studioFavorite:  (id, on)            => ipcRenderer.invoke('studio-favorite', { id, on }),
   // Desktop pet (floating overlay window)
   setPetMood:     (mood, ms) => ipcRenderer.send('pet-mood',      { mood, ms }),
   petSay:         (text, ms) => ipcRenderer.send('pet-say',       { text, ms }),
