@@ -233,6 +233,10 @@ nav{padding:12px 9px;flex:1;overflow-y:auto;}
 .mtag.trained{border-color:var(--gold-border);color:var(--gold);background:var(--gold-bg);}
 .mod-acts{position:absolute;top:11px;right:11px;display:flex;gap:3px;opacity:0;transition:opacity .13s;}
 .mod-card:hover .mod-acts{opacity:1;}
+.mod-card.active{border-color:var(--gold-border);box-shadow:0 0 0 1px var(--gold-border) inset;}
+.mod-use{margin-top:11px;width:100%;padding:8px 10px;background:var(--bright);border:1px solid var(--bright);border-radius:7px;color:var(--bg);font-size:12px;font-weight:600;cursor:pointer;transition:all .15s;}
+.mod-use:hover{filter:brightness(1.08);}
+.mod-use.on{background:var(--gold-bg);border-color:var(--gold-border);color:var(--gold);}
 .mab{width:23px;height:23px;border-radius:4px;background:transparent;border:none;color:var(--text3);display:flex;align-items:center;justify-content:center;cursor:pointer;transition:color .13s;}
 .mab:hover{color:var(--text);}
 
@@ -1572,6 +1576,7 @@ function navTo(id){
   if(id==='v-vm')vmInit();
   if(id==='v-studio')studioInit();
   if(id==='v-agent')renderAgentSelectors();
+  if(id==='v-chat'&&typeof updateActiveAiHeader==='function')updateActiveAiHeader();
   document.querySelectorAll('.ni[data-view]').forEach(n=>n.classList.toggle('act',n.dataset.view===id));
 }
 
@@ -2530,7 +2535,8 @@ async function sendMsg(){
   let reply='';
 
   if(modelLoaded&&OAI){
-    const mod=(DATA.modules||[]).find(m=>m.name===p?.module);
+    // Prefer the project's module; otherwise use the globally-active custom AI (if any).
+    const mod=(DATA.modules||[]).find(m=>m.name===p?.module) || (typeof activeModule==='function'?activeModule():null);
     // ── Build rich human-like system prompt ────────────────────────
     const learnedFacts = (mod?.learnedFacts||[]).slice(0,30).map(f=>f.text||f).filter(Boolean);
     const userName     = DATA.userName || SESSION?.email?.split('@')[0] || '';
@@ -2962,7 +2968,10 @@ function renderMods(){
   const mods=DATA.modules||[];const ce=$('mod-count');if(ce)ce.textContent=mods.length+' installed';
   let h=mods.map((m,i)=>{
     const learned=m.learnedFacts?.length?`<div class="mtag trained" title="${m.learnedFacts.length} facts">\uD83E\uDDE0 ${m.learnedFacts.length}</div>`:'';
-    return`<div class="mod-card"><div class="mod-acts"><button class="mab" data-act="exp" data-mid="${esc(m.id)}" title="Export">&#x2197;</button><button class="mab" data-act="del" data-mid="${esc(m.id)}" title="Delete">\u00d7</button></div><div class="mod-ico">${MICO[i%MICO.length]}</div><div class="mod-name">${esc(m.name)}</div><div class="mod-desc">${esc(m.desc)}</div><div class="mod-tags">${(m.tags||[]).map(t=>`<div class="mtag${t==='Trained'?' trained':''}">${esc(t)}</div>`).join('')}${learned}</div></div>`;
+    const active=(DATA.activeModuleId===m.id);
+    const badge=active?`<div class="mtag trained" title="Active AI">\u2713 Active</div>`:'';
+    const useBtn=`<button class="mod-use${active?' on':''}" data-use="${esc(m.id)}">${active?'\u2713 Active \u2014 Chat':'\uD83D\uDCAC Use this AI'}</button>`;
+    return`<div class="mod-card${active?' active':''}"><div class="mod-acts"><button class="mab" data-act="exp" data-mid="${esc(m.id)}" title="Export">&#x2197;</button><button class="mab" data-act="del" data-mid="${esc(m.id)}" title="Delete">\u00d7</button></div><div class="mod-ico">${MICO[i%MICO.length]}</div><div class="mod-name">${esc(m.name)}</div><div class="mod-desc">${esc(m.desc)}</div><div class="mod-tags">${(m.tags||[]).map(t=>`<div class="mtag${t==='Trained'?' trained':''}">${esc(t)}</div>`).join('')}${learned}${badge}</div>${useBtn}</div>`;
   }).join('');
   h+='<div class="mod-card mod-card-add" id="mod-add-btn"><svg width="14" height="14" viewBox="0 0 14 14" fill="none"><line x1="7" y1="2" x2="7" y2="12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><line x1="2" y1="7" x2="12" y2="7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>Create</div>';
   h+='<div class="mod-card mod-card-add" id="mod-imp-btn"><svg width="14" height="14" viewBox="0 0 14 14" fill="none"><path d="M7 2v7M5 6l2 3 2-3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M2 12h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>Import</div>';
@@ -2970,12 +2979,43 @@ function renderMods(){
   g.querySelectorAll('.mab[data-act]').forEach(b=>b.addEventListener('click',async e=>{
     e.stopPropagation();
     if(b.dataset.act==='exp'){const m=(DATA.modules||[]).find(m=>m.id===b.dataset.mid);if(m&&OAI)try{const r=await OAI.exportModule(m);if(r?.ok)notify('Exported');}catch{}}
-    if(b.dataset.act==='del'){DATA.modules=(DATA.modules||[]).filter(m=>m.id!==b.dataset.mid);if(OAI)try{await OAI.writeStore(DATA);}catch{}renderMods();updateStats();notify('Removed');}
+    if(b.dataset.act==='del'){const wasActive=(DATA.activeModuleId===b.dataset.mid);DATA.modules=(DATA.modules||[]).filter(m=>m.id!==b.dataset.mid);if(wasActive)DATA.activeModuleId=null;if(OAI)try{await OAI.writeStore(DATA);}catch{}renderMods();updateStats();updateActiveAiHeader();notify('Removed');}
   }));
+  // "Use this AI" — set the module as the active AI and jump straight to chat.
+  g.querySelectorAll('.mod-use[data-use]').forEach(b=>b.addEventListener('click',e=>{e.stopPropagation();useModule(b.dataset.use);}));
   $('mod-add-btn')?.addEventListener('click',openModModal);
   $('mod-imp-btn')?.addEventListener('click',impMod);
 }
 async function impMod(){if(!OAI)return;try{const r=await OAI.importModule();if(r?.ok&&r.module){r.module.id=uid();r.module.learnedFacts=r.module.learnedFacts||[];DATA.modules=DATA.modules||[];DATA.modules.push(r.module);await OAI.writeStore(DATA);renderMods();updateStats();notify('Imported: '+r.module.name);}}catch{}}
+
+// ── Active custom AI: make a created module directly usable in chat ──
+function activeModule(){ return DATA.activeModuleId?(DATA.modules||[]).find(m=>m.id===DATA.activeModuleId):null; }
+function useModule(id){
+  const m=(DATA.modules||[]).find(x=>x.id===id); if(!m)return;
+  DATA.activeModuleId=id; curProjId=null; // talk to the custom AI directly — no project detour
+  if(OAI)try{OAI.writeStore(DATA);}catch(_){}
+  try{renderMods();}catch(_){}
+  updateActiveAiHeader(); navTo('v-chat');
+  notify('Now chatting with "'+m.name+'".');
+  try{ addMsg('ai','You\'re now talking to <b>'+esc(m.name)+'</b> — '+esc(m.desc||'your custom AI')+'. Ask me anything.'); }catch(_){}
+}
+function clearActiveModule(){
+  DATA.activeModuleId=null; if(OAI)try{OAI.writeStore(DATA);}catch(_){}
+  try{renderMods();}catch(_){} updateActiveAiHeader(); notify('Back to O-AI (default).');
+}
+function updateActiveAiHeader(){
+  const cn=$('chat-proj-name'), cm=$('chat-proj-mod');
+  if(curProjId)return; // an open project owns the header
+  const am=activeModule();
+  if(am){
+    if(cn)cn.textContent=am.name;
+    if(cm)cm.innerHTML='Custom AI · <span id="chat-ai-clear" style="cursor:pointer;text-decoration:underline;opacity:.75;">use O-AI default</span>';
+    const cl=$('chat-ai-clear'); if(cl)cl.onclick=clearActiveModule;
+  } else {
+    if(cn)cn.textContent='O-AI';
+    if(cm)cm.textContent=modelLoaded?'Default assistant':'No model loaded';
+  }
+}
 
 // ── Memory ─────────────────────────────────────────────────────────
 function renderMem(){
@@ -3166,7 +3206,17 @@ function onTrainProgress(d){
       const title=$('tp-title');
       if(title)title.textContent='\u2705 Training Complete! '+d.pagesAnalysed+' web pages + '+(d.filesProcessed||0)+' files analysed.';
       const bar=$('tp-bar');if(bar)bar.style.width='100%';
-      notify('Training complete! "'+name+'" saved to Modules — use it in any project!','var(--gold)');
+      notify('Training complete! "'+name+'" saved to Modules.','var(--gold)');
+      // One-click handoff: activate the freshly-trained persona in chat.
+      var _tpd=$('tp-title');
+      if(_tpd&&_tpd.parentNode){
+        var _ub=document.createElement('button');
+        _ub.textContent='💬 Chat with "'+name+'" now';
+        _ub.style.cssText='margin-top:12px;padding:9px 16px;background:var(--gold);border:1px solid var(--gold-border);border-radius:8px;color:#111;font-size:13px;font-weight:600;cursor:pointer;';
+        _ub.onclick=function(){ useModule(mod.id); };
+        var _old=document.getElementById('train-use-btn'); if(_old)_old.remove(); _ub.id='train-use-btn';
+        _tpd.parentNode.appendChild(_ub);
+      }
     } else if(d.error!=='cancelled'){
       notify('Training failed: '+(d.error||'unknown'),'var(--red-c)');
       const title=$('tp-title');if(title)title.textContent='\u274c Training failed: '+(d.error||'unknown');
