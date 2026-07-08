@@ -7497,9 +7497,9 @@ function onAudioChunk(chunk){
       // Barge-in: the moment the user starts talking, stop the AI mid-sentence like a person
       // would, instead of droning on over them. This is the start-of-speech transition only,
       // so a brief loud noise mid-utterance doesn't keep re-triggering cancel().
-      if(!AudioPipe.speaking && ((window.speechSynthesis && window.speechSynthesis.speaking) || _kokoroAudio)){
+      if(!AudioPipe.speaking && ((window.speechSynthesis && window.speechSynthesis.speaking) || _kokoroAudio || window._kokoroFlushTimer)){
         try{ if(window.speechSynthesis)window.speechSynthesis.cancel(); }catch(_){}
-        try{ if(typeof stopKokoro==='function')stopKokoro(); }catch(_){}
+        try{ if(typeof stopKokoro==='function')stopKokoro(); }catch(_){} // also drops a queued utterance still warming up
       }
       if(!AudioPipe.speaking){ try{ if(OAI&&OAI.setPetListening) OAI.setPetListening(true); }catch(_){} try{ jarvisSetState('listening'); }catch(_){} }
       AudioPipe.speaking=true; AudioPipe.silenceMs=0;
