@@ -24,7 +24,9 @@ class CoWorkEngine {
   /** Begin a session for a goal. Seeds an initial task queue from the planner. */
   async start(goal, opts = {}) {
     const id = 'cw_' + crypto.randomBytes(4).toString('hex');
-    const session = { id, goal, status: 'running', memory: opts.memory || {}, tasks: [], done: [], log: [], step: 0, startedAt: Date.now() };
+    // background (default true): work stays off-screen — files/web/headless shell, no
+    // desktop input takeover. When false the executor may surface results in the foreground.
+    const session = { id, goal, status: 'running', memory: opts.memory || {}, background: opts.background !== false, tasks: [], done: [], log: [], step: 0, startedAt: Date.now() };
     const initial = await this._plan(session, null);
     session.tasks.push(...initial);
     this._sessions.set(id, session);
@@ -78,7 +80,7 @@ class CoWorkEngine {
   _log(a, m) { if (this._audit && this._audit.record) { try { this._audit.record({ action: a, meta: m }); } catch (_) {} } }
 }
 
-function normTask(t) { if (typeof t === 'string') return { type: 'command', command: t, desc: t }; return { id: t.id, type: t.type || 'command', command: t.command, args: t.args || [], path: t.path, content: t.content, desc: t.desc || t.command || t.path || t.type, tool: t.tool, done: !!t.done, risk: t.risk, approved: t.approved }; }
+function normTask(t) { if (typeof t === 'string') return { type: 'command', command: t, desc: t }; return { id: t.id, type: t.type || 'command', command: t.command, args: t.args || [], path: t.path, content: t.content, query: t.query, desc: t.desc || t.command || t.path || t.type, tool: t.tool, done: !!t.done, risk: t.risk, approved: t.approved }; }
 
 assertImplements(CoWorkEngine.prototype, ICoWorkEngine, 'CoWorkEngine');
 module.exports = { CoWorkEngine };

@@ -1184,6 +1184,11 @@ button, .ni, .ibtn, .sbtn, .btn, .pi, .tb-dot,
         <button id="cw-start" style="padding:10px 18px;background:var(--bright);border:1px solid var(--bright);border-radius:8px;color:var(--bg);font-size:13px;font-weight:600;cursor:pointer;">Start</button>
         <button id="cw-stop" style="padding:10px 16px;background:var(--red-bg);border:1px solid var(--red-border);border-radius:8px;color:var(--red-c);font-size:13px;cursor:pointer;display:none;">Interrupt</button>
       </div>
+      <label style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text2);cursor:pointer;user-select:none;">
+        <input type="checkbox" id="cw-bg" checked style="accent-color:var(--bright);width:15px;height:15px;cursor:pointer;">
+        Run in the background (don't control my screen) — work happens in files, shell &amp; web with no mouse/keyboard takeover
+      </label>
+      <div style="font-size:11px;color:var(--text3);">Tip: say <b>"research …"</b> and O-AI gathers sources online and writes a report to your Desktop — entirely in the background.</div>
       <div id="cw-status" style="font-size:11px;color:var(--text3);min-height:14px;"></div>
       <div id="cw-log" style="display:flex;flex-direction:column;gap:4px;font-family:'DM Mono',monospace;font-size:11px;"></div>
     </div>
@@ -1709,6 +1714,8 @@ async function coworkInit(){
   document.getElementById('cw-start').addEventListener('click',coworkStart);
   document.getElementById('cw-stop').addEventListener('click',coworkStop);
   document.getElementById('cw-goal').addEventListener('keydown',e=>{if(e.key==='Enter')coworkStart();});
+  const bg=document.getElementById('cw-bg');
+  if(bg){ bg.checked=DATA.coworkBackground!==false; bg.addEventListener('change',()=>{DATA.coworkBackground=bg.checked;if(OAI)try{OAI.writeStore(DATA);}catch(_){}}); }
 }
 async function coworkStart(){
   if(__cwRunning)return;
@@ -1717,7 +1724,8 @@ async function coworkStart(){
   log.innerHTML='';st.textContent='Starting…';__cwRunning=true;
   document.getElementById('cw-stop').style.display='inline-block';document.getElementById('cw-start').disabled=true;
   try{
-    const s=await window.oai.coworkStart(goal,{});
+    const _bg=document.getElementById('cw-bg'); const background=_bg?_bg.checked:(DATA.coworkBackground!==false);
+    const s=await window.oai.coworkStart(goal,{background:background});
     if(!s||!s.id){st.textContent='Failed to start'+(s&&s.error?': '+s.error:'');return coworkDone();}
     __cwId=s.id;st.textContent='Running: '+goal;
     let guard=0;
