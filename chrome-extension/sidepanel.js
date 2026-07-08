@@ -237,6 +237,16 @@ if (window.speechSynthesis) { speechSynthesis.onvoiceschanged = pickBestVoice; }
 async function speak(text) {
   if (!state.voiceOut || !text) return;
   const clean = String(text).replace(/[*_#>`•]/g, '').replace(/https?:\/\/\S+/g, 'link').slice(0, 600);
+  // Neural voice parity: speak with the SAME Kokoro voice the desktop app uses,
+  // served offline by the local bridge. Falls through to ElevenLabs / system voice
+  // only if the bridge is unreachable or Kokoro isn't installed.
+  try {
+    const r = await fetch(state.bridgeUrl + '/tts', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: clean, voice: state.kokoroVoice || 'af_heart' })
+    });
+    if (r.ok) { const j = await r.json(); if (j && j.ok && j.wav) { const a = new Audio('data:audio/wav;base64,' + j.wav); a.play().catch(() => {}); return; } }
+  } catch (e) { /* bridge offline → fall back below */ }
   // Ultra-real human voice via ElevenLabs, if the user provided a key
   if (state.elevenKey) {
     const voiceId = state.elevenVoiceId || '21m00Tcm4TlvDq8ikWAM'; // default: Rachel

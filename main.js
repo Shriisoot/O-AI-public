@@ -1930,6 +1930,29 @@ function startOaiBridge() {
       return;
     }
 
+    // Neural-voice parity for the Chrome extension: it POSTs text here and gets the
+    // same Kokoro WAV the desktop app uses, so both speak in one voice. Base64 WAV
+    // is returned; the extension plays it and only falls back if this is unreachable.
+    if (req.method === 'GET' && url === '/tts/voices') {
+      sendJson(res, 200, { ok:true, voices: ['af_heart','af_bella','am_michael','am_adam','bf_emma','bm_george','bm_lewis'] }); return;
+    }
+    if (req.method === 'POST' && url === '/tts') {
+      let body = '';
+      req.on('data', c => { body += c; if (body.length > 1e6) req.destroy(); });
+      req.on('end', async () => {
+        try {
+          const d = JSON.parse(body || '{}');
+          const tts = await getKokoroTTS();
+          if (!tts) return sendJson(res, 200, { ok:false, error: kokoroError || 'Kokoro not installed' });
+          const audio = await tts.generate(String(d.text || '').slice(0, 1000), { voice: d.voice || 'af_heart' });
+          const wav = audio && typeof audio.toWav === 'function' ? audio.toWav() : null;
+          if (!wav) return sendJson(res, 200, { ok:false, error:'Kokoro produced no audio' });
+          sendJson(res, 200, { ok:true, wav: Buffer.from(wav).toString('base64'), sampleRate: (audio && audio.sampling_rate) || 24000 });
+        } catch (e) { sendJson(res, 200, { ok:false, error: e.message }); }
+      });
+      return;
+    }
+
     // M1 observability: registered tools + recent event/audit log (read-only).
     if (req.method === 'GET' && url === '/tools') { sendJson(res, 200, { ok:true, tools: oaiTools ? oaiTools.list() : [] }); return; }
     if (req.method === 'GET' && url === '/events') { sendJson(res, 200, { ok:true, events: oaiBus ? oaiBus.history().slice(-50) : [], audit: oaiTools ? oaiTools.audit().slice(-50) : [] }); return; }

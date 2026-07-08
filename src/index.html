@@ -1486,6 +1486,9 @@ button, .ni, .ibtn, .sbtn, .btn, .pi, .tb-dot,
 'use strict';
 const $ = id => document.getElementById(id);
 const OAI = window.oai || null;
+// Kokoro voice gates check window.OAI (uppercase). Without this bridge they were
+// always falsy, so Kokoro never engaged and speech fell back to the system voice.
+window.OAI = OAI;
 
 // ── Crash prevention: catch any uncaught renderer error instead of letting the UI die ──
 window.addEventListener('error', function(ev){
@@ -2742,7 +2745,13 @@ function _kokoroWarm(announce){
     else { var err=(r&&r.error)||'failed to load'; var hint=/install|module|find|cannot|resolve/i.test(err)?'  →  run "npm install kokoro-js" in the app folder, then restart':''; _setKokoroStatus('Kokoro unavailable: '+err+hint,'var(--red-c)'); if(announce){try{notify('Kokoro voice unavailable: '+err,'var(--red-c)');}catch(_){}} }
   }).catch(function(e){ _kokoroPreloading=false; _setKokoroStatus('Kokoro error: '+((e&&e.message)||e),'var(--red-c)'); });
 }
-function stopKokoro(){ if(_kokoroAudio){ try{_kokoroAudio.pause();}catch(_){} _kokoroAudio=null; } }
+function stopKokoro(){
+  if(_kokoroAudio){ try{_kokoroAudio.pause();}catch(_){} _kokoroAudio=null; }
+  // Also drop any utterance still queued while the model was warming, and stop the
+  // flush loop — otherwise a barge-in / start-listening wouldn't cancel pending speech.
+  try{ if(typeof _kokoroQueue!=='undefined')_kokoroQueue.length=0; }catch(_){}
+  if(window._kokoroFlushTimer){ clearInterval(window._kokoroFlushTimer); window._kokoroFlushTimer=null; }
+}
 async function _kokoroSpeak(txt){
   var clean=_cleanForTTS(txt); if(!clean){ if(typeof onSpeakDone==='function')onSpeakDone(); return; }
   try{ if(window.speechSynthesis)window.speechSynthesis.cancel(); }catch(_){}
@@ -2762,10 +2771,34 @@ async function _kokoroSpeak(txt){
   }catch(e){}
   _speakBrowser(txt);
 }
+var _kokoroQueue=[], _kokoroWarmAt=0;
 function speak(txt){
   if(!txt||!voiceOutputOn)return;
-  if(_useKokoro()){ if(_kokoroReady){ _kokoroSpeak(txt); return; } _kokoroWarm(); }
+  if(_useKokoro()){
+    if(_kokoroReady){ _kokoroSpeak(txt); return; }
+    // First use: the model is still loading. Queue the line and speak it with
+    // Kokoro once ready (don't blurt it in the system voice). Fall back to the
+    // system voice only if Kokoro genuinely fails or takes too long — never silent.
+    _kokoroQueue.push(txt); if(_kokoroQueue.length>4)_kokoroQueue.shift();
+    _setKokoroStatus('Preparing neural voice…','var(--gold)');
+    _kokoroWarmAt=Date.now(); _kokoroWarm(); _scheduleKokoroFlush();
+    return;
+  }
   _speakBrowser(txt);
+}
+function _scheduleKokoroFlush(){
+  if(window._kokoroFlushTimer)return;
+  window._kokoroFlushTimer=setInterval(function(){
+    var done=null; // 'kokoro' | 'browser'
+    if(_kokoroReady) done='kokoro';
+    else if(!_kokoroPreloading) done='browser';           // preload finished but failed → system voice
+    else if(Date.now()-_kokoroWarmAt>15000) done='browser'; // taking too long → don't stay silent
+    if(!done)return;
+    clearInterval(window._kokoroFlushTimer); window._kokoroFlushTimer=null;
+    var line=_kokoroQueue.length?_kokoroQueue[_kokoroQueue.length-1]:''; _kokoroQueue.length=0; // latest only (no backlog blurt)
+    if(!line)return;
+    if(done==='kokoro') _kokoroSpeak(line); else _speakBrowser(line);
+  },400);
 }
 function _speakBrowser(txt){
   var SYNTH2=window.speechSynthesis;
