@@ -754,6 +754,8 @@ button, .ni, .ibtn, .sbtn, .btn, .pi, .tb-dot,
       <div class="sec-hd"><div class="sec-title">Memory</div><div class="sec-cnt" id="mem-count">0 entries</div></div>
       <div class="nm-wrap"><input class="nm-inp" id="new-mem-inp" placeholder="Add a memory… e.g. 'I work in software'" autocomplete="off"/><button class="tbtn pri" id="add-mem-btn">Add</button></div>
       <div id="mem-list"></div>
+      <div class="sec-hd" style="margin-top:8px;"><div class="sec-title" style="font-size:13px;">Learned from your usage</div><div class="sec-cnt"><span id="mem-learned-count">0</span> facts · <span id="mem-learned-clear" style="cursor:pointer;text-decoration:underline;opacity:.8;">clear all</span></div></div>
+      <div id="mem-learned-list" style="font-size:12px;color:var(--text2);line-height:1.7;"></div>
     </div>
 
     <!-- MODULES -->
@@ -1310,7 +1312,7 @@ button, .ni, .ibtn, .sbtn, .btn, .pi, .tb-dot,
           <div class="sgroup-title">🧠 Memory</div>
           <div class="srow"><div class="sinfo"><div class="sname">Facts remembered</div><div class="sdesc" id="mem-count-desc">Things O-AI has learned about you</div></div><span id="mem-count-badge" style="font-size:11px;background:var(--dim);border-radius:6px;padding:3px 10px;color:var(--bright);">0</span></div>
           <div class="srow" style="flex-direction:column;align-items:flex-start;gap:6px;">
-            <div id="mem-list" style="width:100%;max-height:140px;overflow-y:auto;font-size:11px;color:var(--text2);line-height:1.8;"></div>
+            <div id="mem-list-learned" style="width:100%;max-height:140px;overflow-y:auto;font-size:11px;color:var(--text2);line-height:1.8;"></div>
           </div>
           <div class="srow"><button class="sbtn" id="mem-clear-btn" style="font-size:11px;padding:4px 12px;border-radius:6px;border:1px solid var(--border2);background:var(--dim);color:var(--text2);cursor:pointer;">🗑 Clear Memory</button><button class="sbtn" id="mem-refresh-btn" style="font-size:11px;padding:4px 12px;border-radius:6px;border:1px solid var(--border2);background:var(--dim);color:var(--text2);cursor:pointer;margin-left:8px;">↺ Refresh</button></div>
         </div>
@@ -1326,6 +1328,11 @@ button, .ni, .ibtn, .sbtn, .btn, .pi, .tb-dot,
               <div class="priv-tile"><div class="pt-lbl">Model Storage</div><div class="pt-val">~/.config/O-AI/oai-models/</div></div>
             </div>
           </div>
+        </div>
+        <div class="sgroup">
+          <div class="sgroup-title">Continual Learning</div>
+          <div class="srow"><div class="sinfo"><div class="sname">Learn from my usage</div><div class="sdesc">As you chat, O-AI distills your durable preferences, facts and corrections and uses them to improve replies over time. 100% on-device — nothing leaves your PC. On by default.</div></div><div class="tog on" id="tog-learn"></div></div>
+          <div class="srow"><div class="sinfo"><div class="sname">What O-AI has learned</div><div class="sdesc" id="learn-count">—</div></div><button class="tbtn" id="learn-view-btn">View / clear</button></div>
         </div>
         <div class="sgroup">
           <div class="sgroup-title">Data Management</div>
@@ -1589,6 +1596,7 @@ function navTo(id){
   if(id==='v-studio')studioInit();
   if(id==='v-agent')renderAgentSelectors();
   if(id==='v-chat'&&typeof updateActiveAiHeader==='function')updateActiveAiHeader();
+  if(id==='v-memory'){try{renderMem();}catch(_){}try{renderLearned();}catch(_){}}
   document.querySelectorAll('.ni[data-view]').forEach(n=>n.classList.toggle('act',n.dataset.view===id));
 }
 
@@ -2035,7 +2043,8 @@ function launchUI(){
   const ob=$('ob-screen');if(ob)ob.style.display='none';
   const app=$('app');if(app)app.style.display='flex';
   refreshTokenUI();setGreeting();
-  renderDashProjs();renderSidebarProjs();renderMods();renderMem();renderModels();renderAgentSelectors();setTimeout(checkEngineStatus,800);
+  renderDashProjs();renderSidebarProjs();renderMods();renderMem();renderLearned();renderModels();renderAgentSelectors();setTimeout(checkEngineStatus,800);
+  const _mlc=$('mem-learned-clear'); if(_mlc)_mlc.addEventListener('click',async()=>{ if(!confirm('Clear everything O-AI has learned from your usage?'))return; DATA.agentNotes=[]; (DATA.modules||[]).forEach(m=>m.learnedFacts=[]); if(OAI)try{await OAI.writeStore(DATA);}catch{} renderLearned(); notify('Cleared learned facts.'); });
     refreshBrowserHistoryDigest();
     setInterval(refreshBrowserHistoryDigest,15*60*1000);
     // Background PC re-scan every 10 min — keeps the app index fresh without user action
@@ -3040,6 +3049,22 @@ function renderMem(){
   list.innerHTML=mems.map(m=>`<div class="mem-item"><div class="mem-dot"></div><div class="mem-body"><div class="mem-txt">${esc(m.text)}</div><div class="mem-scope">${esc(m.scope||'Global')} \u00b7 ${esc(m.date||'')}</div></div><button class="mem-del" data-mid="${esc(m.id)}">\u00d7</button></div>`).join('');
   list.querySelectorAll('.mem-del[data-mid]').forEach(b=>b.addEventListener('click',async()=>{DATA.memories=(DATA.memories||[]).filter(m=>m.id!==b.dataset.mid);if(OAI)try{await OAI.writeStore(DATA);}catch{}renderMem();}));
 }
+// The auto-learned facts (from continual learning) shown + clearable on the Memory page.
+function renderLearned(){
+  const wrap=$('mem-learned-list'); if(!wrap) return;
+  const notes=(DATA.agentNotes||[]).map(n=>({text:(n.text||n),at:n.at||''}));
+  const modFacts=[]; (DATA.modules||[]).forEach(m=>{(m.learnedFacts||[]).forEach(f=>modFacts.push({text:(f.text||f),at:(f.date||''),ai:m.name}));});
+  const all=notes.concat(modFacts);
+  const cnt=$('mem-learned-count'); if(cnt)cnt.textContent=all.length;
+  if(!all.length){ wrap.innerHTML='<div style="color:var(--text3);">Nothing learned yet \u2014 just chat and O-AI will pick up your preferences.</div>'; return; }
+  wrap.innerHTML=all.slice(0,120).map((f,i)=>`<div style="display:flex;justify-content:space-between;gap:8px;padding:3px 0;border-bottom:1px solid var(--border);"><span>${esc(String(f.text).slice(0,120))}${f.ai?` <span style="color:var(--text3);">\u00b7 ${esc(f.ai)}</span>`:''}</span><button class="mem-del-learned" data-i="${i}" data-ai="${esc(f.ai||'')}" data-txt="${esc(String(f.text))}" style="background:none;border:none;color:var(--text3);cursor:pointer;">\u00d7</button></div>`).join('');
+  wrap.querySelectorAll('.mem-del-learned').forEach(b=>b.addEventListener('click',async()=>{
+    const txt=b.dataset.txt, ai=b.dataset.ai;
+    if(ai){ const m=(DATA.modules||[]).find(x=>x.name===ai); if(m)m.learnedFacts=(m.learnedFacts||[]).filter(f=>(f.text||f)!==txt); }
+    else { DATA.agentNotes=(DATA.agentNotes||[]).filter(n=>(n.text||n)!==txt); }
+    if(OAI)try{await OAI.writeStore(DATA);}catch{} renderLearned();
+  }));
+}
 async function addMem(){
   const inp=$('new-mem-inp');if(!inp)return;const txt=inp.value.trim();if(!txt)return;
   DATA.memories=DATA.memories||[];DATA.memories.unshift({id:uid(),text:txt,scope:'Global',date:new Date().toLocaleDateString()});
@@ -3273,8 +3298,11 @@ function initSettings(){
   [['sl-cpu','sv-cpu'],['sl-ram','sv-ram'],['sl-spd','sv-spd'],['sl-fs','sv-fs']].forEach(([s,v])=>{const sl=$(s),sv=$(v);if(sl&&sv)sl.addEventListener('input',()=>sv.textContent=sl.value);});
   $('sl-fs')?.addEventListener('input',()=>document.body.style.fontSize=$('sl-fs').value+'px');
   $('sl-spd')?.addEventListener('input',()=>speechRate=parseFloat($('sl-spd').value)/100);
-  const tmap={'tog-gpu':'gpuEnabled','tog-bg':'backgroundMode','tog-speak':'autoSpeak','tog-enc':'encryptData','tog-upd':'autoUpdate'};
+  const tmap={'tog-gpu':'gpuEnabled','tog-bg':'backgroundMode','tog-speak':'autoSpeak','tog-enc':'encryptData','tog-upd':'autoUpdate','tog-learn':'learnFromUsage'};
   Object.entries(tmap).forEach(([id,key])=>{const el=$(id);if(!el)return;if(DATA[key]!==false)el.classList.add('on');else el.classList.remove('on');el.addEventListener('click',async()=>{el.classList.toggle('on');DATA[key]=el.classList.contains('on');if(OAI)try{await OAI.writeStore(DATA);}catch{};});});
+  // Continual-learning summary + "View / clear" → jumps to the Memory view
+  (function(){var lc=$('learn-count');if(lc){var n=(DATA.agentNotes||[]).length,mf=(DATA.modules||[]).reduce(function(a,m){return a+((m.learnedFacts||[]).length);},0);lc.textContent=n+mf===0?'Nothing learned yet.':(n+' general fact'+(n===1?'':'s')+', '+mf+' per-AI fact'+(mf===1?'':'s')+'.');}})();
+  $('learn-view-btn')?.addEventListener('click',function(){navTo('v-memory');});
   DATA.consent=DATA.consent||{};
   const cmap={'tog-consent-mic':'micTranscription','tog-consent-secondvoice':'secondVoiceNotice','tog-consent-history':'browserHistory','tog-consent-background':'backgroundListening'};
   Object.entries(cmap).forEach(([id,key])=>{const el=$(id);if(!el)return;if(DATA.consent[key])el.classList.add('on');else el.classList.remove('on');el.addEventListener('click',async()=>{el.classList.toggle('on');DATA.consent[key]=el.classList.contains('on');if(OAI)try{await OAI.writeStore(DATA);}catch{};});});
@@ -3369,7 +3397,7 @@ function initSettings(){
   function renderMemory(){
     var _notes=DATA.agentNotes||[];
     var _badge=$('mem-count-badge');
-    var _list=$('mem-list');
+    var _list=$('mem-list-learned');
     var _desc=$('mem-count-desc');
     if(_badge) _badge.textContent=_notes.length;
     if(_desc) _desc.textContent='Things O-AI has learned about you ('+_notes.length+' facts)';
@@ -3543,6 +3571,7 @@ async function installEngineNow() {
 // ── Auto-train: learn from conversations ────────────────────────────
 async function autoLearnFromChat(userText, aiReply, moduleName) {
   if (!DATA || !moduleName) return;
+  if (DATA.learnFromUsage === false) return; // user turned off continual learning
   const mod = (DATA.modules||[]).find(m => m.name===moduleName);
   if (!mod) return;
   mod.learnedFacts = mod.learnedFacts || [];
@@ -3685,6 +3714,7 @@ function detectInputLanguage(text){
 
 async function learnFromAgentChat(userText){
   if(!DATA||!userText||userText.length<5) return;
+  if(DATA.learnFromUsage===false) return; // user turned off continual learning
   DATA.agentNotes=DATA.agentNotes||[];
   var _ch=false;
   function _saveNote(label, value){
@@ -8420,6 +8450,7 @@ window.runBackgroundResearch=runBackgroundResearch;
 var _memConsolidateBusy=false;
 async function consolidateMemory(force){
   if(_memConsolidateBusy) return;
+  if(DATA.learnFromUsage===false) return; // continual learning off → don't distill new facts
   if(!OAI||!OAI.chat) return;
   var ch=(DATA.conversationHistory||[]);
   if(ch.length<6 && !force) return;
