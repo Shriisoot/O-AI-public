@@ -1,6 +1,6 @@
 // main.js — O-AI v5.0 Full Agent Edition
 'use strict';
-const { app, BrowserWindow, Tray, Menu, ipcMain, shell, dialog, Notification, screen } = require('electron');
+const { app, BrowserWindow, Tray, Menu, ipcMain, shell, dialog, Notification, screen, safeStorage } = require('electron');
 const path = require('path');
 const os   = require('os');
 const fs   = require('fs');
@@ -1811,15 +1811,14 @@ function initToolhub() {
         return [{ id: 'research', type: 'research', query: topic, desc: 'Research: ' + topic, done: true }];
       }
       const wantsFiles = oaiToolhubMod.coworkFiles.isFileGoal(g);
-      // Prefer the loaded model — files for a build goal, shell commands otherwise.
+      // Prefer the model (local or remote) — files for a build goal, shell commands otherwise.
       try {
-        const e = await getEngine();
-        if (e && e.getStatus && e.getStatus().loaded) {
-          const prompt = wantsFiles
-            ? 'You are an autonomous software engineer. Produce ALL files for this task: "' + g + '". Reply with ONLY a JSON array of {"path":"relative/path","content":"FULL file contents"}. Include a README.md. 1-8 files, complete working code, no markdown fences, no commentary.'
-            : 'You are an autonomous engineer on ' + process.platform + '. Break this goal into ordered shell commands. Goal: "' + g + '". Reply ONLY as a JSON array of {"command":"...","desc":"..."} (1-8 items), no prose.';
-          const r = await e.chat([{ role: 'user', content: prompt }], wantsFiles ? 2400 : 500);
-          const txt = (r && (r.content || r.text)) || ''; const m = txt.match(/\[[\s\S]*\]/);
+        const prompt = wantsFiles
+          ? 'You are an autonomous software engineer. Produce ALL files for this task: "' + g + '". Reply with ONLY a JSON array of {"path":"relative/path","content":"FULL file contents"}. Include a README.md. 1-8 files, complete working code, no markdown fences, no commentary.'
+          : 'You are an autonomous engineer on ' + process.platform + '. Break this goal into ordered shell commands. Goal: "' + g + '". Reply ONLY as a JSON array of {"command":"...","desc":"..."} (1-8 items), no prose.';
+        const r = await llmChat([{ role: 'user', content: prompt }], wantsFiles ? 2400 : 500);
+        if (r && r.ok) {
+          const txt = (r.content || r.text) || ''; const m = txt.match(/\[[\s\S]*\]/);
           if (m) { const arr = JSON.parse(m[0]); if (Array.isArray(arr) && arr.length) {
             const steps = arr.slice(0, 8).map((x, i) => (x && (x.path != null || x.content != null))
               ? { id: 'f' + i, type: 'write_file', path: x.path || ('file' + i + '.txt'), content: x.content || '', desc: 'Create ' + (x.path || 'file') }
@@ -1851,15 +1850,12 @@ function initToolhub() {
           if (!sources.length) {
             report += 'No web sources could be reached (you may be offline). Try again when connected.\n';
           } else {
-            // Synthesize with the local model when one is loaded; otherwise compile the distilled sources.
+            // Synthesize with the local (or remote) model when available; otherwise compile the distilled sources.
             let synth = '';
             try {
-              const e = await getEngine();
-              if (e && e.getStatus && e.getStatus().loaded) {
-                const ctx = sources.map((s, i) => '[' + (i + 1) + '] ' + s.url + '\n' + String(s.text || '').slice(0, 1500)).join('\n\n');
-                const r = await e.chat([{ role: 'user', content: 'Write a clear, well-structured research briefing on "' + query + '" using ONLY these sources. Use headings and bullet points, cite sources as [n], and end with a short "Key takeaways" list.\n\nSOURCES:\n' + ctx }], 1200);
-                synth = (r && (r.content || r.text)) || '';
-              }
+              const ctx = sources.map((s, i) => '[' + (i + 1) + '] ' + s.url + '\n' + String(s.text || '').slice(0, 1500)).join('\n\n');
+              const r = await llmChat([{ role: 'user', content: 'Write a clear, well-structured research briefing on "' + query + '" using ONLY these sources. Use headings and bullet points, cite sources as [n], and end with a short "Key takeaways" list.\n\nSOURCES:\n' + ctx }], 1200);
+              if (r && r.ok) synth = (r.content || r.text) || '';
             } catch (_) {}
             if (synth) report += synth + '\n\n---\n\n';
             report += '## Sources\n' + sources.map((s, i) => (i + 1) + '. ' + s.url).join('\n') + '\n';
@@ -3700,11 +3696,88 @@ ipcMain.handle('generate-image', async(_,{prompt,options}) => {
 });
 
 // ── IPC: AI + Training ────────────────────────────────────────────
-ipcMain.handle('chat', async(_,{messages, maxTokens}) => {
+// ── Remote compute: offload chat to another machine the user controls ──────────
+// The user runs the O-AI bridge (or a compatible /chat + /status worker) on a spare
+// PC / VPS and enters its URL + an optional token here. When enabled AND reachable,
+// heavy chat routes there; otherwise it silently falls back to the local model.
+// Token is encrypted at rest with the OS keystore (Electron safeStorage / DPAPI).
+function _encSecret(t) {
+  if (!t) return null;
+  try { if (safeStorage && safeStorage.isEncryptionAvailable()) return 'enc:' + safeStorage.encryptString(String(t)).toString('base64'); } catch (_) {}
+  return 'b64:' + Buffer.from(String(t)).toString('base64'); // fallback when OS keystore unavailable
+}
+function _decSecret(s) {
+  if (!s) return '';
+  try {
+    if (s.startsWith('enc:') && safeStorage && safeStorage.isEncryptionAvailable()) return safeStorage.decryptString(Buffer.from(s.slice(4), 'base64'));
+    if (s.startsWith('b64:')) return Buffer.from(s.slice(4), 'base64').toString('utf8');
+  } catch (_) {}
+  return '';
+}
+function remoteConfig() { const s = readStore() || {}; return s.remoteCompute || { enabled: false, url: '', tokenEnc: null }; }
+function saveRemoteConfig(cfg) { const s = readStore() || {}; s.remoteCompute = cfg; writeStore(s); }
+function _postJson(targetUrl, bodyObj, token, timeoutMs) {
+  return new Promise((resolve) => {
+    let u; try { u = new URL(targetUrl); } catch (e) { return resolve({ ok: false, error: 'bad remote URL' }); }
+    const lib = u.protocol === 'https:' ? require('https') : require('http');
+    const payload = Buffer.from(JSON.stringify(bodyObj || {}));
+    const headers = { 'Content-Type': 'application/json', 'Content-Length': payload.length };
+    if (token) headers['Authorization'] = 'Bearer ' + token;
+    const req = lib.request({ hostname: u.hostname, port: u.port || (u.protocol === 'https:' ? 443 : 80), path: u.pathname + (u.search || ''), method: 'POST', headers, timeout: timeoutMs || 120000 }, (res) => {
+      let data = ''; res.on('data', c => { data += c; if (data.length > 8e6) req.destroy(); });
+      res.on('end', () => { try { resolve(JSON.parse(data || '{}')); } catch (_) { resolve({ ok: false, error: 'bad remote response' }); } });
+    });
+    req.on('error', e => resolve({ ok: false, error: e.message }));
+    req.on('timeout', () => { req.destroy(); resolve({ ok: false, error: 'remote timed out' }); });
+    req.write(payload); req.end();
+  });
+}
+function _getJson(targetUrl, token, timeoutMs) {
+  return new Promise((resolve) => {
+    let u; try { u = new URL(targetUrl); } catch (e) { return resolve({ ok: false, error: 'bad remote URL' }); }
+    const lib = u.protocol === 'https:' ? require('https') : require('http');
+    const headers = {}; if (token) headers['Authorization'] = 'Bearer ' + token;
+    const req = lib.request({ hostname: u.hostname, port: u.port || (u.protocol === 'https:' ? 443 : 80), path: u.pathname + (u.search || ''), method: 'GET', headers, timeout: timeoutMs || 8000 }, (res) => {
+      let data = ''; res.on('data', c => { data += c; if (data.length > 1e6) req.destroy(); });
+      res.on('end', () => { try { resolve(JSON.parse(data || '{}')); } catch (_) { resolve({ ok: false, error: 'bad remote response' }); } });
+    });
+    req.on('error', e => resolve({ ok: false, error: e.message }));
+    req.on('timeout', () => { req.destroy(); resolve({ ok: false, error: 'remote unreachable' }); });
+    req.end();
+  });
+}
+// Shared chat entry: prefer a reachable remote worker, else the local model.
+async function llmChat(messages, maxTokens) {
+  const rc = remoteConfig();
+  if (rc.enabled && rc.url) {
+    const r = await _postJson(rc.url.replace(/\/$/, '') + '/chat', { messages, maxTokens: maxTokens || 1024 }, _decSecret(rc.tokenEnc), 180000);
+    if (r && r.ok) { r.via = 'remote'; return r; }
+    log('[remote] chat fell back to local: ' + (r && r.error || 'unreachable'));
+  }
   const e = await getEngine();
-  if (!e) return { ok:false, error:'Engine not available: '+(engineError||'unknown') };
-  if (!e.getStatus().loaded) return { ok:false, error:'No model loaded. Go to Model Manager and load a model first.' };
+  if (!e) return { ok: false, error: 'Engine not available: ' + (engineError || 'unknown') };
+  if (!e.getStatus().loaded) return { ok: false, error: (rc.enabled ? 'Remote unreachable and no local model loaded.' : 'No model loaded. Go to Model Manager and load a model first.') };
   return e.chat(messages, maxTokens || null);
+}
+ipcMain.handle('remote-get', () => { const c = remoteConfig(); return { ok: true, enabled: !!c.enabled, url: c.url || '', hasToken: !!c.tokenEnc, encBackend: (safeStorage && safeStorage.isEncryptionAvailable && safeStorage.isEncryptionAvailable()) ? 'os-keystore' : 'obfuscated' }; });
+ipcMain.handle('remote-set', (_, { enabled, url, token }) => {
+  const cur = remoteConfig();
+  const cfg = { enabled: !!enabled, url: String(url || '').trim(), tokenEnc: cur.tokenEnc || null };
+  if (token != null && String(token).length) cfg.tokenEnc = _encSecret(String(token)); // only replace when a new token is supplied
+  if (token === '') cfg.tokenEnc = null;                                                // explicit clear
+  saveRemoteConfig(cfg);
+  return { ok: true, enabled: cfg.enabled, url: cfg.url, hasToken: !!cfg.tokenEnc };
+});
+ipcMain.handle('remote-test', async (_, { url, token }) => {
+  const rc = remoteConfig();
+  const target = String(url || rc.url || '').trim(); if (!target) return { ok: false, error: 'no URL set' };
+  const tok = (token != null && String(token).length) ? String(token) : _decSecret(rc.tokenEnc);
+  const r = await _getJson(target.replace(/\/$/, '') + '/status', tok, 8000);
+  if (r && (r.ok || r.app)) return { ok: true, app: r.app || 'worker', modelLoaded: !!r.modelLoaded, model: r.model || null };
+  return { ok: false, error: (r && r.error) || 'unreachable' };
+});
+ipcMain.handle('chat', async(_,{messages, maxTokens}) => {
+  return llmChat(messages, maxTokens);
 });
 ipcMain.handle('engine-status', async () => {
   // Report whether a model is ACTUALLY loaded in this process's engine right now — not just

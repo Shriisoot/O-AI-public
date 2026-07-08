@@ -54,6 +54,10 @@ contextBridge.exposeInMainWorld('oai', {
   generateImage:  o=>ipcRenderer.invoke('generate-image',o),
   // AI
   chat:               o=>ipcRenderer.invoke('chat',o),
+  // Remote compute (offload to another PC/VPS the user controls)
+  remoteGet:          ()=>ipcRenderer.invoke('remote-get'),
+  remoteSet:          o=>ipcRenderer.invoke('remote-set',o),
+  remoteTest:         o=>ipcRenderer.invoke('remote-test',o||{}),
   engineStatus:       ()=>ipcRenderer.invoke('engine-status'),
   getModelStatus:     ()=>ipcRenderer.invoke('get-model-status'),
   getInstalledModels: ()=>ipcRenderer.invoke('get-installed-models'),

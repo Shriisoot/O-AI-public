@@ -1265,6 +1265,13 @@ button, .ni, .ibtn, .sbtn, .btn, .pi, .tb-dot,
           <div class="srow"><div class="sinfo"><div class="sname">GPU Acceleration</div><div class="sdesc">CUDA / Metal</div></div><div class="tog on" id="tog-gpu"></div></div>
           <div class="srow"><div class="sinfo"><div class="sname">Background Mode</div><div class="sdesc">Stay in tray when window is closed</div></div><div class="tog on" id="tog-bg"></div></div>
         </div>
+        <div class="sgroup">
+          <div class="sgroup-title">🖥️ Remote Compute</div>
+          <div class="srow"><div class="sinfo"><div class="sname">Use another machine for heavy work</div><div class="sdesc">Run O-AI on a spare PC / VPS and offload chat &amp; co-work there. Falls back to this machine automatically if it's offline. Off by default.</div></div><div class="tog" id="tog-remote"></div></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Worker URL</div><div class="sdesc">The O-AI bridge on your other machine, e.g. http://192.168.1.50:7421</div></div><input type="text" class="sinput" id="remote-url" placeholder="http://host:7421" autocomplete="off" style="width:230px;"/></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Auth token (optional)</div><div class="sdesc">Sent as a Bearer token. Stored encrypted with your OS keystore — never in plain text.</div></div><input type="password" class="sinput" id="remote-token" placeholder="leave blank to keep current" autocomplete="off" style="width:230px;"/></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Connection</div><div class="sdesc" id="remote-status">Not tested.</div></div><div style="display:flex;gap:8px;"><button class="sbtn" id="remote-test-btn">Test connection</button><button class="sbtn" id="remote-save-btn">Save</button></div></div>
+        </div>
       </div>
       <div class="spane" id="st-voice">
         <!-- Microphone -->
@@ -3234,9 +3241,35 @@ function onTrainProgress(d){
   }
 }
 
+// ── Remote compute settings (offload to another PC/VPS) ─────────────
+async function initRemoteCompute(){
+  if(!OAI||!OAI.remoteGet)return;
+  const tog=$('tog-remote'),url=$('remote-url'),tok=$('remote-token'),stEl=$('remote-status');
+  let cfg={enabled:false,url:'',hasToken:false};
+  try{cfg=await OAI.remoteGet()||cfg;}catch(_){}
+  if(tog)tog.classList.toggle('on',!!cfg.enabled);
+  if(url)url.value=cfg.url||'';
+  if(tok)tok.placeholder=cfg.hasToken?'•••••• (saved — blank keeps it)':'leave blank if none';
+  if(stEl)stEl.textContent=cfg.enabled?(cfg.url?'Enabled → '+cfg.url:'Enabled (set a URL)'):'Off.';
+  if(tog)tog.addEventListener('click',()=>tog.classList.toggle('on'));
+  async function save(){
+    const r=await OAI.remoteSet({enabled:$('tog-remote').classList.contains('on'),url:(url.value||'').trim(),token:tok.value});
+    if(tok)tok.value='';
+    if(r&&r.ok){ if(tok)tok.placeholder=r.hasToken?'•••••• (saved — blank keeps it)':'leave blank if none'; notify('Remote compute settings saved.'); if(stEl)stEl.textContent=r.enabled?(r.url?'Enabled → '+r.url:'Enabled (set a URL)'):'Off.'; }
+    return r;
+  }
+  $('remote-save-btn')?.addEventListener('click',save);
+  $('remote-test-btn')?.addEventListener('click',async()=>{
+    if(stEl)stEl.textContent='Testing…';
+    const r=await OAI.remoteTest({url:(url.value||'').trim(),token:tok.value});
+    if(stEl){ if(r&&r.ok)stEl.innerHTML='<span style="color:var(--green)">✓ Connected'+(r.modelLoaded?(' — model: '+esc(r.model||'loaded')):' — no model loaded there')+'</span>'; else stEl.innerHTML='<span style="color:var(--red-c)">✗ '+esc((r&&r.error)||'unreachable')+'</span>'; }
+  });
+}
+
 // ── Settings ────────────────────────────────────────────────────────
 function initSettings(){
   document.querySelectorAll('.stab[data-pane]').forEach(t=>t.addEventListener('click',()=>{document.querySelectorAll('.stab').forEach(s=>s.classList.remove('act'));document.querySelectorAll('.spane').forEach(s=>s.classList.remove('act'));t.classList.add('act');const p=$(t.dataset.pane);if(p)p.classList.add('act');}));
+  try{initRemoteCompute();}catch(_){}
   [['sl-cpu','sv-cpu'],['sl-ram','sv-ram'],['sl-spd','sv-spd'],['sl-fs','sv-fs']].forEach(([s,v])=>{const sl=$(s),sv=$(v);if(sl&&sv)sl.addEventListener('input',()=>sv.textContent=sl.value);});
   $('sl-fs')?.addEventListener('input',()=>document.body.style.fontSize=$('sl-fs').value+'px');
   $('sl-spd')?.addEventListener('input',()=>speechRate=parseFloat($('sl-spd').value)/100);
