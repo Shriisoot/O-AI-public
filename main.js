@@ -3917,6 +3917,10 @@ ipcMain.handle('chat', async(_,{messages, maxTokens}) => {
 // server the extension connects to is up; lastReqMsAgo = how long since anything
 // (the extension polls /status) last talked to it, a real "extension alive" signal.
 ipcMain.handle('bridge-status', () => ({ ok: true, running: !!oaiBridge, port: 7421, lastReqMsAgo: _lastBridgeReq ? (Date.now() - _lastBridgeReq) : null }));
+// The TRUE consent state as the input gate sees it (reads the same store the gate reads),
+// plus a way to set it directly so the admin self-test can enable control in one click.
+ipcMain.handle('pc-control-status', () => ({ ok: true, allowed: _pcControlAllowed() }));
+ipcMain.handle('pc-control-set', (_, { on }) => { try { const s = readStore() || {}; s.consent = s.consent || {}; s.consent.pcControl = !!on; writeStore(s); flushStoreSync(); return { ok: true, allowed: _pcControlAllowed() }; } catch (e) { return { ok: false, error: e.message }; } });
 ipcMain.handle('engine-status', async () => {
   // Report whether a model is ACTUALLY loaded in this process's engine right now — not just
   // whether one was loaded in some previous session. After every app restart the in-memory
@@ -4455,6 +4459,7 @@ ipcMain.handle('desktop-hotkey', async (_, { keys }) => {
 // is CALLED ("Sign in", "Send", "Next", "Settings"), and UIA can find a control by name and
 // invoke it directly, or click its actual on-screen center if it isn't natively invokable.
 ipcMain.handle('ui-click-by-name', async (_, { name }) => {
+  if (!_pcControlAllowed()) return { ok:false, error: PC_CONSENT_ERR, needConsent:true };
   if (process.platform !== 'win32') return { ok:false, error:'UI Automation is Windows-only' };
   const target = (name || '').replace(/'/g, "''");
   if (!target) return { ok:false, error:'No element name given' };

@@ -63,6 +63,8 @@ contextBridge.exposeInMainWorld('oai', {
   providersSet:       o=>ipcRenderer.invoke('providers-set',o),
   providersTest:      o=>ipcRenderer.invoke('providers-test',o||{}),
   bridgeStatus:       ()=>ipcRenderer.invoke('bridge-status'), // admin self-test: extension link
+  pcControlStatus:    ()=>ipcRenderer.invoke('pc-control-status'),   // true gate state (as the input gate sees it)
+  pcControlSet:       on=>ipcRenderer.invoke('pc-control-set',{on}), // set consent directly (one-click enable)
   engineStatus:       ()=>ipcRenderer.invoke('engine-status'),
   getModelStatus:     ()=>ipcRenderer.invoke('get-model-status'),
   getInstalledModels: ()=>ipcRenderer.invoke('get-installed-models'),

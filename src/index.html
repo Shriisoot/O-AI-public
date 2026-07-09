@@ -1288,6 +1288,7 @@ button, .ni, .ibtn, .sbtn, .btn, .pi, .tb-dot,
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
         <button id="st-run" style="padding:10px 20px;background:var(--gold);border:1px solid var(--gold-border);border-radius:8px;color:#111;font-size:13px;font-weight:700;cursor:pointer;">▶ TEST ALL</button>
         <button id="st-stop" style="padding:10px 16px;background:var(--red-bg);border:1px solid var(--red-border);border-radius:8px;color:var(--red-c);font-size:13px;cursor:pointer;display:none;">Stop</button>
+        <label style="display:flex;align-items:center;gap:7px;font-size:12px;color:var(--text2);cursor:pointer;"><input type="checkbox" id="st-enable-pc" style="accent-color:var(--gold);width:15px;height:15px;">Enable PC control (mouse &amp; keyboard) — needed for the input, email &amp; game tests</label>
         <label style="display:flex;align-items:center;gap:7px;font-size:12px;color:var(--text2);cursor:pointer;"><input type="checkbox" id="st-run-agent" style="accent-color:var(--gold);width:15px;height:15px;">Include the live agent scenario (opens Chrome, sends a real email, plays a game)</label>
         <button id="st-copy" style="padding:9px 14px;background:var(--s2);border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:12px;cursor:pointer;display:none;">📋 Copy report</button>
       </div>
@@ -3478,6 +3479,21 @@ function selfTestInit(){
   $('st-run')&&$('st-run').addEventListener('click',runSelfTest);
   $('st-stop')&&$('st-stop').addEventListener('click',function(){ if(__stRunner)__stRunner.cancel(); _stLog('Stopping after the current test…','skip',''); });
   $('st-copy')&&$('st-copy').addEventListener('click',function(){ try{navigator.clipboard.writeText($('st-report').value||'');notify('Report copied — paste it back to me for review.');}catch(_){} });
+  // One-click PC-control enable, wired to the REAL gate (main process) so it can't
+  // silently disagree with Settings. Reflects + updates the true consent state.
+  var pc=$('st-enable-pc');
+  if(pc){
+    (async function(){ try{ var st=await OAI.pcControlStatus(); pc.checked=!!(st&&st.allowed); }catch(_){ pc.checked=!!(DATA.consent&&DATA.consent.pcControl); } })();
+    pc.addEventListener('change',async function(){
+      try{ var r=await OAI.pcControlSet(pc.checked); DATA.consent=DATA.consent||{}; DATA.consent.pcControl=!!(r&&r.allowed); pc.checked=!!(r&&r.allowed);
+        var _t=$('tog-consent-pccontrol'); if(_t)_t.classList.toggle('on',pc.checked);
+        notify(pc.checked?'PC control ENABLED — O-AI can now use the mouse & keyboard.':'PC control disabled.', pc.checked?'var(--green)':'var(--gold)');
+      }catch(e){ notify('Could not change PC control: '+e.message,'var(--red-c)'); }
+    });
+  }
+}
+async function _stPcOn(){ // the TRUE gate state, not just renderer DATA
+  try{ var s=await OAI.pcControlStatus(); return !!(s&&s.allowed); }catch(_){ return !!(DATA.consent&&DATA.consent.pcControl); }
 }
 function _stLog(name,status,detail){
   var box=$('st-log'); if(!box)return;
@@ -3544,11 +3560,11 @@ function _stExtTests(){
 function _stInputTests(){
   return [
     { id:'input-consent', name:'PC-control consent is actually ON', group:'Computer control', run:async function(){
-      var on=!!(DATA.consent&&DATA.consent.pcControl);
-      return {ok:on, detail:on?'Consent is ON — O-AI is allowed to drive the mouse & keyboard.':'Consent is OFF. Turn on "Allow O-AI to control my mouse & keyboard" in Settings → Privacy, then re-run.'};
+      var on=await _stPcOn();
+      return {ok:on, detail:on?'Consent is ON at the input gate — O-AI is allowed to drive the mouse & keyboard.':'Consent is OFF. Tick "Enable PC control" above (or Settings → Privacy), then re-run.'};
     }},
     { id:'input-move', name:'Real cursor control (move the mouse & read it back)', group:'Computer control', timeoutMs:30000, run:async function(){
-      if(!(DATA.consent&&DATA.consent.pcControl)) return {skipped:true, detail:'Consent OFF — cannot test real mouse control.'};
+      if(!(await _stPcOn())) return {skipped:true, detail:'Consent OFF — tick "Enable PC control" above and re-run.'};
       if(!OAI.mouseMove) return {skipped:true, detail:'Mouse-move IPC unavailable in this build.'};
       var target={x:640,y:420};
       var mv=await OAI.mouseMove(target.x,target.y);
@@ -3561,7 +3577,7 @@ function _stInputTests(){
       return {ok:near, detail:near?('Cursor moved to '+p.join(',')+' exactly as commanded — real mouse control WORKS.'):('Cursor did NOT reach the target (asked 640,420; it\'s at '+((pos&&pos.position)||'unknown')+'). Input isn\'t reaching Windows — check PowerShell/execution policy, or another app is capturing the pointer.'), output:'target 640,420 → measured '+((pos&&pos.position)||'?')};
     }},
     { id:'input-key', name:'Real keyboard control (keystroke pipe responds)', group:'Computer control', timeoutMs:30000, run:async function(){
-      if(!(DATA.consent&&DATA.consent.pcControl)) return {skipped:true, detail:'Consent OFF — cannot test keyboard control.'};
+      if(!(await _stPcOn())) return {skipped:true, detail:'Consent OFF — tick "Enable PC control" above and re-run.'};
       if(!OAI.hotkey) return {skipped:true, detail:'Hotkey IPC unavailable.'};
       var r=await OAI.hotkey('{ESC}'); // harmless key; verifies the keystroke pipe isn\'t consent-blocked or erroring
       if(r&&r.needConsent) return {ok:false, detail:'Keystrokes are BLOCKED by the consent gate despite the toggle — re-toggle consent in Settings → Privacy.'};
@@ -3574,7 +3590,7 @@ function _stAgentTests(){
   var name=(DATA.userName)||(SESSION&&SESSION.email?SESSION.email.split('@')[0]:'Sankalp');
   return [
     { id:'agent-consent', name:'PC-control consent (needed for GUI steps)', group:'Agent scenario', run:async function(){
-      if(!(DATA.consent&&DATA.consent.pcControl)) return {skipped:true, detail:'"Allow O-AI to control my mouse & keyboard" is OFF (Settings → Privacy). GUI steps below will be limited — enable it for the full agent test.'};
+      if(!(await _stPcOn())) return {skipped:true, detail:'PC control is OFF — tick "Enable PC control" above (or Settings → Privacy). Tabs/email still open, but keystroke-driven steps (like sending the email with Ctrl+Enter) will be limited.'};
       return {ok:true, detail:'Consent granted — O-AI may drive the cursor/keyboard.'};
     }},
     { id:'agent-profile', name:'Open Chrome on the sankalpkulkarni48 profile', group:'Agent scenario', timeoutMs:60000, run:async function(){
@@ -3600,7 +3616,7 @@ function _stAgentTests(){
       return {ok:ok, detail:ok?'Closed Chrome windows.':'Could not close Chrome: '+((r&&r.error)||'unknown')};
     }},
     { id:'agent-krunker', name:'Play Krunker (enter, move, aim, fire — best-effort)', group:'Agent scenario', timeoutMs:150000, run:async function(){
-      if(!(DATA.consent&&DATA.consent.pcControl)) return {skipped:true, detail:'PC-control consent is OFF — O-AI can open Krunker but cannot move/aim/fire. Enable it in Settings → Privacy for the play attempt.'};
+      if(!(await _stPcOn())){ try{ if(OAI.openUrl) await OAI.openUrl('https://krunker.io'); }catch(_){} return {skipped:true, detail:'Opened krunker.io, but PC control is OFF so O-AI can\'t move/aim/fire. Tick "Enable PC control" above for the play attempt.'}; }
       var r=await executeAgentStep({type:'play_krunker',duration:70,description:'Play Krunker'},1,1);
       if(r&&r.needConsent) return {skipped:true, detail:'Blocked by the consent gate.'};
       if(!r||r.ok===false) return {ok:false, detail:'Could not start playing: '+((r&&r.error)||'unknown')};
@@ -3689,7 +3705,11 @@ function initSettings(){
   $('learn-view-btn')?.addEventListener('click',function(){navTo('v-memory');});
   DATA.consent=DATA.consent||{};
   const cmap={'tog-consent-mic':'micTranscription','tog-consent-secondvoice':'secondVoiceNotice','tog-consent-history':'browserHistory','tog-consent-background':'backgroundListening','tog-consent-pccontrol':'pcControl'};
-  Object.entries(cmap).forEach(([id,key])=>{const el=$(id);if(!el)return;if(DATA.consent[key])el.classList.add('on');else el.classList.remove('on');el.addEventListener('click',async()=>{el.classList.toggle('on');DATA.consent[key]=el.classList.contains('on');if(OAI)try{await OAI.writeStore(DATA);}catch{};});});
+  Object.entries(cmap).forEach(([id,key])=>{const el=$(id);if(!el)return;if(DATA.consent[key])el.classList.add('on');else el.classList.remove('on');el.addEventListener('click',async()=>{el.classList.toggle('on');DATA.consent[key]=el.classList.contains('on');if(OAI)try{await OAI.writeStore(DATA);}catch{};
+    // PC control also writes straight through the input gate (immediate, flushed) so
+    // Settings and the gate can never fall out of sync.
+    if(key==='pcControl'&&OAI&&OAI.pcControlSet){try{await OAI.pcControlSet(DATA.consent[key]);}catch(_){}}
+  });});
   $('tog-wake')?.addEventListener('click',toggleWake);
   $('wake-inp')?.addEventListener('input',async()=>{DATA.wakeWord=$('wake-inp').value.trim()||'O-AI';refreshWakeLabel();if(OAI)try{await OAI.writeStore(DATA);}catch{};});
   document.querySelectorAll('.prbtn[data-preset]').forEach(b=>b.addEventListener('click',async()=>{document.querySelectorAll('.prbtn').forEach(x=>x.classList.remove('act'));b.classList.add('act');var _cores=(window._sysInfo&&window._sysInfo.cpuCores)||8;var pr={eco:[2,4],balanced:[8,16],perf:[12,32],max:[16,64],turbo:[Math.max(4,_cores),Math.max(16,((window._sysInfo&&window._sysInfo.totalRAM)||16))]}[b.dataset.preset]||[8,16];var _gpuLayers=b.dataset.preset==='turbo'?99:(b.dataset.preset==='max'?33:0);const sc=$('sl-cpu');if(sc){sc.value=pr[0];$('sv-cpu').textContent=pr[0];}const sr=$('sl-ram');if(sr){sr.value=pr[1];$('sv-ram').textContent=pr[1];}DATA.performanceMode=b.dataset.preset;DATA.resourceLimits={cpuThreads:pr[0],ramLimitGB:pr[1],gpuEnabled:true,gpuLayers:_gpuLayers};if(b.dataset.preset==='turbo')notify('⚡ Turbo on — using '+pr[0]+' CPU threads + full GPU offload. Reload your model to apply.');if(OAI)try{await OAI.writeStore(DATA);}catch{};notify('Preset applied');}));
@@ -4610,24 +4630,27 @@ async function gmailComposeSend(to,subject,body,autoSend,from,chromeProfile){
   agentLog('Focusing Chrome to send…','info');
   try{ await OAI.focusWindow('chrome'); }catch(_){}
   await new Promise(r=>setTimeout(r,700));
-  // Try 1: Click the "Send" button via UI Automation (works when Chrome accessibility is on)
-  var _gmailSent=false;
+  // Sending needs real mouse/keyboard. Report HONESTLY whether it actually went.
+  var _gmailSent=false, _blocked=false;
   try{
     var _scb=await OAI.clickByName('Send');
     if(_scb&&_scb.ok){ _gmailSent=true; agentLog('Clicked Send button in Gmail','ok'); }
+    else if(_scb&&_scb.needConsent){ _blocked=true; }
   }catch(_){}
   if(!_gmailSent){
-    // Try 2: Ctrl+Enter — Gmail's keyboard send shortcut (requires Gmail keyboard shortcuts to be on)
+    // Ctrl+Enter — Gmail's keyboard send shortcut. If control is off, this is refused.
     agentLog('Sending via Ctrl+Enter…','info');
-    try{ await OAI.hotkey('^{ENTER}'); }catch(_){}
+    var _hk=null; try{ _hk=await OAI.hotkey('^{ENTER}'); }catch(_){}
+    if(_hk&&_hk.needConsent){ _blocked=true; }
+    else if(_hk&&_hk.ok!==false){ _gmailSent=true; }
     await new Promise(r=>setTimeout(r,800));
-    // Try 3: Tab to Send button and press Enter (fallback)
-    try{ await OAI.hotkey('{TAB}{TAB}{TAB}{TAB}{TAB}{TAB}{ENTER}'); }catch(_){}
-    _gmailSent=true;
+    if(!_gmailSent&&!_blocked){ try{ var _hk2=await OAI.hotkey('{TAB}{TAB}{TAB}{TAB}{TAB}{TAB}{ENTER}'); if(_hk2&&_hk2.ok!==false)_gmailSent=true; }catch(_){} }
   }
-  await new Promise(r=>setTimeout(r,1500));
-  agentLog('Email sent to '+to+' via Gmail','ok');
-  return{ok:true,sent:true};
+  await new Promise(r=>setTimeout(r,1200));
+  if(_blocked){ agentLog('Compose is open but I could NOT press Send — mouse/keyboard control is off (Settings → Privacy). Turn it on so I can send.','err'); return{ok:false,sent:false,needConsent:true,error:'PC control off — could not press Send'}; }
+  if(_gmailSent){ agentLog('Send triggered for '+to+'.','ok'); return{ok:true,sent:true}; }
+  agentLog('Compose is open but Send may not have registered — review the Gmail window.','warn');
+  return{ok:false,sent:false,error:'send keystroke did not register'};
 }
 // Expand Windows env vars like %USERNAME%, %USERPROFILE%, %DESKTOP%, %TEMP% in agent-supplied paths.
 // Node.js fs operations don't expand these — we do it here so create_file, create_folder etc. work.
@@ -5484,11 +5507,12 @@ async function executeAgentStep(step,num,total){
       // fire loop. HONEST LIMIT: screenshot + simulated (PowerShell) input has far too much
       // latency for skilled play — this plays like a weak bot, not a good player. It never
       // fakes kills; it reports what it actually did.
-      if(!(DATA.consent&&DATA.consent.pcControl)){ agentLog('Playing needs mouse/keyboard control — enable it in Settings → Privacy.','warn'); return {ok:false, needConsent:true, error:'PC control consent off'}; }
       var _gDur=step.duration||70;
       var _gUrl=step.url||'https://krunker.io';
+      // Always open the game so the user sees it, even without control consent.
       agentLog('Opening '+_gUrl+'…','info');
       try{ if(OAI.openUrl) await OAI.openUrl(_gUrl); }catch(_){}
+      if(!(DATA.consent&&DATA.consent.pcControl)){ agentLog('Opened Krunker, but playing needs mouse/keyboard control — enable it in Settings → Privacy.','warn'); return {ok:false, opened:true, needConsent:true, error:'PC control consent off'}; }
       await new Promise(function(r){setTimeout(r,9000);}); // let the game load
       try{ if(OAI.focusWindow) await OAI.focusWindow('krunker'); }catch(_){}
       try{ if(OAI.focusWindow) await OAI.focusWindow('chrome'); }catch(_){}
