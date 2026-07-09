@@ -4345,7 +4345,17 @@ ipcMain.handle('agent-cursor-toggle', (_, { on }) => {
   } catch (e) { return { ok: false, error: e.message }; }
 });
 
+// ── Consent gate for real mouse/keyboard control ──────────────────────────────
+// Driving the physical cursor/keyboard requires the user's explicit opt-in
+// (Settings → Privacy → "Allow O-AI to control my mouse & keyboard"). Without it
+// every input handler refuses, so the AI can never move the mouse or press keys
+// unless the user turned it on. Screen/window reads are unaffected.
+function _pcControlAllowed() {
+  try { const s = readStore() || {}; return !!(s.consent && s.consent.pcControl); } catch (_) { return false; }
+}
+const PC_CONSENT_ERR = 'PC control is off. Turn on "Allow O-AI to control my mouse & keyboard" in Settings → Privacy to let O-AI do this.';
 ipcMain.handle('desktop-move', async (_, { x, y }) => {
+  if (!_pcControlAllowed()) return { ok:false, error: PC_CONSENT_ERR, needConsent:true };
   try {
     if (process.platform === 'win32') {
       const ps = `Add-Type -AssemblyName System.Windows.Forms;[System.Windows.Forms.Cursor]::Position=New-Object System.Drawing.Point(${x},${y})`;
@@ -4358,6 +4368,7 @@ ipcMain.handle('desktop-move', async (_, { x, y }) => {
 
 // Click at coordinates (button: 'left'|'right'|'double')
 ipcMain.handle('desktop-click', async (_, { x, y, button='left' }) => {
+  if (!_pcControlAllowed()) return { ok:false, error: PC_CONSENT_ERR, needConsent:true };
   try {
     if (process.platform === 'win32') {
       const events = button==='double'?'2,0,0,0,0);$m::mouse_event(2,0,0,0,0);Start-Sleep -Milliseconds 80;$m::mouse_event(4,0,0,0,0);$m::mouse_event(4'
@@ -4372,6 +4383,7 @@ ipcMain.handle('desktop-click', async (_, { x, y, button='left' }) => {
 
 // Type text using SendKeys
 ipcMain.handle('desktop-type', async (_, { text }) => {
+  if (!_pcControlAllowed()) return { ok:false, error: PC_CONSENT_ERR, needConsent:true };
   try {
     if (process.platform === 'win32') {
       const safe = (text||'').replace(/"/g,"'").replace(/[+^%~(){}[\]]/g,(c)=>'{'+c+'}');
@@ -4384,6 +4396,7 @@ ipcMain.handle('desktop-type', async (_, { text }) => {
 
 // Send keyboard shortcut (e.g. "^c" = Ctrl+C, "%{F4}" = Alt+F4)
 ipcMain.handle('desktop-hotkey', async (_, { keys }) => {
+  if (!_pcControlAllowed()) return { ok:false, error: PC_CONSENT_ERR, needConsent:true };
   try {
     if (process.platform === 'win32') {
       const ps = `Add-Type -AssemblyName System.Windows.Forms;[System.Windows.Forms.SendKeys]::SendWait("${keys}")`;

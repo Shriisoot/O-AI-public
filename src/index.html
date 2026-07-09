@@ -1379,6 +1379,10 @@ button, .ni, .ibtn, .sbtn, .btn, .pi, .tb-dot,
           <div class="srow"><div class="sinfo"><div class="sname">Read local browser history</div><div class="sdesc">This PC's Chrome/Edge history file only — not other accounts/devices</div></div><div class="tog" id="tog-consent-history"></div></div>
           <div class="srow"><div class="sinfo"><div class="sname">Keep listening when minimized</div><div class="sdesc">Only applies if mic/wake-word features above are also on</div></div><div class="tog" id="tog-consent-background"></div></div>
         </div>
+        <div class="sgroup">
+          <div class="sgroup-title">Computer Control (off by default)</div>
+          <div class="srow"><div class="sinfo"><div class="sname">Allow O-AI to control my mouse &amp; keyboard</div><div class="sdesc">Lets O-AI actually move the cursor, click, type and press keys to do tasks on your PC (not just run commands). Only works while this is on — turn it off anytime to instantly revoke.</div></div><div class="tog" id="tog-consent-pccontrol"></div></div>
+        </div>
       </div>
       <div class="spane" id="st-appear">
         <div class="sgroup">
@@ -3431,7 +3435,7 @@ function initSettings(){
   (function(){var lc=$('learn-count');if(lc){var n=(DATA.agentNotes||[]).length,mf=(DATA.modules||[]).reduce(function(a,m){return a+((m.learnedFacts||[]).length);},0);lc.textContent=n+mf===0?'Nothing learned yet.':(n+' general fact'+(n===1?'':'s')+', '+mf+' per-AI fact'+(mf===1?'':'s')+'.');}})();
   $('learn-view-btn')?.addEventListener('click',function(){navTo('v-memory');});
   DATA.consent=DATA.consent||{};
-  const cmap={'tog-consent-mic':'micTranscription','tog-consent-secondvoice':'secondVoiceNotice','tog-consent-history':'browserHistory','tog-consent-background':'backgroundListening'};
+  const cmap={'tog-consent-mic':'micTranscription','tog-consent-secondvoice':'secondVoiceNotice','tog-consent-history':'browserHistory','tog-consent-background':'backgroundListening','tog-consent-pccontrol':'pcControl'};
   Object.entries(cmap).forEach(([id,key])=>{const el=$(id);if(!el)return;if(DATA.consent[key])el.classList.add('on');else el.classList.remove('on');el.addEventListener('click',async()=>{el.classList.toggle('on');DATA.consent[key]=el.classList.contains('on');if(OAI)try{await OAI.writeStore(DATA);}catch{};});});
   $('tog-wake')?.addEventListener('click',toggleWake);
   $('wake-inp')?.addEventListener('input',async()=>{DATA.wakeWord=$('wake-inp').value.trim()||'O-AI';refreshWakeLabel();if(OAI)try{await OAI.writeStore(DATA);}catch{};});
