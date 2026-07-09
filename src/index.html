@@ -1391,6 +1391,14 @@ button, .ni, .ibtn, .sbtn, .btn, .pi, .tb-dot,
       </div>
       <div class="spane" id="st-account">
         <div class="sgroup">
+          <div class="sgroup-title">🔌 AI Model &amp; API Keys</div>
+          <div class="srow"><div class="sinfo"><div class="sname">Active brain</div><div class="sdesc">Which model answers your chats. "Local model" uses the GGUF you loaded; the others run on your own API key. Falls back to local if a cloud call fails.</div></div><select class="sselect" id="prov-active"><option value="local">Local model (offline)</option></select></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Add / update a provider key</div><div class="sdesc">Choose a provider, paste its key, pick a model.</div></div><select class="sselect" id="prov-sel"></select></div>
+          <div class="srow"><div class="sinfo"><div class="sname">API key</div><div class="sdesc" id="prov-keyhint">Stored encrypted with your OS keystore — never in plain text. <a id="prov-keylink" href="#" style="color:var(--bright);">get a key</a></div></div><input type="password" class="sinput" id="prov-key" placeholder="paste key (blank keeps current)" autocomplete="off" style="width:230px;"></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Model</div><div class="sdesc">e.g. claude-3-5-sonnet-latest · gpt-4o · gemini-1.5-flash</div></div><input type="text" class="sinput" id="prov-model" placeholder="default model" autocomplete="off" style="width:230px;"></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Status</div><div class="sdesc" id="prov-status">Using the local model.</div></div><div style="display:flex;gap:8px;"><button class="sbtn" id="prov-test">Test</button><button class="sbtn" id="prov-save">Save</button></div></div>
+        </div>
+        <div class="sgroup">
           <div class="sgroup-title">Account</div>
           <div class="srow"><div class="sinfo"><div class="sname">Logged in as</div><div class="sdesc" id="acct-email">—</div></div></div>
           <div class="srow"><div class="sinfo"><div class="sname">Token Balance</div><div class="sdesc" id="acct-tokens">—</div></div></div>
@@ -1536,6 +1544,8 @@ function isImageMime(m){return m&&m.startsWith('image/');}
 // ── State ──────────────────────────────────────────────────────────
 let DATA={}, SESSION=null, curProjId=null;
 let modelLoaded=false, voiceOn=false, wakeOn=false, sending=false;
+let __cloudActive=false, __remoteActive=false; // a cloud provider / remote worker can answer even with no local model
+function aiReady(){ return modelLoaded || __cloudActive || __remoteActive; }
 let speechRate=1.0, wakeRec=null, recog=null, wakeTimer=null, wakeTriggered=false;
 let instFiles=[], dlMap={}, selTier='basic';
 let attachedFiles=[]; // [{name, mime, text?, base64?, isText}]
@@ -2560,7 +2570,7 @@ async function sendMsg(){
   const te=showTyping();
   let reply='';
 
-  if(modelLoaded&&OAI){
+  if(aiReady()&&OAI){
     // Prefer the project's module; otherwise use the globally-active custom AI (if any).
     const mod=(DATA.modules||[]).find(m=>m.name===p?.module) || (typeof activeModule==='function'?activeModule():null);
     // ── Build rich human-like system prompt ────────────────────────
@@ -3087,7 +3097,8 @@ function updateActiveAiHeader(){
     const cl=$('chat-ai-clear'); if(cl)cl.onclick=clearActiveModule;
   } else {
     if(cn)cn.textContent='O-AI';
-    if(cm)cm.textContent=modelLoaded?'Default assistant':'No model loaded';
+    var brain=__cloudActive&&__provState?((__provState.providers.find(function(p){return p.id===__provState.active;})||{}).label||'Cloud model'):(__remoteActive?'Remote compute':(modelLoaded?'Default assistant':'No model loaded'));
+    if(cm)cm.textContent=brain;
   }
 }
 
@@ -3322,6 +3333,7 @@ async function initRemoteCompute(){
   const tog=$('tog-remote'),url=$('remote-url'),tok=$('remote-token'),stEl=$('remote-status');
   let cfg={enabled:false,url:'',hasToken:false};
   try{cfg=await OAI.remoteGet()||cfg;}catch(_){}
+  __remoteActive=!!(cfg.enabled&&cfg.url);
   if(tog)tog.classList.toggle('on',!!cfg.enabled);
   if(url)url.value=cfg.url||'';
   if(tok)tok.placeholder=cfg.hasToken?'•••••• (saved — blank keeps it)':'leave blank if none';
@@ -3341,10 +3353,42 @@ async function initRemoteCompute(){
   });
 }
 
+// ── Cloud AI providers (bring your own API key) ─────────────────────
+let __provState=null;
+async function initProviders(){
+  if(!OAI||!OAI.providersGet)return;
+  const actSel=$('prov-active'), provSel=$('prov-sel'), keyIn=$('prov-key'), modelIn=$('prov-model'), stEl=$('prov-status'), keyHint=$('prov-keyhint'), keyLink=$('prov-keylink');
+  let cfg; try{cfg=await OAI.providersGet();}catch(_){return;}
+  if(!cfg||!cfg.ok)return; __provState=cfg;
+  __cloudActive=(cfg.active&&cfg.active!=='local'&&cfg.has[cfg.active]); // a keyed cloud provider is active
+  // Active-brain dropdown: Local + each provider (✓ = key saved)
+  if(actSel){ actSel.innerHTML='<option value="local">Local model (offline)</option>'+cfg.providers.map(p=>'<option value="'+p.id+'"'+(cfg.active===p.id?' selected':'')+'>'+esc(p.label)+(cfg.has[p.id]?' ✓':' (no key)')+'</option>').join(''); actSel.value=cfg.active||'local'; }
+  if(provSel){ provSel.innerHTML=cfg.providers.map(p=>'<option value="'+p.id+'">'+esc(p.label)+'</option>').join(''); }
+  function _prov(){ return cfg.providers.find(p=>p.id===(provSel&&provSel.value))||cfg.providers[0]; }
+  function _refreshProvRow(){ const p=_prov(); if(!p)return; if(modelIn)modelIn.value=(cfg.models&&cfg.models[p.id])||''; if(modelIn)modelIn.placeholder=p.defaultModel; if(keyIn)keyIn.placeholder=cfg.has[p.id]?'•••••• saved (blank keeps it)':'paste key'; if(keyLink)keyLink.onclick=(e)=>{e.preventDefault();if(OAI.openExternal)OAI.openExternal(p.keyUrl);else if(OAI.openUrl)OAI.openUrl(p.keyUrl);}; }
+  _refreshProvRow();
+  function _status(){ const a=actSel?actSel.value:'local'; if(stEl)stEl.textContent=a==='local'?'Using the local model.':('Active: '+((cfg.providers.find(p=>p.id===a)||{}).label||a)+(cfg.has[a]?'':' — no key yet!')); }
+  _status();
+  provSel&&provSel.addEventListener('change',_refreshProvRow);
+  actSel&&actSel.addEventListener('change',async()=>{ await OAI.providersSet({active:actSel.value}); cfg.active=actSel.value; __cloudActive=(actSel.value!=='local'&&cfg.has[actSel.value]); _status(); try{updateActiveAiHeader();}catch(_){} notify('Active brain: '+(actSel.options[actSel.selectedIndex]?actSel.options[actSel.selectedIndex].text:actSel.value)); });
+  function _refreshActiveOptions(){ if(!actSel)return; const keep=actSel.value; actSel.innerHTML='<option value="local">Local model (offline)</option>'+cfg.providers.map(p=>'<option value="'+p.id+'">'+esc(p.label)+(cfg.has[p.id]?' ✓':' (no key)')+'</option>').join(''); actSel.value=keep; }
+  $('prov-save')&&$('prov-save').addEventListener('click',async()=>{
+    const p=_prov(); if(!p)return;
+    const r=await OAI.providersSet({provider:p.id, key:keyIn.value, model:(modelIn.value||'').trim()});
+    if(r&&r.ok){ if(keyIn.value)cfg.has[p.id]=true; cfg.models=cfg.models||{}; if(modelIn.value)cfg.models[p.id]=modelIn.value.trim(); keyIn.value=''; _refreshProvRow(); _refreshActiveOptions(); _status(); notify('Saved '+p.label+'. Pick it as your Active brain to use it.'); }
+  });
+  $('prov-test')&&$('prov-test').addEventListener('click',async()=>{
+    const p=_prov(); if(!p)return; if(stEl)stEl.textContent='Testing '+p.label+'…';
+    const r=await OAI.providersTest({provider:p.id, key:keyIn.value, model:(modelIn.value||'').trim()});
+    if(stEl){ if(r&&r.ok)stEl.innerHTML='<span style="color:var(--green)">✓ '+esc(p.label)+' works — replied "'+esc(r.sample||'ok')+'"</span>'; else stEl.innerHTML='<span style="color:var(--red-c)">✗ '+esc((r&&r.error)||'failed')+'</span>'; }
+  });
+}
+
 // ── Settings ────────────────────────────────────────────────────────
 function initSettings(){
   document.querySelectorAll('.stab[data-pane]').forEach(t=>t.addEventListener('click',()=>{document.querySelectorAll('.stab').forEach(s=>s.classList.remove('act'));document.querySelectorAll('.spane').forEach(s=>s.classList.remove('act'));t.classList.add('act');const p=$(t.dataset.pane);if(p)p.classList.add('act');}));
   try{initRemoteCompute();}catch(_){}
+  try{initProviders();}catch(_){}
   [['sl-cpu','sv-cpu'],['sl-ram','sv-ram'],['sl-spd','sv-spd'],['sl-fs','sv-fs']].forEach(([s,v])=>{const sl=$(s),sv=$(v);if(sl&&sv)sl.addEventListener('input',()=>sv.textContent=sl.value);});
   $('sl-fs')?.addEventListener('input',()=>document.body.style.fontSize=$('sl-fs').value+'px');
   $('sl-spd')?.addEventListener('input',()=>speechRate=parseFloat($('sl-spd').value)/100);

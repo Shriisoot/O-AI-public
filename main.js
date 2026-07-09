@@ -3746,8 +3746,75 @@ function _getJson(targetUrl, token, timeoutMs) {
     req.end();
   });
 }
-// Shared chat entry: prefer a reachable remote worker, else the local model.
+// ── Cloud AI providers: run Claude / GPT / Gemini / etc. with the user's own key ──
+// Opt-in. Keys are encrypted at rest (OS keystore). When a cloud provider is the
+// active model, chat routes to it; otherwise we use a remote worker or the local model.
+const AI_PROVIDERS = {
+  anthropic:  { label: 'Anthropic (Claude)', host: 'api.anthropic.com', path: '/v1/messages', defaultModel: 'claude-3-5-sonnet-latest', kind: 'anthropic', keyUrl: 'https://console.anthropic.com/settings/keys' },
+  openai:     { label: 'OpenAI (GPT)', host: 'api.openai.com', path: '/v1/chat/completions', defaultModel: 'gpt-4o', kind: 'openai', keyUrl: 'https://platform.openai.com/api-keys' },
+  gemini:     { label: 'Google Gemini', host: 'generativelanguage.googleapis.com', path: '/v1beta/models/{model}:generateContent', defaultModel: 'gemini-1.5-flash', kind: 'gemini', keyUrl: 'https://aistudio.google.com/app/apikey' },
+  openrouter: { label: 'OpenRouter (many models)', host: 'openrouter.ai', path: '/api/v1/chat/completions', defaultModel: 'anthropic/claude-3.5-sonnet', kind: 'openai', keyUrl: 'https://openrouter.ai/keys' },
+  groq:       { label: 'Groq (fast)', host: 'api.groq.com', path: '/openai/v1/chat/completions', defaultModel: 'llama-3.3-70b-versatile', kind: 'openai', keyUrl: 'https://console.groq.com/keys' },
+  deepseek:   { label: 'DeepSeek', host: 'api.deepseek.com', path: '/chat/completions', defaultModel: 'deepseek-chat', kind: 'openai', keyUrl: 'https://platform.deepseek.com/api_keys' },
+};
+function providersConfig() { const s = readStore() || {}; return s.aiProviders || { active: 'local', keys: {}, models: {} }; }
+function saveProvidersConfig(c) { const s = readStore() || {}; s.aiProviders = c; writeStore(s); }
+function _httpsPost(host, pathName, headers, bodyObj, timeoutMs) {
+  return new Promise((resolve) => {
+    const https = require('https');
+    const payload = Buffer.from(JSON.stringify(bodyObj || {}));
+    const h = Object.assign({ 'Content-Type': 'application/json', 'Content-Length': payload.length }, headers || {});
+    const req = https.request({ hostname: host, port: 443, path: pathName, method: 'POST', headers: h, timeout: timeoutMs || 120000 }, (res) => {
+      let data = ''; res.on('data', c => { data += c; if (data.length > 16e6) req.destroy(); });
+      res.on('end', () => { let j = null; try { j = JSON.parse(data || '{}'); } catch (_) {} resolve({ status: res.statusCode, json: j, raw: data }); });
+    });
+    req.on('error', e => resolve({ status: 0, error: e.message }));
+    req.on('timeout', () => { req.destroy(); resolve({ status: 0, error: 'timed out' }); });
+    req.write(payload); req.end();
+  });
+}
+function _provErr(r) { if (r.error) return r.error; const j = r.json || {}; const m = (j.error && (j.error.message || j.error.type)) || (typeof j.error === 'string' ? j.error : '') || ('HTTP ' + r.status); return String(m).slice(0, 200); }
+async function callProvider(prov, key, model, messages, maxTokens) {
+  const mt = maxTokens || 1024;
+  const msgs = (messages || []).map(m => ({ role: m.role, content: String(m.content || '') }));
+  if (prov.kind === 'anthropic') {
+    const sys = msgs.filter(m => m.role === 'system').map(m => m.content).join('\n\n');
+    const conv = msgs.filter(m => m.role !== 'system').map(m => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: m.content }));
+    while (conv.length && conv[0].role !== 'user') conv.shift();
+    const body = { model, max_tokens: mt, messages: conv.length ? conv : [{ role: 'user', content: sys || 'Hello' }] };
+    if (sys) body.system = sys;
+    const r = await _httpsPost(prov.host, prov.path, { 'x-api-key': key, 'anthropic-version': '2023-06-01' }, body, 120000);
+    if (r.status === 200 && r.json && r.json.content) { const b = r.json.content.find(x => x.type === 'text') || r.json.content[0] || {}; return { ok: true, content: b.text || '', via: 'anthropic' }; }
+    return { ok: false, error: _provErr(r) };
+  }
+  if (prov.kind === 'gemini') {
+    const sys = msgs.filter(m => m.role === 'system').map(m => m.content).join('\n\n');
+    const contents = msgs.filter(m => m.role !== 'system').map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }));
+    const body = { contents: contents.length ? contents : [{ role: 'user', parts: [{ text: sys || 'Hello' }] }], generationConfig: { maxOutputTokens: mt } };
+    if (sys) body.systemInstruction = { parts: [{ text: sys }] };
+    const r = await _httpsPost(prov.host, prov.path.replace('{model}', model) + '?key=' + encodeURIComponent(key), {}, body, 120000);
+    if (r.status === 200 && r.json && r.json.candidates) { const text = (((r.json.candidates[0] || {}).content || {}).parts || []).map(p => p.text).join(''); return { ok: true, content: text, via: 'gemini' }; }
+    return { ok: false, error: _provErr(r) };
+  }
+  // OpenAI-compatible: openai / openrouter / groq / deepseek
+  const body = { model, messages: msgs, max_tokens: mt };
+  const r = await _httpsPost(prov.host, prov.path, { 'Authorization': 'Bearer ' + key }, body, 120000);
+  if (r.status === 200 && r.json && r.json.choices) { const text = ((r.json.choices[0] || {}).message || {}).content || ''; return { ok: true, content: text, via: prov.kind }; }
+  return { ok: false, error: _provErr(r) };
+}
+async function providerChat(messages, maxTokens) {
+  const cfg = providersConfig();
+  const pid = cfg.active;
+  if (!pid || pid === 'local' || pid === 'remote') return null; // not a cloud provider
+  const prov = AI_PROVIDERS[pid]; if (!prov) return null;
+  const key = _decSecret(cfg.keys && cfg.keys[pid]); if (!key) return { ok: false, error: 'No API key set for ' + prov.label };
+  const model = (cfg.models && cfg.models[pid]) || prov.defaultModel;
+  return callProvider(prov, key, model, messages, maxTokens);
+}
+// Shared chat entry: cloud provider (if selected) → remote worker → local model.
 async function llmChat(messages, maxTokens) {
+  try { const pc = await providerChat(messages, maxTokens); if (pc) { if (pc.ok) return pc; log('[provider] ' + (pc.error || 'failed') + ' → falling back'); } }
+  catch (e) { log('[provider] error: ' + e.message); }
   const rc = remoteConfig();
   if (rc.enabled && rc.url) {
     const r = await _postJson(rc.url.replace(/\/$/, '') + '/chat', { messages, maxTokens: maxTokens || 1024 }, _decSecret(rc.tokenEnc), 180000);
@@ -3756,9 +3823,37 @@ async function llmChat(messages, maxTokens) {
   }
   const e = await getEngine();
   if (!e) return { ok: false, error: 'Engine not available: ' + (engineError || 'unknown') };
-  if (!e.getStatus().loaded) return { ok: false, error: (rc.enabled ? 'Remote unreachable and no local model loaded.' : 'No model loaded. Go to Model Manager and load a model first.') };
+  if (!e.getStatus().loaded) {
+    const cfg = providersConfig();
+    if (cfg.active && cfg.active !== 'local') return { ok: false, error: 'Cloud provider failed and no local model loaded — check your API key in Settings.' };
+    return { ok: false, error: (rc.enabled ? 'Remote unreachable and no local model loaded.' : 'No model loaded. Go to Model Manager and load a model first.') };
+  }
   return e.chat(messages, maxTokens || null);
 }
+ipcMain.handle('providers-get', () => {
+  const c = providersConfig(); const has = {};
+  Object.keys(AI_PROVIDERS).forEach(p => { has[p] = !!(c.keys && c.keys[p]); });
+  return { ok: true, active: c.active || 'local', has, models: c.models || {}, providers: Object.entries(AI_PROVIDERS).map(([id, p]) => ({ id, label: p.label, defaultModel: p.defaultModel, keyUrl: p.keyUrl })) };
+});
+ipcMain.handle('providers-set', (_, { active, provider, key, model }) => {
+  const c = providersConfig(); c.keys = c.keys || {}; c.models = c.models || {};
+  if (active != null) c.active = active;
+  if (provider) {
+    if (key != null && String(key).length) c.keys[provider] = _encSecret(String(key));
+    if (key === '') delete c.keys[provider];
+    if (model != null) c.models[provider] = String(model);
+  }
+  saveProvidersConfig(c);
+  return { ok: true, active: c.active, hasKey: !!(c.keys && provider && c.keys[provider]) };
+});
+ipcMain.handle('providers-test', async (_, { provider, key, model }) => {
+  const prov = AI_PROVIDERS[provider]; if (!prov) return { ok: false, error: 'unknown provider' };
+  const c = providersConfig();
+  const k = (key && String(key).length) ? String(key) : _decSecret(c.keys && c.keys[provider]);
+  if (!k) return { ok: false, error: 'no API key' };
+  const r = await callProvider(prov, k, (model || (c.models && c.models[provider]) || prov.defaultModel), [{ role: 'user', content: 'Reply with just: ok' }], 12);
+  return (r && r.ok) ? { ok: true, sample: String(r.content || '').trim().slice(0, 40) } : { ok: false, error: (r && r.error) || 'failed' };
+});
 ipcMain.handle('remote-get', () => { const c = remoteConfig(); return { ok: true, enabled: !!c.enabled, url: c.url || '', hasToken: !!c.tokenEnc, encBackend: (safeStorage && safeStorage.isEncryptionAvailable && safeStorage.isEncryptionAvailable()) ? 'os-keystore' : 'obfuscated' }; });
 ipcMain.handle('remote-set', (_, { enabled, url, token }) => {
   const cur = remoteConfig();

@@ -58,6 +58,10 @@ contextBridge.exposeInMainWorld('oai', {
   remoteGet:          ()=>ipcRenderer.invoke('remote-get'),
   remoteSet:          o=>ipcRenderer.invoke('remote-set',o),
   remoteTest:         o=>ipcRenderer.invoke('remote-test',o||{}),
+  // Cloud AI providers (bring your own API key — Claude/GPT/Gemini/…)
+  providersGet:       ()=>ipcRenderer.invoke('providers-get'),
+  providersSet:       o=>ipcRenderer.invoke('providers-set',o),
+  providersTest:      o=>ipcRenderer.invoke('providers-test',o||{}),
   engineStatus:       ()=>ipcRenderer.invoke('engine-status'),
   getModelStatus:     ()=>ipcRenderer.invoke('get-model-status'),
   getInstalledModels: ()=>ipcRenderer.invoke('get-installed-models'),
