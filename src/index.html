@@ -2684,10 +2684,12 @@ RULES:
     if (userName) {
       sys += '\n\nThe user\'s name is ' + userName + '. Address them by name occasionally — naturally, not every message.';
     }
-    // Inject persisted memory (agentNotes — facts learned across all sessions)
+    // Inject persisted memory (agentNotes) — relevance-ranked to THIS message so the
+    // model recalls the right facts, not just the newest ones.
     var _chatNotes=(DATA.agentNotes||[]);
     if(_chatNotes.length>0){
-      sys+='\n\n[MEMORY — things O-AI has learned about this user across past conversations]\n'+_chatNotes.slice(-30).map(function(n){return '• '+(n.text||n);}).join('\n');
+      var _recall=_recallNotes(txt,_chatNotes,24);
+      sys+='\n\n[MEMORY — what O-AI remembers about this user (most relevant first)]\n'+_recall.map(function(t){return '• '+t;}).join('\n');
     }
     // Inject recent conversation history so the model has cross-session continuity
     var _chatConvHist=(DATA.conversationHistory||[]);
@@ -3147,6 +3149,23 @@ function renderMem(){
   if(!mems.length){list.innerHTML='<div style="color:var(--text3);font-size:12px;padding:6px 0;">No memories yet. O-AI learns automatically from your conversations.</div>';return;}
   list.innerHTML=mems.map(m=>`<div class="mem-item"><div class="mem-dot"></div><div class="mem-body"><div class="mem-txt">${esc(m.text)}</div><div class="mem-scope">${esc(m.scope||'Global')} \u00b7 ${esc(m.date||'')}</div></div><button class="mem-del" data-mid="${esc(m.id)}">\u00d7</button></div>`).join('');
   list.querySelectorAll('.mem-del[data-mid]').forEach(b=>b.addEventListener('click',async()=>{DATA.memories=(DATA.memories||[]).filter(m=>m.id!==b.dataset.mid);if(OAI)try{await OAI.writeStore(DATA);}catch{}renderMem();}));
+}
+// Relevance-ranked recall: pick the memories that overlap the current message
+// (by keyword), then top up with the most recent, deduped — so recall feels right
+// instead of just dumping the newest N facts. Local-friendly (no embeddings).
+function _recallNotes(query, notes, k){
+  k=k||24;
+  var texts=[]; var seen0={};
+  (notes||[]).forEach(function(n){ var t=(n.text||n); if(t&&!seen0[t]){seen0[t]=1;texts.push(t);} }); // dedup
+  if(texts.length<=k) return texts;
+  var q=String(query||'').toLowerCase().match(/[a-z0-9]{3,}/g)||[];
+  var recent=texts.slice(-6);
+  if(!q.length) return texts.slice(-k);
+  var scored=texts.map(function(t,i){ var tl=t.toLowerCase(); var s=0; q.forEach(function(w){ if(tl.indexOf(w)>=0)s++; }); return {t:t,s:s,i:i}; });
+  var byRel=scored.filter(function(x){return x.s>0;}).sort(function(a,b){return (b.s-a.s)||(b.i-a.i);}).map(function(x){return x.t;});
+  var out=[], seen={};
+  byRel.concat(recent).forEach(function(t){ if(!seen[t]&&out.length<k){seen[t]=1;out.push(t);} });
+  return out;
 }
 // The auto-learned facts (from continual learning) shown + clearable on the Memory page.
 function renderLearned(){
@@ -5419,7 +5438,8 @@ async function answerAgentQuestion(task,personaExtra){
     (function(){
       var _an=(typeof DATA!=='undefined'?DATA.agentNotes||[]:[]);
       if(!_an.length) return '';
-      return '\n\n[MEMORY — facts O-AI has learned about this user across all conversations]\n'+_an.slice(-30).map(function(n){return '• '+(n.text||n);}).join('\n');
+      var _rc=(typeof _recallNotes==='function')?_recallNotes(task,_an,24):_an.slice(-24).map(function(n){return (n.text||n);});
+      return '\n\n[MEMORY — what O-AI remembers about this user (most relevant first)]\n'+_rc.map(function(t){return '• '+t;}).join('\n');
     })() +
     (function(){
       var _ch=(typeof DATA!=='undefined'?DATA.conversationHistory||[]:[]);
