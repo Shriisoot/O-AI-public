@@ -237,6 +237,25 @@ nav{padding:12px 9px;flex:1;overflow-y:auto;}
 .mod-use{margin-top:11px;width:100%;padding:8px 10px;background:var(--bright);border:1px solid var(--bright);border-radius:7px;color:var(--bg);font-size:12px;font-weight:600;cursor:pointer;transition:all .15s;}
 .mod-use:hover{filter:brightness(1.08);}
 .mod-use.on{background:var(--gold-bg);border-color:var(--gold-border);color:var(--gold);}
+/* O-Code chat */
+.oc-tab{background:transparent;border:1px solid transparent;border-radius:7px;color:var(--text3);font-size:12px;padding:5px 12px;cursor:pointer;}
+.oc-tab.act{background:var(--s2);border-color:var(--border2);color:var(--bright);}
+.oc-msg{display:flex;gap:10px;max-width:100%;}
+.oc-msg .oc-av{width:26px;height:26px;flex-shrink:0;border-radius:7px;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;background:var(--s2);color:var(--text2);}
+.oc-msg.usr .oc-av{background:var(--bright);color:var(--bg);}
+.oc-msg .oc-body{flex:1;min-width:0;font-size:13.5px;line-height:1.62;color:var(--text);}
+.oc-msg .oc-body p{margin:0 0 9px;}
+.oc-msg .oc-body h1,.oc-msg .oc-body h2,.oc-msg .oc-body h3{margin:10px 0 6px;font-size:14px;color:var(--bright);}
+.oc-msg .oc-body ul,.oc-msg .oc-body ol{margin:0 0 9px;padding-left:20px;}
+.oc-msg .oc-body li{margin:2px 0;}
+.oc-msg .oc-body code.inl{background:var(--s2);border:1px solid var(--border);border-radius:4px;padding:1px 5px;font-family:'JetBrains Mono',monospace;font-size:12px;color:#e6b673;}
+.oc-code{background:#0d1117;border:1px solid var(--border2);border-radius:9px;margin:6px 0 11px;overflow:hidden;}
+.oc-code-hd{display:flex;align-items:center;gap:8px;padding:6px 10px;background:#161b22;border-bottom:1px solid var(--border);font-size:10.5px;color:var(--text3);font-family:'JetBrains Mono',monospace;}
+.oc-code-hd .lang{flex:1;}
+.oc-code-hd button{background:var(--s2);border:1px solid var(--border2);color:var(--text2);border-radius:5px;font-size:10px;padding:3px 8px;cursor:pointer;}
+.oc-code-hd button:hover{color:var(--bright);border-color:var(--bright);}
+.oc-code pre{margin:0;padding:12px 14px;overflow-x:auto;}
+.oc-code pre code{font-family:'JetBrains Mono','Consolas',monospace;font-size:12px;line-height:1.55;color:#e6edf3;white-space:pre;}
 .mab{width:23px;height:23px;border-radius:4px;background:transparent;border:none;color:var(--text3);display:flex;align-items:center;justify-content:center;cursor:pointer;transition:color .13s;}
 .mab:hover{color:var(--text);}
 
@@ -1111,7 +1130,7 @@ button, .ni, .ibtn, .sbtn, .btn, .pi, .tb-dot,
     <div class="view" id="v-ocode" style="padding:0;flex-direction:column;overflow:hidden;">
       <div style="display:flex;height:100%;min-height:0;">
         <!-- File tree -->
-        <div style="width:230px;flex-shrink:0;border-right:1px solid var(--border);display:flex;flex-direction:column;background:var(--s1);">
+        <div style="width:220px;flex-shrink:0;border-right:1px solid var(--border);display:flex;flex-direction:column;background:var(--s1);">
           <div style="padding:10px 12px;border-bottom:1px solid var(--border);display:flex;gap:6px;align-items:center;">
             <button id="oc-open" class="tr-btn" style="flex:1;font-size:11px;padding:7px;">📁 Open Folder</button>
             <button id="oc-refresh" title="Refresh" style="background:var(--s2);border:1px solid var(--border);color:var(--text2);border-radius:6px;padding:6px 8px;cursor:pointer;">⟳</button>
@@ -1119,29 +1138,42 @@ button, .ni, .ibtn, .sbtn, .btn, .pi, .tb-dot,
           <div id="oc-folder" style="font-size:10px;color:var(--text3);padding:6px 12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">No folder open</div>
           <div id="oc-files" style="flex:1;overflow-y:auto;padding:4px 6px;font-size:12px;"></div>
         </div>
-        <!-- Editor + AI -->
+        <!-- Conversation + editor -->
         <div style="flex:1;display:flex;flex-direction:column;min-width:0;">
-          <div style="padding:8px 14px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:10px;">
-            <span id="oc-filename" style="font-size:12px;color:var(--text2);font-family:'JetBrains Mono',monospace;">No file</span>
+          <div style="padding:7px 12px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:8px;">
+            <button id="oc-tab-chat" class="oc-tab act">Chat</button>
+            <button id="oc-tab-code" class="oc-tab">Code</button>
+            <span id="oc-filename" style="font-size:12px;color:var(--text2);font-family:'JetBrains Mono',monospace;margin-left:4px;">No file</span>
             <span style="flex:1;"></span>
+            <button id="oc-mcp" class="tr-btn" title="Connected MCP servers" style="font-size:11px;padding:6px 10px;">🔌 MCP</button>
             <button id="oc-save" class="tr-btn" style="font-size:11px;padding:6px 12px;">💾 Save</button>
             <button id="oc-run" class="tr-btn" style="font-size:11px;padding:6px 12px;background:#10b981;color:#fff;">▶ Run</button>
           </div>
-          <textarea id="oc-editor" spellcheck="false" placeholder="Open a file, or describe what to build below and O-Code will create it…" style="flex:1;min-height:0;background:#0d1117;color:#e6edf3;border:none;outline:none;resize:none;padding:14px 16px;font-family:'JetBrains Mono','Consolas',monospace;font-size:12.5px;line-height:1.6;"></textarea>
-          <!-- AI bar -->
-          <div style="border-top:1px solid var(--border);padding:10px 12px;background:var(--s1);">
-            <div style="display:flex;gap:7px;align-items:flex-end;">
-              <textarea id="oc-prompt" rows="2" placeholder="Tell O-Code what to build or change — e.g. 'make a neo-brutalist landing page with a loading screen and a projects grid'" style="flex:1;width:100%;min-width:0;min-height:46px;max-height:150px;background:var(--s2);border:1px solid var(--border2);border-radius:8px;color:var(--bright);font-size:13.5px;line-height:1.5;padding:9px 13px;resize:vertical;font-family:inherit;"></textarea>
-              <select id="oc-mode" style="background:var(--bg);border:1px solid var(--border2);border-radius:8px;color:var(--text);font-size:11px;padding:8px;">
-                <option value="generate">Generate</option>
-                <option value="edit">Edit (patch)</option>
-                <option value="explain">Explain</option>
-                <option value="idea">Ideas</option>
-                <option value="index">Index repo</option>
-              </select>
-              <button id="oc-go" class="tr-btn" style="font-size:12px;padding:9px 16px;background:#7c3aed;color:#fff;">⚡ Go</button>
+          <!-- Editor (shown when a file is open or via the Code tab) -->
+          <textarea id="oc-editor" spellcheck="false" placeholder="Open a file, or ask O-Code below and it will create/edit files here…" style="display:none;flex:1;min-height:0;background:#0d1117;color:#e6edf3;border:none;outline:none;resize:none;padding:14px 16px;font-family:'JetBrains Mono','Consolas',monospace;font-size:12.5px;line-height:1.6;"></textarea>
+          <!-- Chat thread -->
+          <div id="oc-chat" style="flex:1;min-height:0;overflow-y:auto;padding:18px 20px;display:flex;flex-direction:column;gap:16px;">
+            <div id="oc-welcome" style="color:var(--text3);font-size:13px;line-height:1.7;max-width:640px;margin:auto;text-align:center;">
+              <div style="font-size:22px;margin-bottom:8px;">⌨️ O‑Code</div>
+              Your coding agent. Describe what you want and I'll explain my plan, then give you complete, working code you can apply with one click. Open a folder on the left to let me read &amp; edit your real files.
             </div>
-            <div id="oc-status" style="font-size:10px;color:var(--text3);margin-top:6px;display:flex;align-items:center;gap:6px;">Local model — generates &amp; edits real files in the open folder.</div>
+          </div>
+          <!-- Composer -->
+          <div style="border-top:1px solid var(--border);padding:12px 14px;background:var(--s1);">
+            <div style="position:relative;">
+              <textarea id="oc-prompt" rows="3" placeholder="Ask O‑Code anything — “build a REST API in FastAPI with auth”, “explain this file”, “fix the bug in the open file”…  (Enter to send, Shift+Enter for newline)" style="width:100%;box-sizing:border-box;min-height:64px;max-height:260px;background:var(--s2);border:1px solid var(--border2);border-radius:10px;color:var(--bright);font-size:14px;line-height:1.55;padding:12px 14px 44px;resize:none;font-family:inherit;outline:none;"></textarea>
+              <div style="position:absolute;left:10px;bottom:8px;display:flex;gap:6px;align-items:center;">
+                <select id="oc-mode" style="background:var(--bg);border:1px solid var(--border2);border-radius:7px;color:var(--text);font-size:11px;padding:5px 7px;">
+                  <option value="chat">💬 Chat</option>
+                  <option value="generate">✨ Generate file</option>
+                  <option value="edit">✏️ Edit file</option>
+                  <option value="explain">📖 Explain</option>
+                  <option value="index">🗂 Index repo</option>
+                </select>
+              </div>
+              <button id="oc-go" title="Send" style="position:absolute;right:9px;bottom:8px;width:30px;height:30px;padding:0;display:flex;align-items:center;justify-content:center;background:#7c3aed;border:none;border-radius:8px;color:#fff;cursor:pointer;font-size:15px;">➤</button>
+            </div>
+            <div id="oc-status" style="font-size:10px;color:var(--text3);margin-top:6px;">Ready.</div>
           </div>
         </div>
       </div>
@@ -7000,9 +7032,52 @@ function main(){
         });
       });
     }
+    var _ocHist=[]; // conversation history for the coding agent
+    var _ocCodeStore={};
+    function _ocShow(which){
+      var chat=O('oc-chat'), ed=O('oc-editor'), tc=O('oc-tab-chat'), tk=O('oc-tab-code');
+      if(which==='code'){ if(ed)ed.style.display='block'; if(chat)chat.style.display='none'; tc&&tc.classList.remove('act'); tk&&tk.classList.add('act'); }
+      else { if(ed)ed.style.display='none'; if(chat)chat.style.display='flex'; tk&&tk.classList.remove('act'); tc&&tc.classList.add('act'); }
+    }
+    O('oc-tab-chat')&&O('oc-tab-chat').addEventListener('click',function(){_ocShow('chat');});
+    O('oc-tab-code')&&O('oc-tab-code').addEventListener('click',function(){_ocShow('code');});
+    function _ocE(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
+    function _ocInline(s){
+      s=_ocE(s);
+      s=s.replace(/^###?\s+(.*)$/gm,'<h3>$1</h3>').replace(/^#\s+(.*)$/gm,'<h2>$1</h2>');
+      s=s.replace(/`([^`]+)`/g,'<code class="inl">$1</code>');
+      s=s.replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>');
+      s=s.replace(/(?:^|\n)((?:[ \t]*[-*][ \t]+.*(?:\n|$))+)/g,function(_m,blk){return '\n<ul>'+blk.trim().split(/\n/).map(function(l){return '<li>'+l.replace(/^[ \t]*[-*][ \t]+/,'')+'</li>';}).join('')+'</ul>';});
+      s=s.replace(/(?:^|\n)((?:[ \t]*\d+\.[ \t]+.*(?:\n|$))+)/g,function(_m,blk){return '\n<ol>'+blk.trim().split(/\n/).map(function(l){return '<li>'+l.replace(/^[ \t]*\d+\.[ \t]+/,'')+'</li>';}).join('')+'</ol>';});
+      return s.split(/\n{2,}/).map(function(p){p=p.trim();if(!p)return '';if(/^<(h2|h3|ul|ol)/.test(p))return p;return '<p>'+p.replace(/\n/g,'<br>')+'</p>';}).join('');
+    }
+    function _ocMd(src){
+      src=String(src||''); var parts=[], re=/```([a-zA-Z0-9_+.-]*)\n?([\s\S]*?)```/g, last=0, m, ci=0;
+      while((m=re.exec(src))){ parts.push({t:'md',s:src.slice(last,m.index)}); parts.push({t:'code',lang:m[1]||'',code:m[2].replace(/\n$/,'')}); last=re.lastIndex; }
+      parts.push({t:'md',s:src.slice(last)});
+      return parts.map(function(pt){
+        if(pt.t==='code'){ var id='occ'+(ci++)+'_'+Date.now(); _ocCodeStore[id]=pt.code;
+          return '<div class="oc-code"><div class="oc-code-hd"><span class="lang">'+_ocE(pt.lang||'code')+'</span><button data-occopy="'+id+'">Copy</button><button data-ocedit="'+id+'">Open in editor</button><button data-ocsave="'+id+'">Save as file</button></div><pre><code>'+_ocE(pt.code)+'</code></pre></div>'; }
+        return _ocInline(pt.s);
+      }).join('');
+    }
+    function _ocAdd(role, contentHtml){
+      var box=O('oc-chat'); if(!box)return null; var w=O('oc-welcome'); if(w)w.remove();
+      var d=document.createElement('div'); d.className='oc-msg'+(role==='usr'?' usr':'');
+      d.innerHTML='<div class="oc-av">'+(role==='usr'?'U':'O')+'</div><div class="oc-body">'+contentHtml+'</div>';
+      box.appendChild(d); box.scrollTop=box.scrollHeight;
+      d.querySelectorAll('[data-occopy]').forEach(function(b){b.addEventListener('click',function(){try{navigator.clipboard.writeText(_ocCodeStore[b.dataset.occopy]||'');}catch(_){}b.textContent='Copied ✓';setTimeout(function(){b.textContent='Copy';},1200);});});
+      d.querySelectorAll('[data-ocedit]').forEach(function(b){b.addEventListener('click',function(){O('oc-editor').value=_ocCodeStore[b.dataset.ocedit]||'';O('oc-filename').textContent='(from chat — unsaved)';_ocShow('code');});});
+      d.querySelectorAll('[data-ocsave]').forEach(function(b){b.addEventListener('click',async function(){var code=_ocCodeStore[b.dataset.ocsave]||'';if(!folder){st('Open a folder first to save','#fbbf24');return;}var fn=prompt('Save as (filename):', /<html|<!doctype/i.test(code)?'index.html':'file.txt');if(!fn)return;var fp=folder.replace(/[\\/]+$/,'')+'/'+fn;var wr=await OAI.fsWrite(fp,code);if(wr&&wr.ok){curFile=fp;O('oc-editor').value=code;O('oc-filename').textContent=fn;loadFiles();st('Saved '+fn+' ✓','#10b981');}else st('Save failed','#f87171');});});
+      return d;
+    }
+    function _ocThinking(){ return _ocAdd('ai','<span style="color:var(--text3)">O‑Code is thinking…</span>'); }
+    async function _ocMcpNote(){
+      try{ if(!OAI.mcpList)return ''; var r=await OAI.mcpList(); var servers=(r&&r.servers)||[]; if(!servers.length)return ''; return '\n\nConnected MCP servers you may use: '+servers.map(function(s){return s.name+(s.enabled===false?' (disabled)':'');}).join(', ')+'. If a task needs one, tell the user which MCP tool to run.'; }catch(_){ return ''; }
+    }
     async function openFile(p){
       var r=await OAI.fsRead(p);
-      if(r&&r.ok){ curFile=p; O('oc-editor').value=r.content; O('oc-filename').textContent=p.split(/[\\/]/).pop(); st('Opened '+p.split(/[\\/]/).pop()); }
+      if(r&&r.ok){ curFile=p; O('oc-editor').value=r.content; O('oc-filename').textContent=p.split(/[\\/]/).pop(); _ocShow('code'); st('Opened '+p.split(/[\\/]/).pop()); }
       else st('Cannot open: '+((r&&r.error)||'?'),'#f87171');
     }
     O('oc-open')&&O('oc-open').addEventListener('click',async function(){
@@ -7036,67 +7111,80 @@ function main(){
       }
       return acc;
     }
+    // MCP: show connected servers/tools (managed in the Tools view).
+    O('oc-mcp')&&O('oc-mcp').addEventListener('click',async function(){
+      try{ var r=OAI.mcpList?await OAI.mcpList():null; var servers=(r&&r.servers)||[];
+        if(!servers.length){ _ocShow('chat'); _ocAdd('ai','No MCP servers connected yet. Add them in the <b>Tools</b> view (🔌 MCP), then O‑Code can use them.'); }
+        else { _ocShow('chat'); _ocAdd('ai','<b>Connected MCP servers</b><ul>'+servers.map(function(s){return '<li>'+_ocE(s.name)+(s.enabled===false?' <span style="color:var(--text3)">(disabled)</span>':'')+'</li>';}).join('')+'</ul>O‑Code will consider these when answering.'); }
+      }catch(e){ st('MCP: '+e.message,'#f87171'); }
+    });
+    // Enter to send, Shift+Enter for newline; auto-grow the composer.
+    O('oc-prompt')&&O('oc-prompt').addEventListener('keydown',function(e){ if(e.key==='Enter'&&!e.shiftKey){ e.preventDefault(); O('oc-go').click(); } });
+    O('oc-prompt')&&O('oc-prompt').addEventListener('input',function(){ var t=O('oc-prompt'); t.style.height='auto'; t.style.height=Math.min(260,t.scrollHeight)+'px'; });
+
     O('oc-go')&&O('oc-go').addEventListener('click',async function(){
       var mode=O('oc-mode').value, cur=O('oc-editor').value, go=O('oc-go');
       var pr=O('oc-prompt').value.trim();
 
-      // ── Index repo (Vol 4 Ch2/Ch6) — builds the repo map + symbol list ──
+      // ── Index repo — builds the repo map + symbol list, shown in chat ──
       if(mode==='index'){
         if(!folder){ st('Open a folder first','#fbbf24'); return; }
         if(!window.OAIRepoIndex){ st('Indexer not loaded','#f87171'); return; }
-        go.disabled=true; st('Indexing repository…','#a78bfa');
+        go.disabled=true; st('Indexing repository…','#a78bfa'); _ocShow('chat');
         try{
           var paths=await _ocWalk(folder,0,[]);
           var files=[];
           for(var p of paths.slice(0,250)){ var fr=await OAI.fsRead(p); if(fr&&fr.ok) files.push({path:p.replace(folder,'').replace(/^[\\/]/,''), content:fr.content}); }
           var idx=OAIRepoIndex.indexRepo(files);
           var top={}; idx.symbols.forEach(function(s){ top[s.kind]=(top[s.kind]||0)+1; });
-          var report='# Repository Index\n\nProject type: '+idx.projectType+'\nLanguages: '+(idx.languages.join(', ')||'—')+'\nFiles indexed: '+idx.fileCount+'\nSymbols: '+idx.symbolCount+'  ('+Object.entries(top).map(function(x){return x[1]+' '+x[0];}).join(', ')+')\n\n## Files\n'+
-            idx.files.map(function(f){ return '• '+f.path+'  ['+f.lang+', '+f.lines+' lines'+(f.symbols.length?', '+f.symbols.length+' symbols':'')+']'+(f.symbols.length?'\n    '+f.symbols.slice(0,12).map(function(s){return s.kind+' '+s.name;}).join(', '):''); }).join('\n');
-          O('oc-editor').value=report; O('oc-filename').textContent='(repository index)';
-          st('Indexed '+idx.fileCount+' files, '+idx.symbolCount+' symbols','#10b981');
-        }catch(e){ st('Index failed: '+e.message,'#f87171'); }
+          _ocAdd('ai','<b>Repository indexed</b><ul><li>Type: '+_ocE(idx.projectType)+'</li><li>Languages: '+_ocE(idx.languages.join(', ')||'—')+'</li><li>'+idx.fileCount+' files, '+idx.symbolCount+' symbols ('+Object.entries(top).map(function(x){return x[1]+' '+x[0];}).join(', ')+')</li></ul>Ask me anything about this codebase now.');
+          window._ocRepoIdx=idx; st('Indexed '+idx.fileCount+' files','#10b981');
+        }catch(e){ _ocAdd('ai','Index failed: '+_ocE(e.message)); st('Index failed','#f87171'); }
         go.disabled=false; return;
       }
 
-      if(!pr){ st('Describe what to build','#fbbf24'); return; }
-      if(!OAI||!OAI.chat){ st('Load a model first (Model Manager)','#fbbf24'); return; }
-      go.disabled=true; st('O-Code is thinking…','#a78bfa');
-      var sys,user;
-      if(mode==='explain'){ sys='You are O-Code, an expert engineer. Explain this code clearly and concisely.'; user='Explain:\n\n'+cur.slice(0,6000); }
-      else if(mode==='idea'){ sys='You are O-Code, a sharp senior engineer. Give specific, actionable ideas and improvements as a tight bullet list.'; user=pr+(cur?'\n\nCurrent code:\n'+cur.slice(0,4000):''); }
-      else if(mode==='edit'){ sys='You are O-Code. Make the requested change as a PATCH using SEARCH/REPLACE blocks. For each edit output exactly:\n<<<<<<< SEARCH\n(exact existing lines)\n=======\n(new lines)\n>>>>>>> REPLACE\nThe SEARCH text must match the current file EXACTLY and uniquely. Output ONLY blocks, no prose.'; user='Change: '+pr+'\n\nCurrent file:\n'+cur; }
-      else { sys='You are O-Code, an expert dev. Generate a COMPLETE, working file. Output ONLY raw code/markup — no markdown fences, no commentary. For a web page, make ONE self-contained HTML file with inline CSS/JS.'; user=pr; }
-      var r=await OAI.chat({messages:[{role:'system',content:sys},{role:'user',content:user}],maxTokens:3500});
-      go.disabled=false;
-      if(!r||!r.ok){ st('Error: '+((r&&r.error)||'no model loaded'),'#f87171'); return; }
-      var out=(r.content||'').trim();
+      if(!pr){ st('Type something to send','#fbbf24'); return; }
+      if(!aiReady()||!OAI||!OAI.chat){ st('Pick a brain first — load a local model or add an API key in Settings','#fbbf24'); return; }
+      _ocShow('chat'); _ocAdd('usr', _ocInline(pr)); O('oc-prompt').value=''; O('oc-prompt').style.height='auto';
+      go.disabled=true; var thinking=_ocThinking(); st('O‑Code is working…','#a78bfa');
 
-      if(mode==='edit' && window.OAIDiff){
-        // Patch-first (OCR-0003): apply SEARCH/REPLACE blocks to the current file.
-        var blocks=OAIDiff.parseSearchReplace(out);
-        if(blocks.length){
-          var ap=OAIDiff.applySearchReplace(cur, blocks);
-          if(ap.applied>0){
-            var ds=OAIDiff.diffStats(cur, ap.content);
-            O('oc-editor').value=ap.content;
-            var emsg=ap.errors.length?(' ('+ap.errors.length+' block(s) skipped)'):'';
-            st('Patched: '+ap.applied+' block(s), +'+ds.added+'/-'+ds.removed+emsg+' — review & 💾 Save','#10b981');
-          } else {
-            st('Patch did not apply ('+((ap.errors[0]||{}).error||'no match')+'). Showing suggestion below.','#fbbf24');
-            O('oc-editor').value=out;
-          }
-          return;
-        }
-        // No blocks → treat as full-file edit (backward compatible).
-        O('oc-editor').value=out.replace(/^```[a-z]*\s*\n?/i,'').replace(/\n?```\s*$/,'').trim();
-        st('Edited (full file) — review & 💾 Save','#10b981'); return;
+      var repoNote=window._ocRepoIdx?('\n\nOpen repo: '+window._ocRepoIdx.projectType+', languages '+window._ocRepoIdx.languages.join(', ')):'';
+      var fileNote=(curFile&&cur)?('\n\nThe user has this file open ('+curFile.split(/[\\/]/).pop()+'):\n```\n'+cur.slice(0,5000)+'\n```'):'';
+      var mcpNote=await _ocMcpNote();
+      var sys='You are O‑Code, an elite software‑engineering pair‑programmer in the style of Claude Code / Codex. '
+        +'Think like a senior engineer: briefly explain your approach and key decisions in clear prose, THEN give complete, correct, runnable code in fenced ```language blocks. '
+        +'Never truncate code with "...". Prefer minimal, idiomatic solutions. If editing the open file, show only what changes and why. '
+        +'You can read/write files in the open folder and run code via the Run button.'+repoNote+mcpNote;
+
+      var msgs=[{role:'system',content:sys}];
+      _ocHist.slice(-6).forEach(function(h){ msgs.push(h); });
+
+      if(mode==='edit' && cur){
+        msgs.push({role:'user',content:'Edit the open file as requested, using SEARCH/REPLACE blocks in this exact format for each change:\n<<<<<<< SEARCH\n(exact existing lines)\n=======\n(new lines)\n>>>>>>> REPLACE\nBriefly explain each change first. Request: '+pr+fileNote});
+      } else if(mode==='explain'){
+        msgs.push({role:'user',content:'Explain clearly'+(cur?' the open file':'')+': '+pr+fileNote});
+      } else if(mode==='generate'){
+        msgs.push({role:'user',content:'Build this as complete working code in fenced blocks (one file per block, note the filename above each). Briefly explain the design first. Request: '+pr+repoNote});
+      } else {
+        msgs.push({role:'user',content:pr+fileNote});
       }
 
-      out=out.replace(/^```[a-z]*\s*\n?/i,'').replace(/\n?```\s*$/,'').trim();
-      O('oc-editor').value=out;
-      if(mode==='explain'||mode==='idea'){ O('oc-filename').textContent='(O-Code answer)'; st('Done — see above'); }
-      else { var fn=/<html|<!doctype/i.test(out)?'index.html':(/\bdef \b|\bimport \b/.test(out)?'main.py':'generated.txt'); if(folder){ curFile=folder.replace(/[\\/]+$/,'')+'/'+fn; O('oc-filename').textContent=fn+' (unsaved — hit Save)'; } st('Generated '+fn+' — review & 💾 Save','#10b981'); }
+      var r=await OAI.chat({messages:msgs,maxTokens:3500});
+      if(thinking)thinking.remove();
+      go.disabled=false;
+      if(!r||!r.ok){ _ocAdd('ai','⚠️ '+_ocE((r&&r.error)||'No brain available. Load a model or add an API key in Settings.')); st('Error','#f87171'); return; }
+      var out=(r.content||'').trim();
+      _ocHist.push({role:'user',content:pr}); _ocHist.push({role:'assistant',content:out.slice(0,4000)});
+      _ocAdd('ai', _ocMd(out));
+      st('Done'+(r.via&&r.via!=='local'?(' · '+r.via):''));
+
+      // Edit mode: try to auto-apply SEARCH/REPLACE blocks to the open file.
+      if(mode==='edit' && cur && window.OAIDiff){
+        var blocks=OAIDiff.parseSearchReplace(out);
+        if(blocks.length){ var ap=OAIDiff.applySearchReplace(cur, blocks);
+          if(ap.applied>0){ var ds=OAIDiff.diffStats(cur, ap.content); O('oc-editor').value=ap.content; _ocAdd('ai','✅ Applied '+ap.applied+' change(s) to the editor (+'+ds.added+'/-'+ds.removed+'). Review and 💾 Save.'+(ap.errors.length?(' '+ap.errors.length+' block(s) did not match.'):'')); }
+        }
+      }
     });
   })();
 
