@@ -1476,12 +1476,36 @@ async function fastRoute(task) {
   return false;
 }
 
+// A task that needs the actual computer (native apps, OS settings, files, real
+// mouse/keyboard) — the browser extension can't do these, so it hands them to the
+// O-AI desktop app. Browser-native things (this tab, DMs, Gmail, audits) stay here.
+function isDesktopTask(t) {
+  t = (t || '').toLowerCase();
+  if (/\b(dm|instagram|insta|gmail|competitor|audit this page|this tab|this page|current page|my site|my website|summari[sz]e (this|the page))\b/.test(t)) return false;
+  return /\b(open|launch|start|run)\s+(notepad|calculator|calc|word|excel|powerpoint|file explorer|explorer|settings|control panel|task manager|cmd|command prompt|terminal|powershell|paint|spotify|vs ?code|visual studio|photoshop|steam|discord|[a-z0-9]+\.exe)\b/.test(t)
+    || /\b(on |my |this )(pc|computer|laptop|desktop|machine)\b/.test(t)
+    || /\b(performance mode|power (plan|mode|options)|screen brightness|the volume|wi-?fi|bluetooth|dark mode|night light|airplane mode|shut ?down|restart|reboot|sleep|hibernate|lock (the )?(pc|screen|computer))\b/.test(t)
+    || /\b(take a screenshot|create (a )?(file|folder|new folder)|delete (the |my )?(file|folder)|rename (the )?file|empty (the )?recycle bin)\b/.test(t)
+    || /\b(move the (cursor|mouse)|control (my )?(mouse|keyboard|pc|computer)|press (the )?\w+ key)\b/.test(t);
+}
+
 // ───────────────────────── Main agent flow ─────────────────────────
 async function handleTask(task) {
   if (state.busy) return;
   state.busy = true; $('send-btn').disabled = true;
   addMsg('usr', task);
   await refreshTab();
+
+  // PC task → hand off to the O-AI desktop app (it brings itself to the front and runs it).
+  if (isDesktopTask(task)) {
+    try {
+      const r = await fetch(state.bridgeUrl + '/agent-task', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ goal: task, source: 'extension' }) });
+      const j = await r.json();
+      if (j && j.ok) { addMsg('ai', '🖥️ That one\'s for your computer — I\'ve handed it to the O-AI desktop app, which just came to the front and is doing it now.'); }
+      else { addMsg('ai', 'That needs the O-AI desktop app' + (j && j.error ? ' (' + j.error + ')' : ', but it doesn\'t look like it\'s running') + '. Open O-AI and try again.'); }
+    } catch (e) { addMsg('ai', 'That\'s a PC task — start the O-AI desktop app so I can hand it over.'); }
+    state.busy = false; $('send-btn').disabled = false; return;
+  }
 
   // Remember any facts the user just stated (website, name, email, etc.)
   const captured = captureMemory(task);

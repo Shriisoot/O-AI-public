@@ -2012,6 +2012,27 @@ function startOaiBridge() {
       return;
     }
 
+    // Extension → desktop app handoff: the browser extension forwards a PC task
+    // (open apps, control the computer, file ops) to the desktop app, which brings
+    // itself to the front and runs it in Agent mode. Keeps the two perfectly in sync.
+    if (req.method === 'POST' && url === '/agent-task') {
+      let body = '';
+      req.on('data', c => { body += c; if (body.length > 1e6) req.destroy(); });
+      req.on('end', () => {
+        try {
+          const d = JSON.parse(body || '{}');
+          const goal = String(d.goal || d.task || '').trim();
+          if (!goal) return sendJson(res, 400, { ok:false, error:'goal required' });
+          if (!mainWindow || mainWindow.isDestroyed()) return sendJson(res, 503, { ok:false, error:'desktop app not running' });
+          try { if (mainWindow.isMinimized()) mainWindow.restore(); mainWindow.show(); mainWindow.focus(); } catch (_) {}
+          mainWindow.webContents.send('external-agent-task', { goal, source: d.source || 'extension' });
+          try { oaiBus && oaiBus.emit(CORE_EVENTS.MODEL_RESPONSE, { via:'extension-handoff', goal }); } catch (_) {}
+          sendJson(res, 200, { ok:true, handedOff:true, goal });
+        } catch (e) { sendJson(res, 500, { ok:false, error:e.message }); }
+      });
+      return;
+    }
+
     // Background web search for the extension — so it can research WITHOUT
     // taking over the user's browser tab.
     if (req.method === 'POST' && url === '/search') {

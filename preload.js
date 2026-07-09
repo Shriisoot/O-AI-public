@@ -93,6 +93,7 @@ contextBridge.exposeInMainWorld('oai', {
   onTrainingProgress: cb=>ipcRenderer.on('training-progress', (_,d)=>cb(d)),
   onScanProgress:     cb=>ipcRenderer.on('scan-progress',     (_,d)=>cb(d)),
   onWebAnalysis:      cb=>ipcRenderer.on('web-analysis-progress',(_,d)=>cb(d)),
+  onExternalAgentTask:cb=>ipcRenderer.on('external-agent-task',(_,d)=>cb(d)), // extension → desktop app handoff
   // Misc
   setTrayStatus:    s   =>ipcRenderer.send('tray-status',s),
   // Computer control
