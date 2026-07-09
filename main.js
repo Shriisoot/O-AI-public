@@ -4401,11 +4401,66 @@ function _pcControlAllowed() {
   try { const s = readStore() || {}; return !!(s.consent && s.consent.pcControl); } catch (_) { return false; }
 }
 const PC_CONSENT_ERR = 'PC control is off. Turn on "Allow O-AI to control my mouse & keyboard" in Settings → Privacy to let O-AI do this.';
+
+// ── Persistent input daemon ───────────────────────────────────────────────────
+// Spawning a fresh PowerShell per mouse move (~150ms each) made the cursor crawl at
+// ~1fps and — worse — SendKeys can't HOLD a key, so WASD games (Krunker) never moved.
+// This keeps ONE PowerShell alive that reads commands from stdin and executes them via
+// Win32 (SetCursorPos / mouse_event / keybd_event), enabling smooth live motion and real
+// key-hold. Falls back to the old per-call spawn if the daemon can't start.
+const DAEMON_PS = [
+  "$ErrorActionPreference='SilentlyContinue'",
+  "Add-Type -AssemblyName System.Drawing",
+  "Add-Type -Namespace WInp -Name N -MemberDefinition @'",
+  '[DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);',
+  '[DllImport("user32.dll")] public static extern bool GetCursorPos(out System.Drawing.Point p);',
+  '[DllImport("user32.dll")] public static extern void mouse_event(int f, int dx, int dy, int d, int e);',
+  '[DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, int flags, int extra);',
+  "'@ -ReferencedAssemblies System.Drawing",
+  "while($true){",
+  "  $line=[Console]::In.ReadLine(); if($line -eq $null){break}",
+  "  $a=$line.Trim().Split(' ')",
+  "  switch($a[0]){",
+  "    'm' { [WInp.N]::SetCursorPos([int]$a[1],[int]$a[2]) }",
+  "    'sm' { $tx=[int]$a[1];$ty=[int]$a[2];$st=[int]$a[3]; if($st -lt 1){$st=1}; $p=New-Object System.Drawing.Point; [WInp.N]::GetCursorPos([ref]$p)|Out-Null; for($i=1;$i -le $st;$i++){ [WInp.N]::SetCursorPos([int]($p.X+($tx-$p.X)*$i/$st),[int]($p.Y+($ty-$p.Y)*$i/$st)); Start-Sleep -Milliseconds 7 } }",
+  "    'ld' { [WInp.N]::mouse_event(2,0,0,0,0) }",
+  "    'lu' { [WInp.N]::mouse_event(4,0,0,0,0) }",
+  "    'rd' { [WInp.N]::mouse_event(8,0,0,0,0) }",
+  "    'ru' { [WInp.N]::mouse_event(16,0,0,0,0) }",
+  "    'kd' { [WInp.N]::keybd_event([byte][int]$a[1],0,0,0) }",
+  "    'ku' { [WInp.N]::keybd_event([byte][int]$a[1],0,2,0) }",
+  "    'k'  { [WInp.N]::keybd_event([byte][int]$a[1],0,0,0); Start-Sleep -Milliseconds 20; [WInp.N]::keybd_event([byte][int]$a[1],0,2,0) }",
+  "  }",
+  "}",
+].join('\n');
+let _inputDaemon = null, _inputDaemonFile = null;
+function _ensureInputDaemon() {
+  if (process.platform !== 'win32') return null;
+  if (_inputDaemon && _inputDaemon.exitCode === null && !_inputDaemon.killed) return _inputDaemon;
+  try {
+    if (!_inputDaemonFile) { _inputDaemonFile = path.join(os.tmpdir(), 'oai_input_daemon.ps1'); fs.writeFileSync(_inputDaemonFile, DAEMON_PS, 'utf8'); }
+    _inputDaemon = cp.spawn('powershell', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', _inputDaemonFile], { windowsHide: true });
+    _inputDaemon.on('exit', () => { _inputDaemon = null; });
+    _inputDaemon.on('error', () => { _inputDaemon = null; });
+    if (_inputDaemon.stderr) _inputDaemon.stderr.on('data', () => {});
+    return _inputDaemon;
+  } catch (_) { _inputDaemon = null; return null; }
+}
+function _sendInput(line) {
+  const d = _ensureInputDaemon();
+  if (!d || !d.stdin || !d.stdin.writable) return false;
+  try { d.stdin.write(line + '\n'); return true; } catch (_) { return false; }
+}
+// key name → Windows virtual-key code (games read these, unlike SendKeys)
+const VK = { w:0x57, a:0x41, s:0x53, d:0x44, e:0x45, q:0x51, r:0x52, f:0x46, g:0x47, c:0x43, v:0x56, x:0x58, z:0x5A, space:0x20, ' ':0x20, shift:0x10, ctrl:0x11, alt:0x12, enter:0x0D, esc:0x1B, escape:0x1B, tab:0x09, up:0x26, down:0x28, left:0x25, right:0x27, '1':0x31, '2':0x32, '3':0x33, '4':0x34, '5':0x35 };
+function _vk(key) { if (typeof key === 'number') return key; const k = String(key).toLowerCase(); if (VK[k] != null) return VK[k]; if (k.length === 1) return k.toUpperCase().charCodeAt(0); return 0; }
+app.on('will-quit', () => { try { if (_inputDaemon) { _inputDaemon.stdin && _inputDaemon.stdin.end(); _inputDaemon.kill(); } } catch (_) {} });
+
 ipcMain.handle('desktop-move', async (_, { x, y }) => {
   if (!_pcControlAllowed()) return { ok:false, error: PC_CONSENT_ERR, needConsent:true };
   try {
-    if (process.platform === 'win32') {
-      const ps = `Add-Type -AssemblyName System.Windows.Forms;[System.Windows.Forms.Cursor]::Position=New-Object System.Drawing.Point(${x},${y})`;
+    if (process.platform === 'win32' && !_sendInput('m ' + Math.round(x) + ' ' + Math.round(y))) {
+      const ps = `Add-Type -AssemblyName System.Windows.Forms;[System.Windows.Forms.Cursor]::Position=New-Object System.Drawing.Point(${Math.round(x)},${Math.round(y)})`;
       await new Promise((res,rej) => cp.exec(`powershell -NoProfile -Command "${ps}"`, (e)=>e?rej(e):res()));
     }
     moveAgentCursor(x, y, 'move');
@@ -4413,15 +4468,43 @@ ipcMain.handle('desktop-move', async (_, { x, y }) => {
   } catch(e) { return { ok:false, error:e.message }; }
 });
 
+// Smooth, "live" interpolated cursor move (one daemon command, no per-step spawn).
+ipcMain.handle('desktop-smoothmove', async (_, { x, y, steps }) => {
+  if (!_pcControlAllowed()) return { ok:false, error: PC_CONSENT_ERR, needConsent:true };
+  const sent = process.platform === 'win32' && _sendInput('sm ' + Math.round(x) + ' ' + Math.round(y) + ' ' + Math.max(2, Math.min(60, steps || 20)));
+  moveAgentCursor(x, y, 'move');
+  return { ok:true, smooth: !!sent };
+});
+
+// Real key control with down/up/hold/tap via virtual-key codes (games need this).
+ipcMain.handle('desktop-key', async (_, { key, action='tap', holdMs=0 }) => {
+  if (!_pcControlAllowed()) return { ok:false, error: PC_CONSENT_ERR, needConsent:true };
+  const vk = _vk(key); if (!vk) return { ok:false, error:'unknown key: ' + key };
+  if (process.platform !== 'win32') return { ok:false, error:'Windows-only' };
+  const daemon = _ensureInputDaemon();
+  if (!daemon) return { ok:false, error:'input daemon unavailable' };
+  if (action === 'down') _sendInput('kd ' + vk);
+  else if (action === 'up') _sendInput('ku ' + vk);
+  else if (action === 'hold') { _sendInput('kd ' + vk); await new Promise(r => setTimeout(r, Math.max(30, holdMs || 150))); _sendInput('ku ' + vk); }
+  else { _sendInput('k ' + vk); }
+  return { ok:true };
+});
+
 // Click at coordinates (button: 'left'|'right'|'double')
 ipcMain.handle('desktop-click', async (_, { x, y, button='left' }) => {
   if (!_pcControlAllowed()) return { ok:false, error: PC_CONSENT_ERR, needConsent:true };
   try {
     if (process.platform === 'win32') {
-      const events = button==='double'?'2,0,0,0,0);$m::mouse_event(2,0,0,0,0);Start-Sleep -Milliseconds 80;$m::mouse_event(4,0,0,0,0);$m::mouse_event(4'
-        : button==='right'?'8,0,0,0,0);$m::mouse_event(16' : '2,0,0,0,0);$m::mouse_event(4';
-      const ps = `Add-Type -AssemblyName System.Windows.Forms;[System.Windows.Forms.Cursor]::Position=New-Object System.Drawing.Point(${x},${y});Add-Type -MemberDefinition '[DllImport(\\"user32.dll\\")] public static extern void mouse_event(int f,int x,int y,int d,int e);' -Name M32 -Namespace W -ErrorAction SilentlyContinue;$m=[W.M32];$m::mouse_event(${events},0,0,0,0)`;
-      await new Promise((res,rej) => cp.exec(`powershell -NoProfile -Command "${ps}"`, (e)=>e?rej(e):res()));
+      if (_sendInput('m ' + Math.round(x) + ' ' + Math.round(y))) {
+        if (button === 'right') { _sendInput('rd'); _sendInput('ru'); }
+        else if (button === 'double') { _sendInput('ld'); _sendInput('lu'); await new Promise(r=>setTimeout(r,60)); _sendInput('ld'); _sendInput('lu'); }
+        else { _sendInput('ld'); _sendInput('lu'); }
+      } else {
+        const events = button==='double'?'2,0,0,0,0);$m::mouse_event(2,0,0,0,0);Start-Sleep -Milliseconds 80;$m::mouse_event(4,0,0,0,0);$m::mouse_event(4'
+          : button==='right'?'8,0,0,0,0);$m::mouse_event(16' : '2,0,0,0,0);$m::mouse_event(4';
+        const ps = `Add-Type -AssemblyName System.Windows.Forms;[System.Windows.Forms.Cursor]::Position=New-Object System.Drawing.Point(${Math.round(x)},${Math.round(y)});Add-Type -MemberDefinition '[DllImport(\\"user32.dll\\")] public static extern void mouse_event(int f,int x,int y,int d,int e);' -Name M32 -Namespace W -ErrorAction SilentlyContinue;$m=[W.M32];$m::mouse_event(${events},0,0,0,0)`;
+        await new Promise((res,rej) => cp.exec(`powershell -NoProfile -Command "${ps}"`, (e)=>e?rej(e):res()));
+      }
     }
     moveAgentCursor(x, y, 'click');
     return { ok:true };

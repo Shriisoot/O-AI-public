@@ -119,9 +119,11 @@ contextBridge.exposeInMainWorld('oai', {
   // Desktop Agent controls
   screenshot:    (opts)=>ipcRenderer.invoke('desktop-screenshot', opts||{}),
   mouseMove:     (x,y)=>ipcRenderer.invoke('desktop-move',{x,y}),
+  smoothMove:    (x,y,steps)=>ipcRenderer.invoke('desktop-smoothmove',{x,y,steps}), // fluid, "live" cursor
   mouseClick:    (x,y,btn)=>ipcRenderer.invoke('desktop-click',{x,y,button:btn||'left'}),
   typeText:      (text)=>ipcRenderer.invoke('desktop-type',{text}),
   hotkey:        (keys)=>ipcRenderer.invoke('desktop-hotkey',{keys}),
+  pressKey:      (key,action,holdMs)=>ipcRenderer.invoke('desktop-key',{key,action:action||'tap',holdMs:holdMs||0}), // down/up/hold/tap via VK — games need this
   clickByName:   (name)=>ipcRenderer.invoke('ui-click-by-name',{name}),
   getWindows:    ()=>ipcRenderer.invoke('get-windows'),
   getProcesses:  ()=>ipcRenderer.invoke('get-processes'),

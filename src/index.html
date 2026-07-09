@@ -1577,6 +1577,7 @@ button, .ni, .ibtn, .sbtn, .btn, .pi, .tb-dot,
 <script src="/core/diff.js"></script>
 <script src="/core/repo-index.js"></script>
 <script src="/core/selftest.js"></script>
+<script src="/core/chess.js"></script>
 <script>
 /* O-AI v4.0 — Full Agent Edition Frontend */
 (function(){
@@ -5541,15 +5542,22 @@ async function executeAgentStep(step,num,total){
         }catch(_){ return false; }
       }
       var _gEnd=Date.now()+_gDur*1000, _fired=0, _seen=0, _loops=0;
+      // Hold W to actually WALK (games ignore SendKeys taps — this uses real key-down/up).
+      if(OAI.pressKey){ try{ await OAI.pressKey('w','down'); }catch(_){} }
       while(Date.now()<_gEnd && !(typeof agentStopReq!=='undefined'&&agentStopReq)){
         _loops++;
-        if(OAI.typeText){ await OAI.typeText('w'); if(Math.random()<0.35) await OAI.typeText(Math.random()<0.5?'a':'d'); }
-        if(OAI.mouseMove) await OAI.mouseMove(_cx+Math.round(Math.random()*320-160), _cy+Math.round(Math.random()*60-30));
+        // strafe bursts with real held keys
+        if(OAI.pressKey && Math.random()<0.4){ try{ await OAI.pressKey(Math.random()<0.5?'a':'d','hold',260); }catch(_){} }
+        // fluid, live look — smoothMove interpolates instead of one hard jump
+        if(OAI.smoothMove) await OAI.smoothMove(_cx+Math.round(Math.random()*360-180), _cy+Math.round(Math.random()*70-35), 10);
         var _en=await _enemyNearCenter(); if(_en)_seen++;
-        if(_en){ if(OAI.mouseMove) await OAI.mouseMove(_cx,_cy); if(OAI.mouseClick){ await OAI.mouseClick(_cx,_cy,'left'); await OAI.mouseClick(_cx,_cy,'left'); await OAI.mouseClick(_cx,_cy,'left'); } _fired+=3; }
+        if(_en){ if(OAI.smoothMove) await OAI.smoothMove(_cx,_cy,6); if(OAI.mouseClick){ await OAI.mouseClick(_cx,_cy,'left'); await OAI.mouseClick(_cx,_cy,'left'); await OAI.mouseClick(_cx,_cy,'left'); } _fired+=3; }
         else if(Math.random()<0.35){ if(OAI.mouseClick) await OAI.mouseClick(_cx,_cy,'left'); _fired++; }
-        await new Promise(function(r){setTimeout(r,180);});
+        // occasional jump to feel less bot-like
+        if(OAI.pressKey && Math.random()<0.15){ try{ await OAI.pressKey('space','tap'); }catch(_){} }
+        await new Promise(function(r){setTimeout(r,140);});
       }
+      if(OAI.pressKey){ try{ await OAI.pressKey('w','up'); }catch(_){} } // release W
       agentLog('Krunker session ended — '+_loops+' actions, fired '+_fired+' shots, enemy-on-crosshair '+_seen+' times.','info');
       return {ok:true, played:true, fired:_fired, enemySeen:_seen, loops:_loops, kills:null};
     } else if(step.type==='get_browser_history'||step.type==='read_browser_history'||step.type==='fetch_browser_history'){
