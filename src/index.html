@@ -2591,7 +2591,7 @@ async function sendMsg(){
   }
 
   // ── Auto realtime web search (fixes outdated knowledge) ──────────
-  if(!webContextData && _networkOn && OAI && OAI.webSearch && modelLoaded){
+  if(!webContextData && _networkOn && OAI && OAI.webSearch && aiReady()){
     const needsWeb = /\b(latest|current|today|now|2024|2025|2026|recent|news|price|version|release|who is|when (is|was|did)|how much|update|newest)\b/i.test(txt)
       || /\?$/.test(txt.trim()) && txt.length < 120;
     if(needsWeb){
@@ -5442,6 +5442,16 @@ async function answerAgentQuestion(task,personaExtra){
     +(userContext?('\n\n[Context about the user — use only if relevant]\n'+userContext):'')
     +(_bhDigest?('\n\n[Browser history — use only if the question is about the user\'s habits or interests]\n'+_bhDigest):'')
     +(_qaSwCtx?('\n\n'+_qaSwCtx):'');
+  // Web-augment factual / current-info questions when online — helps a small local model
+  // answer common things it would otherwise get wrong or refuse.
+  try{
+    if(typeof _networkOn!=='undefined'&&_networkOn&&OAI.webSearch&&/\b(who|what|when|where|which|how (much|many|old|far|tall)|latest|current|today|price|news|release|weather|score|define|capital of|population|meaning of)\b/i.test(task)){
+      var _qaWs=await OAI.webSearch(task,3);
+      if(_qaWs&&_qaWs.ok&&_qaWs.results&&_qaWs.results.length){
+        userMsg+='\n\n[Live web results — use these for facts, cite nothing]\n'+_qaWs.results.map(function(r){return '• '+(r.text||'').slice(0,700);}).join('\n');
+      }
+    }
+  }catch(_){}
   try{
     // Voice on → keep short (300 tokens, fast TTS). Voice off → allow up to 512 tokens for
     // richer written answers (lists, step-by-step, comparisons).
