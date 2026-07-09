@@ -62,6 +62,7 @@ contextBridge.exposeInMainWorld('oai', {
   providersGet:       ()=>ipcRenderer.invoke('providers-get'),
   providersSet:       o=>ipcRenderer.invoke('providers-set',o),
   providersTest:      o=>ipcRenderer.invoke('providers-test',o||{}),
+  bridgeStatus:       ()=>ipcRenderer.invoke('bridge-status'), // admin self-test: extension link
   engineStatus:       ()=>ipcRenderer.invoke('engine-status'),
   getModelStatus:     ()=>ipcRenderer.invoke('get-model-status'),
   getInstalledModels: ()=>ipcRenderer.invoke('get-installed-models'),

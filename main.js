@@ -1206,6 +1206,7 @@ function createTray() {
 // Bound to 127.0.0.1 so only processes on this machine can reach it.
 // ════════════════════════════════════════════════════════════════════
 let oaiBridge = null;
+let _lastBridgeReq = 0; // last time anything (usually the extension) hit the bridge
 const OAI_BRIDGE_PORT = 7421;
 
 // ── M7: RAG init (Vol 12). Concrete providers chosen ONLY here; the RAG core
@@ -1974,6 +1975,7 @@ function startOaiBridge() {
   const sendJson = (res, code, obj) => { setCors(res); res.writeHead(code, {'Content-Type':'application/json'}); res.end(JSON.stringify(obj)); };
   oaiBridge = http.createServer((req, res) => {
     const url = (req.url || '').split('?')[0];
+    _lastBridgeReq = Date.now(); // heartbeat: the extension polls /status, so this ≈ extension activity
     if (req.method === 'OPTIONS') { setCors(res); res.writeHead(204); res.end(); return; }
 
     if (req.method === 'GET' && url === '/status') {
@@ -3911,6 +3913,10 @@ ipcMain.handle('remote-test', async (_, { url, token }) => {
 ipcMain.handle('chat', async(_,{messages, maxTokens}) => {
   return llmChat(messages, maxTokens);
 });
+// Bridge / extension link status — for the admin self-test. running = the local
+// server the extension connects to is up; lastReqMsAgo = how long since anything
+// (the extension polls /status) last talked to it, a real "extension alive" signal.
+ipcMain.handle('bridge-status', () => ({ ok: true, running: !!oaiBridge, port: 7421, lastReqMsAgo: _lastBridgeReq ? (Date.now() - _lastBridgeReq) : null }));
 ipcMain.handle('engine-status', async () => {
   // Report whether a model is ACTUALLY loaded in this process's engine right now — not just
   // whether one was loaded in some previous session. After every app restart the in-memory
