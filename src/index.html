@@ -135,6 +135,12 @@ nav{padding:12px 9px;flex:1;overflow-y:auto;}
 .th-btn.danger{background:var(--red-bg);border-color:var(--red-border);color:var(--red-c);}
 .view.act{display:flex;animation:fadeUp .2s ease;}
 @keyframes fadeUp{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:translateY(0)}}
+/* Low-spec / reduced-motion: stop the expensive infinite animations (JARVIS rings,
+   pulses) and shorten one-shots. Cuts constant GPU/CPU churn on weak machines. */
+@media (prefers-reduced-motion: reduce){*{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.05ms!important;}}
+body.reduced-motion #jarvis-hud .jring-outer,body.reduced-motion #jarvis-hud .jring-mid,body.reduced-motion #jarvis-hud .jring-inner,body.reduced-motion #jarvis-hud .jtick,body.reduced-motion #jarvis-hud .jsweep,body.reduced-motion #jarvis-hud .jhex,body.reduced-motion #jarvis-hud .jcore{animation:none!important;}
+body.reduced-motion .wake-dot.on,body.reduced-motion .ibtn.von,body.reduced-motion .tdots span{animation:none!important;}
+body.reduced-motion .view.act,body.reduced-motion .msg,body.reduced-motion .modal,body.reduced-motion #pal-box,body.reduced-motion .oc-msg{animation:none!important;}
 
 /* ── DASHBOARD ── */
 #v-dash{padding:24px;gap:20px;}
@@ -1389,6 +1395,11 @@ button, .ni, .ibtn, .sbtn, .btn, .pi, .tb-dot,
           <div class="sgroup-title">Appearance</div>
           <div class="srow"><div class="sinfo"><div class="sname">Accent colour</div></div><input type="color" id="accent-col" value="#A8A8A8" style="width:34px;height:26px;border:1px solid var(--border);border-radius:5px;background:var(--s2);cursor:pointer;padding:2px;"/></div>
           <div class="srow"><div class="sinfo"><div class="sname">Font size</div></div><div class="slider-wrap"><input type="range" id="sl-fs" min="11" max="16" value="13"/><div class="sval" id="sv-fs">13</div></div></div>
+          <div class="srow"><div class="sinfo"><div class="sname">UI density &amp; zoom</div><div class="sdesc">Compact fits more on screen; comfortable is roomier and larger</div></div><select class="sselect" id="ui-density"><option value="compact">Compact</option><option value="normal" selected>Normal</option><option value="comfortable">Comfortable</option></select></div>
+        </div>
+        <div class="sgroup">
+          <div class="sgroup-title">Performance</div>
+          <div class="srow"><div class="sinfo"><div class="sname">Reduce animations (low-spec mode)</div><div class="sdesc">Turns off the spinning JARVIS rings and other continuous animations so the app stays smooth on weaker machines. Also auto-on if your system requests reduced motion.</div></div><div class="tog" id="tog-reduce-motion"></div></div>
         </div>
       </div>
       <div class="spane" id="st-backup">
@@ -3450,6 +3461,10 @@ function initSettings(){
   $('sl-fs')?.addEventListener('input',()=>document.body.style.fontSize=$('sl-fs').value+'px');
   $('sl-spd')?.addEventListener('input',()=>speechRate=parseFloat($('sl-spd').value)/100);
   (function(){var se=$('sl-express');if(!se)return;var v=typeof DATA.expressiveness==='number'?Math.round(DATA.expressiveness*100):30;se.value=v;var sv=$('sv-express');if(sv)sv.textContent=v;se.addEventListener('input',async()=>{var sv2=$('sv-express');if(sv2)sv2.textContent=se.value;DATA.expressiveness=parseInt(se.value,10)/100;if(OAI)try{await OAI.writeStore(DATA);}catch{}});})();
+  // Reduce-motion (low-spec) toggle — also auto-on when the OS asks for reduced motion.
+  (function(){var rm=$('tog-reduce-motion');if(!rm)return;var sysRM=(window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches);rm.classList.toggle('on',!!DATA.reducedMotion);document.body.classList.toggle('reduced-motion',!!(DATA.reducedMotion||sysRM));rm.addEventListener('click',async function(){rm.classList.toggle('on');DATA.reducedMotion=rm.classList.contains('on');document.body.classList.toggle('reduced-motion',DATA.reducedMotion||sysRM);if(OAI)try{await OAI.writeStore(DATA);}catch{}});})();
+  // UI density / zoom
+  (function(){var ds=$('ui-density');if(!ds)return;var zmap={compact:0.9,normal:1,comfortable:1.08};var d=DATA.uiDensity||'normal';ds.value=d;try{document.body.style.zoom=zmap[d]||1;}catch(_){}ds.addEventListener('change',async function(){DATA.uiDensity=ds.value;try{document.body.style.zoom=zmap[ds.value]||1;}catch(_){}if(OAI)try{await OAI.writeStore(DATA);}catch{}});})();
   const tmap={'tog-gpu':'gpuEnabled','tog-bg':'backgroundMode','tog-speak':'autoSpeak','tog-enc':'encryptData','tog-upd':'autoUpdate','tog-learn':'learnFromUsage'};
   Object.entries(tmap).forEach(([id,key])=>{const el=$(id);if(!el)return;if(DATA[key]!==false)el.classList.add('on');else el.classList.remove('on');el.addEventListener('click',async()=>{el.classList.toggle('on');DATA[key]=el.classList.contains('on');if(OAI)try{await OAI.writeStore(DATA);}catch{};});});
   // Continual-learning summary + "View / clear" → jumps to the Memory view

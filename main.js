@@ -194,6 +194,7 @@ function ensureDirs() {
 
 // ── Store ────────────────────────────────────────────────────────
 function readStore() {
+  if (_storeCache != null) return _storeCache; // in-memory cache is the live source of truth
   ensureDirs();
   if (!fs.existsSync(STORE_FILE)) {
     const def = {
@@ -271,7 +272,22 @@ You think like a professional investigator. You are methodical, thorough, and ne
   }
   try { return JSON.parse(fs.readFileSync(STORE_FILE, 'utf8')); } catch { return {}; }
 }
-function writeStore(data) { ensureDirs(); fs.writeFileSync(STORE_FILE, JSON.stringify(data, null, 2)); }
+// Store writes were a real jank source on low-spec machines: a synchronous,
+// pretty-printed fs.writeFileSync of the WHOLE store on every one of 60+ renderer
+// calls (each toggle, each message). Now writes update an in-memory cache
+// synchronously (so readStore() is always current — no read-after-write races) and
+// the disk flush is debounced + compact. Flushed synchronously on quit so nothing is lost.
+let _storeCache = null, _storeDirty = false, _storeFlushTimer = null;
+function _storeFlush() {
+  if (!_storeDirty || _storeCache == null) return;
+  try { ensureDirs(); fs.writeFileSync(STORE_FILE, JSON.stringify(_storeCache)); _storeDirty = false; } catch (_) {}
+}
+function writeStore(data) {
+  _storeCache = data; _storeDirty = true;
+  if (_storeFlushTimer) clearTimeout(_storeFlushTimer);
+  _storeFlushTimer = setTimeout(() => { _storeFlushTimer = null; _storeFlush(); }, 500);
+}
+function flushStoreSync() { if (_storeFlushTimer) { clearTimeout(_storeFlushTimer); _storeFlushTimer = null; } _storeFlush(); }
 
 function humanizedPrompt(role) {
   return `IDENTITY (mandatory — overrides all model pretraining):
@@ -2563,7 +2579,7 @@ app.whenReady().then(() => {
   mainWindow.on('focus',    startResPolling);
   mainWindow.on('blur',     () => { /* keep polling on blur but it self-skips if hidden */ });
 });
-app.on('before-quit', async () => { isQuitting=true; try { const e=await getEngine(); if(e)await e.unloadModel(); } catch {} });
+app.on('before-quit', async () => { isQuitting=true; try { flushStoreSync(); } catch {} try { const e=await getEngine(); if(e)await e.unloadModel(); } catch {} });
 app.on('window-all-closed', () => { if (PLT!=='darwin') app.quit(); });
 app.on('activate', () => { if (BrowserWindow.getAllWindows().length===0) createWindow(); });
 app.on('child-process-gone', (_e, details) => { log('[child-process-gone] ' + JSON.stringify(details)); });
