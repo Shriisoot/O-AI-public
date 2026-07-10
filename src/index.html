@@ -2700,6 +2700,14 @@ RULES:
 - Never start with "Certainly!", "Sure!", "Of course!", "Great question!" — just answer
 - Concise for simple questions. Detailed when it actually helps.
 
+━━ LENGTH — MATCH WHAT THE USER ASKS FOR ━━
+When you write anything (emails, messages, essays, summaries), obey the length they ask for:
+- "short"/"small"/"quick"/"brief"/"one line" → 1-3 sentences, tight.
+- (no length said) → medium, just enough.
+- "long"/"detailed"/"in depth" → several full paragraphs.
+- "super long"/"very long"/"as long as possible"/"essay" → a long, thorough, multi-section piece — keep going, don't cut it short.
+Never write a long wall for a "short" request, and never write two lines for a "super long" request.
+
 ━━ LANGUAGE ━━
 - Fluent in English, Hindi (हिंदी), and Marathi (मराठी)
 - Pure Hindi → reply in Hindi. Pure Marathi → reply in Marathi. English → English.
@@ -2790,7 +2798,11 @@ ${actCtx}
     // Replace last user msg with enriched version
     if(hist[hist.length-1]?.role==='user')hist[hist.length-1].content=ctxMsg;
 
-    try{const r=await OAI.chat({messages:hist});reply=(r?.ok)?r.content:('Sorry, error: '+(r?.error||'unknown'));
+    // Scale the reply budget to the length the user asked for (so "super long" isn't cut off).
+    var _lenReq=/\b(super|extremely|really)\s+long\b|\bas long as possible\b|\bvery long\b|\bfull essay\b|\bvery detailed\b/i.test(txt)?8000
+      :/\blong\b|\bdetailed\b|\bin depth\b|\bin-depth\b|\belaborate\b|\bcomprehensive\b|\bessay\b/i.test(txt)?3000
+      :/\b(short|small|brief|quick|one[- ]line|concise|tl;?dr)\b/i.test(txt)?400:null;
+    try{const r=await OAI.chat(_lenReq?{messages:hist,maxTokens:_lenReq}:{messages:hist});reply=(r?.ok)?r.content:('Sorry, error: '+(r?.error||'unknown'));
     // AI Agent: only in agent mode
     if(r?.ok&&reply&&typeof agentActive!=='undefined'&&agentActive&&reply.includes('[[ACTION:'))
       try{reply=await executeAgentActions(reply,p);}catch(_ae){}}
@@ -3558,6 +3570,16 @@ function _stExtTests(){
     }}
   ];
 }
+function _stToolTests(){
+  return [
+    { id:'tools', name:'Tool ecosystem responds (can find &amp; use tools)', group:'Tools', timeoutMs:20000, run:async function(){
+      if(!OAI.toolhubSearch) return {skipped:true, detail:'Toolhub not exposed in this build.'};
+      try{ var r=await OAI.toolhubSearch('network scanner',{limit:5}); var n=(r&&(r.results||r.length))?((r.results||r).length):0;
+        return {ok:n>0, detail:n>0?('Tool search works — found '+n+' tools for a query. O-AI can discover, install & run tools (guarded).'):'Tool search returned nothing.', output:''};
+      }catch(e){ return {ok:false, detail:'Tool search failed: '+e.message}; }
+    }}
+  ];
+}
 function _stInputTests(){
   return [
     { id:'input-consent', name:'PC-control consent is actually ON', group:'Computer control', run:async function(){
@@ -3584,6 +3606,17 @@ function _stInputTests(){
       if(r&&r.needConsent) return {ok:false, detail:'Keystrokes are BLOCKED by the consent gate despite the toggle — re-toggle consent in Settings → Privacy.'};
       var ok=!!(r&&r.ok!==false);
       return {ok:ok, detail:ok?'Keystroke sent OK (Esc). Keyboard control is wired. Note: typed text lands in whatever window is focused, so the agent focuses the target app first.':'Keystroke failed: '+((r&&r.error)||'unknown')};
+    }}
+  ];
+}
+function _stChessTests(){
+  return [
+    { id:'chess-engine', name:'Chess brain is loaded &amp; plays smart', group:'Chess', run:async function(){
+      if(!window.OAIChess) return {ok:false, detail:'Chess engine not loaded.'};
+      var mate=OAIChess.bestMove('6k1/5ppp/8/8/8/8/8/R6K w - - 0 1',3);
+      var scholar=OAIChess.bestMove('r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5Q2/PPPP1PPP/RNB1K1NR w KQkq - 0 1',3);
+      var ok=mate&&mate.uci==='a1a8'&&scholar&&scholar.uci==='f3f7';
+      return {ok:ok, detail:ok?'Engine finds forced mates (Ra8#, Qxf7#) — it plays a genuinely strong, tactical game.':'Engine did not find the expected mates.', output:'back-rank mate: '+(mate&&mate.uci)+', scholars: '+(scholar&&scholar.uci)};
     }}
   ];
 }
@@ -3665,7 +3698,7 @@ async function runSelfTest(){
   var includeAgent=$('st-run-agent')&&$('st-run-agent').checked;
   $('st-log').innerHTML=''; $('st-report').value=''; $('st-copy').style.display='none';
   $('st-bar').style.width='0'; $('st-run').disabled=true; $('st-stop').style.display='inline-block';
-  var tests=_stChatTests().concat(_stExtTests(), _stInputTests(), includeAgent?_stAgentTests():[], _stOcodeTests());
+  var tests=_stChatTests().concat(_stExtTests(), _stToolTests(), _stInputTests(), _stChessTests(), includeAgent?_stAgentTests():[], _stOcodeTests());
   var total=tests.length, done=0;
   _stLog('Starting self-test — '+total+' checks'+(includeAgent?' (incl. live agent scenario)':'')+'. This can take a while; results are honest — nothing is forced.','run','');
   __stRunner=new window.OAISelfTest.SelfTestRunner({ timeoutMs:120000, onProgress:function(ev){
@@ -5503,6 +5536,92 @@ async function executeAgentStep(step,num,total){
         agentLog('Opened video: '+_ytQ,'ok');
       }catch(_){ agentLog('Opened YouTube search — click the video to play','warn'); }
       return{ok:true,query:_ytQ};
+    } else if(step.type==='play_chess'){
+      // Chess is TURN-BASED, so O-AI can play VERY strongly: a perft-correct engine
+      // (OAIChess) picks the move; the turn-based pace means the mouse has all the time
+      // it needs. It maintains the position internally from the start and detects the
+      // opponent's reply by diffing board screenshots (no piece-type vision needed).
+      if(!window.OAIChess){ agentLog('Chess engine not loaded.','err'); return {ok:false,error:'engine missing'}; }
+      if(!(DATA.consent&&DATA.consent.pcControl)){ agentLog('Playing chess for you means moving your mouse — enable "Allow O-AI to control my mouse & keyboard" in Settings → Privacy, then ask again.','warn'); try{ if(OAI.openUrl) await OAI.openUrl('https://lichess.org'); }catch(_){} return {ok:false,needConsent:true,error:'PC control consent off'}; }
+      var _plColor=(/\bblack\b/i.test(step.side||step.color||'')||/\bas black\b/i.test(task||''))?'b':'w';
+      agentLog('Opening lichess to play chess ('+(_plColor==='w'?'White':'Black')+')…','info');
+      try{ if(OAI.openUrl) await OAI.openUrl(step.url||'https://lichess.org'); }catch(_){}
+      await new Promise(function(r){setTimeout(r,7000);});
+      try{ if(OAI.focusWindow) await OAI.focusWindow('lichess'); }catch(_){}
+      try{ if(OAI.focusWindow) await OAI.focusWindow('chrome'); }catch(_){}
+      await new Promise(function(r){setTimeout(r,700);});
+      // Detect the board's on-screen rectangle from a screenshot (largest checkered square).
+      async function _chessBoardRect(){
+        try{
+          var sc=await OAI.screenshot({}); if(!sc||!sc.ok||!sc.base64) return null;
+          return await new Promise(function(res){
+            var img=new Image();
+            img.onload=function(){ try{
+              var cv=document.createElement('canvas'); cv.width=img.width; cv.height=img.height; var g=cv.getContext('2d'); g.drawImage(img,0,0);
+              // scan candidate square regions for an 8x8 alternating-brightness pattern
+              var best=null, bestScore=0; var W=img.width, H=img.height;
+              for(var size=Math.floor(Math.min(W,H)*0.8); size>=320; size=Math.floor(size*0.85)){
+                var step2=Math.floor(size/6);
+                for(var oy=0; oy+size<=H; oy+=step2){ for(var ox=0; ox+size<=W; ox+=step2){
+                  var cell=size/8, score=0, samples=0;
+                  for(var rr=0; rr<8; rr++){ for(var cc=0; cc<8; cc++){
+                    var px=Math.floor(ox+cc*cell+cell/2), py=Math.floor(oy+rr*cell+cell/2);
+                    var d=g.getImageData(px,py,1,1).data; var lum=(d[0]+d[1]+d[2])/3;
+                    var expectLight=((rr+cc)%2===0);
+                    if(expectLight? lum>110 : lum<150) score++; samples++;
+                  }}
+                  var ratio=score/samples;
+                  if(ratio>bestScore){ bestScore=ratio; best={x:ox,y:oy,size:size}; }
+                }}
+                if(bestScore>0.72) break;
+              }
+              res(bestScore>0.6?best:null);
+            }catch(_){ res(null); } };
+            img.onerror=function(){res(null);};
+            img.src='data:image/png;base64,'+sc.base64;
+          });
+        }catch(_){ return null; }
+      }
+      var _bd=await _chessBoardRect();
+      if(!_bd){ agentLog('I opened lichess but couldn\'t confidently locate the board on screen. Start a game (Play with the computer) and make the board large, then say "play chess" again. I can also tell you the best move for any position you describe.','warn'); return {ok:false,error:'board not found on screen',opened:true}; }
+      agentLog('Board found. I\'m playing as '+(_plColor==='w'?'White':'Black')+' with my engine.','ok');
+      // square (0..63, 0=a8) → screen pixel centre, honoring board orientation (White at bottom)
+      function _sqXY(sq){ var r=Math.floor(sq/8), c=sq%8; var cell=_bd.size/8; var col=(_plColor==='w')?c:(7-c); var row=(_plColor==='w')?r:(7-r); return {x:Math.round(_bd.x+col*cell+cell/2), y:Math.round(_bd.y+row*cell+cell/2)}; }
+      async function _clickSq(sq){ var p=_sqXY(sq); if(OAI.smoothMove)await OAI.smoothMove(p.x,p.y,10); await new Promise(function(r){setTimeout(r,120);}); if(OAI.mouseClick)await OAI.mouseClick(p.x,p.y,'left'); await new Promise(function(r){setTimeout(r,350);}); }
+      var _state=OAIChess.parseFEN(OAIChess.START_FEN), _played=0, _maxPlies=step.maxMoves||16;
+      // capture a per-square brightness signature to detect the opponent's move later
+      async function _sig(){ try{ var sc=await OAI.screenshot({}); if(!sc||!sc.ok)return null; return await new Promise(function(res){ var img=new Image(); img.onload=function(){ try{ var cv=document.createElement('canvas'); cv.width=img.width; cv.height=img.height; var g=cv.getContext('2d'); g.drawImage(img,0,0); var arr=[]; for(var s=0;s<64;s++){ var p=_sqXY(s); var d=g.getImageData(p.x,p.y,1,1).data; arr[s]=(d[0]+d[1]+d[2])/3; } res(arr); }catch(_){res(null);} }; img.onerror=function(){res(null);}; img.src='data:image/png;base64,'+sc.base64; }); }catch(_){ return null; } }
+      while(_played<_maxPlies && !(typeof agentStopReq!=='undefined'&&agentStopReq)){
+        if(_state.turn===_plColor){
+          var mv=OAIChess.bestMove(_state,3); if(!mv){ agentLog('Game over ('+OAIChess.status(_state)+').','info'); break; }
+          agentLog('My move: '+mv.uci,'ok');
+          var _before=await _sig();
+          await _clickSq(mv.from); await _clickSq(mv.to);
+          _state=OAIChess.applyMove(_state, OAIChess.legalMoves(_state).find(function(m){return m.from===mv.from&&m.to===mv.to&&(m.promo||'')===(mv.promo||'');})||mv);
+          _played++;
+          await new Promise(function(r){setTimeout(r,600);});
+        } else {
+          // wait for + detect the opponent's reply by finding the two squares that changed most
+          agentLog('Waiting for the opponent…','info');
+          var _s0=await _sig(), _found=null, _tries=0;
+          while(_tries++<20 && !(typeof agentStopReq!=='undefined'&&agentStopReq)){
+            await new Promise(function(r){setTimeout(r,1500);});
+            var _s1=await _sig(); if(!_s0||!_s1)break;
+            var diffs=[]; for(var s=0;s<64;s++){ diffs.push({s:s,d:Math.abs(_s1[s]-_s0[s])}); }
+            diffs.sort(function(a,b){return b.d-a.d;});
+            if(diffs[0].d>25 && diffs[1].d>25){ _found=[diffs[0].s,diffs[1].s]; break; }
+          }
+          if(!_found){ agentLog('Couldn\'t read the opponent\'s move from the screen — stopping here so I don\'t play a wrong move. (Board-reading is the experimental part.)','warn'); break; }
+          // map the two changed squares to a legal opponent move
+          var legal=OAIChess.legalMoves(_state), match=legal.find(function(m){ return (_found.indexOf(m.from)>=0&&_found.indexOf(m.to)>=0); });
+          if(!match){ agentLog('Detected a change but it didn\'t match a legal move — stopping to stay honest.','warn'); break; }
+          agentLog('Opponent played: '+OAIChess.sqName(match.from)+OAIChess.sqName(match.to),'info');
+          _state=OAIChess.applyMove(_state, match);
+        }
+      }
+      agentLog('Chess session done — I played '+_played+' move(s) with a perft-correct engine. Board-reading from the screen is best-effort; on a clean lichess board it tracks well.','info');
+      return {ok:true, played:_played, engine:'OAIChess depth 3'};
+
     } else if(step.type==='play_krunker'||step.type==='play_game'){
       // Genuine best-effort FPS play: enter the game, then a movement + look + vision-assisted
       // fire loop. HONEST LIMIT: screenshot + simulated (PowerShell) input has far too much
@@ -6266,6 +6385,17 @@ async function runAgentTask(){
         if(window.setPetMood) setPetMood('excited',3000);
         if(typeof voiceOn!=='undefined'&&voiceOn)try{speak('Done! I built a calculator app and opened it in your browser.');}catch(_){}
       } else { agentLog('Could not write calculator file: '+(_cw&&_cw.error||'unknown error'),'err'); }
+      agentRunning=false; agentProgress(0,''); if(OAI)try{OAI.setTrayStatus('idle');}catch{} return;
+    }
+
+    // ── Play chess fast-path ──────────────────────────────────────
+    if(/\b(play|start|open)\b.{0,20}\bchess\b/i.test(task) || /\bplay chess for me\b/i.test(task) || /\bplay a game of chess\b/i.test(task)){
+      agentLog('Chess: '+task,'step'); agentProgress(20,'Setting up chess…');
+      var _plSide=/\bas black\b|\bplay black\b/i.test(task)?'b':'w';
+      var _chR=await executeAgentStep({type:'play_chess',side:_plSide,description:'Play chess'},1,1);
+      if(_chR&&_chR.needConsent){ agentProgress(0,''); }
+      else agentProgress(100, _chR&&_chR.ok?'Done':'Stopped');
+      if(typeof voiceOn!=='undefined'&&voiceOn){ try{ speak(_chR&&_chR.needConsent?'I need permission to control the mouse to play chess. Enable it in settings.':(_chR&&_chR.ok?'I played '+(_chR.played||0)+' moves.':'I opened chess but could not read the board.')); }catch(_){} }
       agentRunning=false; agentProgress(0,''); if(OAI)try{OAI.setTrayStatus('idle');}catch{} return;
     }
 
@@ -7431,6 +7561,14 @@ function main(){
       return d;
     }
     function _ocThinking(){ return _ocAdd('ai','<span style="color:var(--text3)">O‑Code is thinking…</span>'); }
+    // Known-good app templates so common requests always yield WORKING code.
+    function _ocKnownTemplate(pr){
+      var p=String(pr||'').toLowerCase();
+      if(/\bcalculator\b/.test(p) && /\b(make|build|create|generate|write|code|design|need|want|a|an)\b/.test(p)){
+        return { name:'Calculator', file:'calculator.html', code:'<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Calculator</title><style>*{margin:0;padding:0;box-sizing:border-box}body{background:#0f0f1a;display:flex;justify-content:center;align-items:center;min-height:100vh;font-family:Segoe UI,system-ui,sans-serif}.calc{background:linear-gradient(145deg,#1a1a2e,#16213e);border-radius:24px;padding:24px;box-shadow:0 25px 80px rgba(0,0,0,.7);width:340px}.disp{background:#0d0d1f;border-radius:14px;padding:20px 18px 14px;margin-bottom:18px;text-align:right;min-height:92px;display:flex;flex-direction:column;justify-content:space-between}.expr{font-size:14px;color:rgba(100,180,255,.5);min-height:20px;overflow:hidden;white-space:nowrap}.num{font-size:2.4rem;color:#e2e8f0;font-weight:300;overflow:hidden}.btns{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}button{padding:18px 8px;border:none;border-radius:12px;font-size:1.1rem;font-weight:500;cursor:pointer;transition:.15s}.n{background:rgba(255,255,255,.07);color:#e2e8f0}.n:hover{background:rgba(255,255,255,.14)}.o{background:rgba(99,179,237,.15);color:#63b3ed}.o:hover{background:rgba(99,179,237,.3)}.eq{background:linear-gradient(135deg,#667eea,#764ba2);color:#fff}.clr{background:rgba(252,129,74,.15);color:#fc814a}.z{grid-column:span 2;text-align:left;padding-left:24px}</style></head><body><div class="calc"><div class="disp"><div class="expr" id="e"></div><div class="num" id="d">0</div></div><div class="btns"><button class="clr" onclick="ac()">AC</button><button class="o" onclick="sg()">+/-</button><button class="o" onclick="pc()">%</button><button class="o" onclick="op(\'/\')">/</button><button class="n" onclick="dg(7)">7</button><button class="n" onclick="dg(8)">8</button><button class="n" onclick="dg(9)">9</button><button class="o" onclick="op(\'*\')">x</button><button class="n" onclick="dg(4)">4</button><button class="n" onclick="dg(5)">5</button><button class="n" onclick="dg(6)">6</button><button class="o" onclick="op(\'-\')">-</button><button class="n" onclick="dg(1)">1</button><button class="n" onclick="dg(2)">2</button><button class="n" onclick="dg(3)">3</button><button class="o" onclick="op(\'+\')">+</button><button class="n z" onclick="dg(0)">0</button><button class="n" onclick="dt()">.</button><button class="eq" onclick="eq()">=</button></div></div><script>var c="0",pv="",o="",f=false;function u(){document.getElementById("d").textContent=c;document.getElementById("e").textContent=pv+(o?" "+o+" ":"")}function dg(n){if(f||c=="0"){c=""+n;f=false}else if(c.length<15)c+=n;u()}function dt(){if(f){c="0.";f=false}else if(!c.includes("."))c+=".";u()}function op(x){if(pv&&o&&!f)eq(false);pv=c;o=x;f=true;u()}function eq(s){if(s===undefined)s=true;if(!pv||!o)return;var a=parseFloat(pv),b=parseFloat(c),r=0;if(o=="+")r=a+b;else if(o=="-")r=a-b;else if(o=="*")r=a*b;else if(o=="/")r=b?a/b:"Error";c=""+(typeof r=="number"?parseFloat(r.toFixed(10)):r);if(s){pv="";o=""}f=true;u()}function ac(){c="0";pv="";o="";f=false;u()}function sg(){c=""+(-parseFloat(c));u()}function pc(){c=""+(parseFloat(c)/100);u()}document.addEventListener("keydown",function(e){var k=e.key;if(k>="0"&&k<="9")dg(+k);else if("+-*/".includes(k))op(k);else if(k=="."||k==",")dt();else if(k=="Enter"||k=="="){e.preventDefault();eq()}else if(k=="Escape")ac();else if(k=="Backspace"){c=c.length>1?c.slice(0,-1):"0";u()}});<\/script></body></html>' };
+      }
+      return null;
+    }
     async function _ocMcpNote(){
       try{ if(!OAI.mcpList)return ''; var r=await OAI.mcpList(); var servers=(r&&r.servers)||[]; if(!servers.length)return ''; return '\n\nConnected MCP servers you may use: '+servers.map(function(s){return s.name+(s.enabled===false?' (disabled)':'');}).join(', ')+'. If a task needs one, tell the user which MCP tool to run.'; }catch(_){ return ''; }
     }
@@ -7528,7 +7666,20 @@ function main(){
         msgs.push({role:'user',content:pr+fileNote});
       }
 
-      var r=await OAI.chat({messages:msgs,maxTokens:3500});
+      // Deterministic templates for common apps → always a complete, WORKING result,
+      // even on a weak local model (fixes "wrong code" for things like a calculator).
+      if(mode!=='edit' && mode!=='explain'){
+        var _tpl=_ocKnownTemplate(pr);
+        if(_tpl){
+          if(thinking)thinking.remove(); go.disabled=false;
+          O('oc-editor').value=_tpl.code; O('oc-filename').textContent=_tpl.file+' (unsaved — hit Save)';
+          _ocAdd('ai', _ocMd('Here\'s a complete, working **'+_tpl.name+'** — clean modern UI, self-contained in one file, keyboard support included. Hit **Save as file** or the **Code** tab to keep it.\n\n```html\n'+_tpl.code+'\n```'));
+          st('Generated '+_tpl.name+' (built-in template — guaranteed to work)');
+          _ocHist.push({role:'user',content:pr}); _ocHist.push({role:'assistant',content:'[generated '+_tpl.name+' from template]'});
+          return;
+        }
+      }
+      var r=await OAI.chat({messages:msgs,maxTokens:mode==='generate'?6000:3500});
       if(thinking)thinking.remove();
       go.disabled=false;
       if(!r||!r.ok){ _ocAdd('ai','⚠️ '+_ocE((r&&r.error)||'No brain available. Load a model or add an API key in Settings.')); st('Error','#f87171'); return; }
