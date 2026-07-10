@@ -4663,6 +4663,19 @@ ipcMain.handle('screen-context', async (_, opts) => {
   finally { if (hidden && mainWindow && !mainWindow.isDestroyed()) { try { mainWindow.showInactive ? mainWindow.showInactive() : mainWindow.show(); } catch(_){} } }
 });
 
+// Lightweight active-window query — just the title/process, NO screenshot. The
+// background watcher polls this frequently instead of the full (expensive) screen
+// capture, so low-spec machines aren't taking a full-screen PNG every few seconds.
+ipcMain.handle('screen-window', async () => {
+  if (process.platform !== 'win32') return { ok:true, windowTitle:'', processName:'' };
+  try {
+    const psWin = `try{$fw=Get-Process -ErrorAction SilentlyContinue|Where-Object{$_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -ne ''}|Sort-Object -Property CPU -Descending|Select-Object -First 1;if($fw){Write-Output($fw.MainWindowTitle+'|||'+$fw.ProcessName)}else{Write-Output '|||'}}catch{Write-Output '|||'}`;
+    const out = await new Promise(res => cp.exec(`powershell -NoProfile -NonInteractive -Command "${psWin}"`, (e,o) => res((o||'').trim())));
+    const [windowTitle='', processName=''] = out.split('|||').map(s => s.trim());
+    return { ok:true, windowTitle, processName };
+  } catch(e) { return { ok:false, error:e.message }; }
+});
+
 // ── Clipboard read/write using Electron's native clipboard ───────────────────────
 ipcMain.handle('read-clipboard',  () => {
   try { const { clipboard } = require('electron'); return { ok:true, text: clipboard.readText() }; }

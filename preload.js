@@ -130,6 +130,7 @@ contextBridge.exposeInMainWorld('oai', {
   manageProcess: (action,target)=>ipcRenderer.invoke('manage-process',{action,target}),
   focusWindow:   (name)=>ipcRenderer.invoke('desktop-focus',{processName:name}),
   screenContext:    (opts)=>ipcRenderer.invoke('screen-context', opts||{}),
+  screenWindow:     ()=>ipcRenderer.invoke('screen-window'), // lightweight: active-window title only (no screenshot)
   readClipboard:    ()=>ipcRenderer.invoke('read-clipboard'),
   writeClipboard:   (text)=>ipcRenderer.invoke('write-clipboard',{text}),
   getChromeProfiles:()=>ipcRenderer.invoke('get-chrome-profiles'),

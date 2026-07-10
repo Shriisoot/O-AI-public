@@ -9223,17 +9223,22 @@ function initScreenWatcher(){
     }catch(_){}
   }
 
-  // Active window polling (every 12s)
+  // Active window polling. Uses the LIGHTWEIGHT window-title query most of the time
+  // (no screenshot) and only captures a full screenshot occasionally — big CPU/IO win
+  // on low-spec machines vs a full-screen PNG every 7s.
+  var _swPollN=0;
   async function _pollWindow(){
     if(document.hidden) return; // don't poll when minimized
     try{
-      var sc=await OAI.screenContext();
+      _swPollN++;
+      var wantShot=(_swPollN%6===0); // full screenshot ~every 6th poll (~42s), else title only
+      var sc=(wantShot||!OAI.screenWindow)?await OAI.screenContext():await OAI.screenWindow();
       if(sc){
         var prev=window._screenWatch.windowTitle;
         window._screenWatch.windowTitle=sc.windowTitle||'';
         window._screenWatch.processName=sc.processName||'';
         window._screenWatch.lastSeen=Date.now();
-        window._screenWatch.screenshot=sc.screenshot||null;
+        if(sc.screenshot||sc.base64)window._screenWatch.screenshot=sc.screenshot||sc.base64; // keep last shot on light (title-only) polls
         // Auto-learn: if user is using an app O-AI doesn't know about, note it
         if(sc.windowTitle&&sc.windowTitle!==prev&&DATA){
           var _wt=sc.windowTitle.toLowerCase();
