@@ -1355,6 +1355,7 @@ button, .ni, .ibtn, .sbtn, .btn, .pi, .tb-dot,
           <div id="kokoro-status-line" style="padding:2px 0 6px;font-size:11px;color:var(--text3);"></div>
           <div class="srow"><div class="sinfo"><div class="sname">Speech rate</div></div><div class="slider-wrap"><input type="range" id="sl-spd" min="50" max="200" value="100"/><div class="sval" id="sv-spd">100</div></div></div>
           <div class="srow"><div class="sinfo"><div class="sname">Expressiveness</div><div class="sdesc">How much O-AI's mood colors its tone &amp; voice — from neutral/professional to warm/expressive. Facts are never affected. Mild by default.</div></div><div class="slider-wrap"><input type="range" id="sl-express" min="0" max="100" value="30"/><div class="sval" id="sv-express">30</div></div></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Talk to me when I'm quiet (companion)</div><div class="sdesc">If you go quiet for a couple of minutes, O-AI speaks up on its own — a friendly check-in based on what's on your screen. Needs voice output on. Stops the instant you talk or type. Off by default.</div></div><div class="tog" id="tog-companion"></div></div>
           <div class="srow"><div class="sinfo"><div class="sname">Language</div><div class="sdesc">O-AI will speak &amp; understand this language</div></div><select class="sselect" id="lang-sel"><option value="">Auto-detect</option><option value="english">English</option><option value="hindi">Hindi (हिंदी)</option><option value="marathi">Marathi (मराठी)</option><option value="hinglish">Hinglish (Hindi + English)</option></select></div>
         </div>
         <div class="sgroup">
@@ -2581,6 +2582,7 @@ async function sendMsg(){
   if(sending)return;
   const inp=$('msg-inp');if(!inp)return;
   const txt=inp.value.trim();if(!txt&&!attachedFiles.length)return;
+  try{ noteUserActivity(); }catch(_){} // reset the companion idle timer on any message
   if(window.setPetMood){
     var _rudeRx=/\b(stupid|dumb|useless|idiot|hate you|terrible|awful|worst|shut up|trash|garbage|pathetic)\b/i;
     if(_rudeRx.test(txt)) setPetMood('sad',5000);
@@ -2880,6 +2882,7 @@ function stopKokoro(){
   try{ if(typeof _kokoroQueue!=='undefined')_kokoroQueue.length=0; }catch(_){}
   if(window._kokoroFlushTimer){ clearInterval(window._kokoroFlushTimer); window._kokoroFlushTimer=null; }
 }
+// Kokoro is the ONLY voice — no Microsoft/system fallback anywhere.
 async function _kokoroSpeak(txt){
   var clean=_cleanForTTS(txt); if(!clean){ if(typeof onSpeakDone==='function')onSpeakDone(); return; }
   try{ if(window.speechSynthesis)window.speechSynthesis.cancel(); }catch(_){}
@@ -2887,17 +2890,26 @@ async function _kokoroSpeak(txt){
   try{ jarvisSetState('speaking'); }catch(_){}
   try{
     var voice=DATA.kokoroVoice||(DATA.jarvisMode?'bm_george':'af_heart');
-    var r=await OAI.kokoroSpeak(clean,voice);
+    var speed=_kokoroEmotionSpeed(); // emotion colours the delivery speed
+    var r=await OAI.kokoroSpeak(clean,voice,speed);
     if(r&&r.ok&&r.wav){
       var a=new Audio('data:audio/wav;base64,'+r.wav); _kokoroAudio=a;
       a.onended=function(){ _kokoroAudio=null; try{jarvisSetState('idle');}catch(_){} if(typeof onSpeakDone==='function')onSpeakDone(); };
-      a.onerror=function(){ _kokoroAudio=null; _speakBrowser(txt); };
-      a.play().catch(function(){ _kokoroAudio=null; _speakBrowser(txt); });
+      a.onerror=function(){ _kokoroAudio=null; try{jarvisSetState('idle');}catch(_){} if(typeof onSpeakDone==='function')onSpeakDone(); };
+      a.play().catch(function(){ _kokoroAudio=null; try{jarvisSetState('idle');}catch(_){} });
       return;
     }
-    if(r&&r.error){ _kokoroReady=false; _setKokoroStatus('Kokoro: '+r.error,'var(--red-c)'); if(!window._kokErrShown){ window._kokErrShown=true; try{notify('Kokoro voice error — using system voice. '+r.error,'var(--gold)');}catch(_){} } }
-  }catch(e){}
-  _speakBrowser(txt);
+    if(r&&r.error){ _kokoroReady=false; _setKokoroStatus('Kokoro error: '+r.error+' — reinstall with "npm install kokoro-js" and restart.','var(--red-c)'); if(!window._kokErrShown){ window._kokErrShown=true; try{notify('Neural voice error: '+r.error,'var(--red-c)');}catch(_){} } }
+  }catch(e){ _setKokoroStatus('Kokoro error: '+((e&&e.message)||e),'var(--red-c)'); }
+  try{ jarvisSetState('idle'); }catch(_){} if(typeof onSpeakDone==='function')onSpeakDone();
+}
+// Emotion → speaking speed (Kokoro supports a speed param). Enthusiastic = livelier,
+// calm/concerned = gentler. Scaled by the Expressiveness setting.
+function _kokoroEmotionSpeed(){
+  var e=_affExpress(); if(e<=0.05) return 1.0;
+  var lbl=(typeof _affLabel==='function')?_affLabel():'neutral', base=1.0;
+  if(lbl==='enthusiastic')base=1.12; else if(lbl==='warm')base=1.05; else if(lbl==='concerned')base=0.92; else if(lbl==='calm')base=0.9;
+  return 1.0 + (base-1.0)*Math.min(1,e*1.3);
 }
 // ── Affective state: a subtle mood that reacts to conversation tone + outcomes and
 //    gently colors wording and voice. NEVER alters facts. Gated by DATA.expressiveness
@@ -2946,33 +2958,37 @@ function affectVoiceMod(){
 var _kokoroQueue=[], _kokoroWarmAt=0;
 function speak(txt){
   if(!txt||!voiceOutputOn)return;
-  if(_useKokoro()){
-    if(_kokoroReady){ _kokoroSpeak(txt); return; }
-    // First use: the model is still loading. Queue the line and speak it with
-    // Kokoro once ready (don't blurt it in the system voice). Fall back to the
-    // system voice only if Kokoro genuinely fails or takes too long — never silent.
-    _kokoroQueue.push(txt); if(_kokoroQueue.length>4)_kokoroQueue.shift();
-    _setKokoroStatus('Preparing neural voice…','var(--gold)');
-    _kokoroWarmAt=Date.now(); _kokoroWarm(); _scheduleKokoroFlush();
-    return;
-  }
-  _speakBrowser(txt);
+  // Kokoro ONLY. No Microsoft/system voice, ever.
+  if(!(window.OAI&&OAI.kokoroSpeak)){ _setKokoroStatus('Neural voice not available in this build.','var(--red-c)'); return; }
+  if(DATA.ttsKokoro===false){ return; } // voice explicitly turned off — stay silent, don't use MS
+  if(_kokoroReady){ _kokoroSpeak(txt); return; }
+  // Still loading → queue it and speak once Kokoro is ready. Retries; never MS.
+  _kokoroQueue.push(txt); if(_kokoroQueue.length>4)_kokoroQueue.shift();
+  _setKokoroStatus('Preparing neural voice…','var(--gold)');
+  _kokoroWarmAt=Date.now(); _kokoroWarm(); _scheduleKokoroFlush();
 }
 function _scheduleKokoroFlush(){
   if(window._kokoroFlushTimer)return;
   window._kokoroFlushTimer=setInterval(function(){
-    var done=null; // 'kokoro' | 'browser'
-    if(_kokoroReady) done='kokoro';
-    else if(!_kokoroPreloading) done='browser';           // preload finished but failed → system voice
-    else if(Date.now()-_kokoroWarmAt>15000) done='browser'; // taking too long → don't stay silent
-    if(!done)return;
-    clearInterval(window._kokoroFlushTimer); window._kokoroFlushTimer=null;
-    var line=_kokoroQueue.length?_kokoroQueue[_kokoroQueue.length-1]:''; _kokoroQueue.length=0; // latest only (no backlog blurt)
-    if(!line)return;
-    if(done==='kokoro') _kokoroSpeak(line); else _speakBrowser(line);
-  },400);
+    if(_kokoroReady){
+      clearInterval(window._kokoroFlushTimer); window._kokoroFlushTimer=null;
+      var line=_kokoroQueue.length?_kokoroQueue[_kokoroQueue.length-1]:''; _kokoroQueue.length=0; // latest only
+      window._kokoroRetries=0; if(line)_kokoroSpeak(line);
+      return;
+    }
+    if(!_kokoroPreloading){
+      // preload finished but not ready → retry a few times (model download can be slow), never MS
+      if((window._kokoroRetries||0)<4){ window._kokoroRetries=(window._kokoroRetries||0)+1; _kokoroWarmAt=Date.now(); _kokoroWarm(); return; }
+      clearInterval(window._kokoroFlushTimer); window._kokoroFlushTimer=null; _kokoroQueue.length=0;
+      _setKokoroStatus('Kokoro could not load — run "npm install kokoro-js" in the app folder and restart.','var(--red-c)');
+      if(!window._kokErrShown){ window._kokErrShown=true; try{notify('Neural voice failed to load. Reinstall kokoro-js and restart.','var(--red-c)');}catch(_){} }
+    }
+  },500);
 }
-function _speakBrowser(txt){
+// DISABLED: the Microsoft/system voice is no longer used — Kokoro is the only voice.
+// Kept as a no-op so any stray caller stays silent instead of speaking in a system voice.
+function _speakBrowser(txt){ if(typeof onSpeakDone==='function')try{onSpeakDone();}catch(_){}; return; }
+function _speakBrowser_DISABLED(txt){
   var SYNTH2=window.speechSynthesis;
   if(!SYNTH2||!txt||!voiceOutputOn)return;
   SYNTH2.cancel();
@@ -3730,6 +3746,8 @@ function initSettings(){
   (function(){var se=$('sl-express');if(!se)return;var v=typeof DATA.expressiveness==='number'?Math.round(DATA.expressiveness*100):30;se.value=v;var sv=$('sv-express');if(sv)sv.textContent=v;se.addEventListener('input',async()=>{var sv2=$('sv-express');if(sv2)sv2.textContent=se.value;DATA.expressiveness=parseInt(se.value,10)/100;if(OAI)try{await OAI.writeStore(DATA);}catch{}});})();
   // Reduce-motion (low-spec) toggle — also auto-on when the OS asks for reduced motion.
   (function(){var rm=$('tog-reduce-motion');if(!rm)return;var sysRM=(window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches);rm.classList.toggle('on',!!DATA.reducedMotion);document.body.classList.toggle('reduced-motion',!!(DATA.reducedMotion||sysRM));rm.addEventListener('click',async function(){rm.classList.toggle('on');DATA.reducedMotion=rm.classList.contains('on');document.body.classList.toggle('reduced-motion',DATA.reducedMotion||sysRM);if(OAI)try{await OAI.writeStore(DATA);}catch{}});})();
+  // Companion mode (default OFF — opt-in proactive talking)
+  (function(){var cm=$('tog-companion');if(!cm)return;cm.classList.toggle('on',DATA.companionMode===true);cm.addEventListener('click',async function(){cm.classList.toggle('on');DATA.companionMode=cm.classList.contains('on');if(DATA.companionMode){try{noteUserActivity();}catch(_){}notify('Companion mode on — I\'ll check in when you\'re quiet (voice output must be on).');}if(OAI)try{await OAI.writeStore(DATA);}catch{}});})();
   // UI density / zoom
   (function(){var ds=$('ui-density');if(!ds)return;var zmap={compact:0.9,normal:1,comfortable:1.08};var d=DATA.uiDensity||'normal';ds.value=d;try{document.body.style.zoom=zmap[d]||1;}catch(_){}ds.addEventListener('change',async function(){DATA.uiDensity=ds.value;try{document.body.style.zoom=zmap[ds.value]||1;}catch(_){}if(OAI)try{await OAI.writeStore(DATA);}catch{}});})();
   const tmap={'tog-gpu':'gpuEnabled','tog-bg':'backgroundMode','tog-speak':'autoSpeak','tog-enc':'encryptData','tog-upd':'autoUpdate','tog-learn':'learnFromUsage'};
@@ -8143,7 +8161,7 @@ function onAudioChunk(chunk){
         try{ if(window.speechSynthesis)window.speechSynthesis.cancel(); }catch(_){}
         try{ if(typeof stopKokoro==='function')stopKokoro(); }catch(_){} // also drops a queued utterance still warming up
       }
-      if(!AudioPipe.speaking){ try{ if(OAI&&OAI.setPetListening) OAI.setPetListening(true); }catch(_){} try{ jarvisSetState('listening'); }catch(_){} }
+      if(!AudioPipe.speaking){ try{ if(OAI&&OAI.setPetListening) OAI.setPetListening(true); }catch(_){} try{ jarvisSetState('listening'); }catch(_){} try{ noteUserActivity(); }catch(_){} }
       AudioPipe.speaking=true; AudioPipe.silenceMs=0;
       AudioPipe.utterance.push(chunk);
     } else if(AudioPipe.speaking){
@@ -9235,6 +9253,39 @@ function initScreenWatcher(){
 
   _swWatchInterval=setInterval(_pollWindow, 7000); // every 7s for better activity capture
   setTimeout(_pollWindow, 3000); // first poll after 3s
+  try{ startCompanion(); }catch(_){} // proactive companion (opt-in via Settings)
+}
+
+// ── Proactive companion: if you go quiet, O-AI says something (opt-in). It uses
+//    what's on your screen + what it remembers, speaks it in the Kokoro voice, and
+//    stops the moment you talk or type. Off by default. ──
+var _companionTimer=null, _lastUserAt=Date.now(), _companionBusy=false, _companionCount=0;
+function noteUserActivity(){ _lastUserAt=Date.now(); _companionCount=0; }
+function startCompanion(){
+  if(_companionTimer)return;
+  _companionTimer=setInterval(async function(){
+    try{
+      if(DATA.companionMode!==true) return;                 // opt-in only
+      if(typeof voiceOutputOn==='undefined'||!voiceOutputOn) return;
+      if(!aiReady()||!OAI||!OAI.chat) return;
+      if(_companionBusy||sending||_kokoroAudio||(typeof AudioPipe!=='undefined'&&AudioPipe&&AudioPipe.speaking)) return;
+      var gap=(DATA.companionGapSec||120)*1000;
+      if(Date.now()-_lastUserAt<gap) return;
+      if(_companionCount>=3) return;                          // at most a few per quiet stretch
+      _companionBusy=true;
+      var ctx=(typeof getScreenWatchContext==='function')?getScreenWatchContext():'';
+      var recent=(DATA.conversationHistory||[]).slice(-4).map(function(c){return (c.role==='user'?'Me: ':'You: ')+(c.text||'').slice(0,140);}).join('\n');
+      var notes=(DATA.agentNotes||[]).slice(-6).map(function(n){return (n.text||n);}).join('; ');
+      var sys='You are O-AI, a warm, human companion sitting with the user. They\'ve gone quiet. Say ONE short, natural line (max ~18 words) — a light check-in, a friendly observation about what they seem to be doing, or a gentle question. No "hello"/"hi", no repeating yourself, no emojis. Sound like a friend, not an assistant.';
+      var user='What I can see on their screen right now:\n'+(ctx||'(nothing specific)')+(notes?('\nThings I know about them: '+notes):'')+(recent?('\nOur recent chat:\n'+recent):'')+'\n\nSay one short, friendly line to them now.';
+      var r=await OAI.chat({messages:[{role:'system',content:sys},{role:'user',content:user}],maxTokens:60});
+      _companionBusy=false;
+      if(r&&r.ok&&r.content){
+        var line=String(r.content).replace(/^["'\s]+|["'\s]+$/g,'').replace(/<[^>]+>/g,'').trim().slice(0,180);
+        if(line){ _companionCount++; _lastUserAt=Date.now(); try{ addMsg('ai', esc(line)); }catch(_){} try{ speak(line); }catch(_){} }
+      }
+    }catch(_){ _companionBusy=false; }
+  }, 15000);
 }
 
 function getScreenWatchContext(){

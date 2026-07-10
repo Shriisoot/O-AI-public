@@ -32,7 +32,7 @@ contextBridge.exposeInMainWorld('oai', {
   whisperStatus:   ()=>ipcRenderer.invoke('whisper-status'),
   whisperPreload:  ()=>ipcRenderer.invoke('whisper-preload'),
   // Kokoro neural TTS (offline)
-  kokoroSpeak:     (text,voice)=>ipcRenderer.invoke('tts-kokoro',{text,voice}),
+  kokoroSpeak:     (text,voice,speed)=>ipcRenderer.invoke('tts-kokoro',{text,voice,speed}),
   kokoroStatus:    ()=>ipcRenderer.invoke('kokoro-status'),
   kokoroPreload:   ()=>ipcRenderer.invoke('kokoro-preload'),
   // Commands

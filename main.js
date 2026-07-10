@@ -911,11 +911,12 @@ async function getKokoroTTS() {
 }
 ipcMain.handle('kokoro-preload', async () => { await getKokoroTTS(); return { ok: !!kokoroTTS, error: kokoroError }; });
 ipcMain.handle('kokoro-status',  async () => ({ ok:true, ready: !!kokoroTTS, loading: kokoroLoading, error: kokoroError }));
-ipcMain.handle('tts-kokoro', async (_, { text, voice }) => {
+ipcMain.handle('tts-kokoro', async (_, { text, voice, speed }) => {
   try {
     const tts = await getKokoroTTS();
     if (!tts) return { ok:false, error: kokoroError || 'Kokoro TTS not installed (run: npm install kokoro-js)' };
-    const audio = await tts.generate(String(text || '').slice(0, 1000), { voice: voice || 'af_heart' });
+    const sp = Math.max(0.6, Math.min(1.5, Number(speed) || 1));   // emotion → delivery speed
+    const audio = await tts.generate(String(text || '').slice(0, 1000), { voice: voice || 'af_heart', speed: sp });
     const wav = audio && typeof audio.toWav === 'function' ? audio.toWav() : null;
     if (!wav) return { ok:false, error: 'Kokoro produced no audio' };
     return { ok:true, wav: Buffer.from(wav).toString('base64'), sampleRate: (audio && audio.sampling_rate) || 24000, voice: voice || 'af_heart' };
