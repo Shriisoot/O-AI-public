@@ -88,6 +88,35 @@ Then download `OAI-Q4_K_M.gguf` (or `OAI.f16.gguf`) from the Files/Output panel.
 
 ---
 
+## E2. Push it to the max on 20 GB (best quality — 14B)
+
+The limit on 20 GB is **model size**, not time. **14B is the safe maximum** for QLoRA on
+20 GB (32B sits right on the edge of out-of-memory — don't risk it on a fixed slot). Use
+the extra hours for a **bigger, more diverse dataset** and a **smarter teacher**:
+
+```python
+!python oai_studio_train.py auto \
+  --task "an AI that writes, explains and debugs Python code" \
+  --base Qwen/Qwen2.5-Coder-14B-Instruct \
+  --teacher Qwen/Qwen2.5-32B-Instruct \
+  --n 3500 --epochs 3 --maxlen 2048 \
+  --out /kaggle/working/oai-model \
+  --deadline-hours 18
+```
+- The **32B teacher** loads in 4-bit (~18 GB) only during synthesis, then is freed before
+  the 14B student trains — so the two never need to fit at once. If synthesis OOMs, drop
+  the teacher to `Qwen/Qwen2.5-14B-Instruct` (safe) or add `--no-research`.
+- Rough time: ~**6–10 h** (bigger data + bigger model), still well inside 20 h.
+- **RAM check:** merging a 14B to fp16 needs ~**28–30 GB system RAM** (not VRAM). A100
+  boxes usually have plenty; if the merge fails with an OOM on RAM, use a **7B base**
+  instead, or tell me and I'll switch the merge to a low-RAM path.
+- If GPU VRAM OOMs during training: `--maxlen 1536` (and the script already uses gradient
+  checkpointing + batch size 2). Still tight? Step down to `Qwen/Qwen2.5-7B-Instruct`.
+
+**Honest take:** a 14B trained on a big, diverse, critic-filtered dataset is the strongest
+result you can safely get from this slot. Chasing 32B risks losing the whole session to an
+OOM crash — not worth it.
+
 ## F. Load it on your PC
 1. Copy the downloaded `.gguf` into O-AI's models folder (**app → Settings → Backup →
    "Open Folder"**, then `oai-models/`).
