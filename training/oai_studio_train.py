@@ -53,15 +53,20 @@ class Budget:
 # ══════════════════════════════════════════════════════════════════════════════
 # Model helpers
 # ══════════════════════════════════════════════════════════════════════════════
-def load_4bit(model_id):
+def load_4bit(model_id, max_gpu_gib=None):
+    """4-bit load. max_gpu_gib caps GPU memory and spills overflow layers to CPU — the
+    ONLY way a 32B fits training on a 20 GB card (slow, but it fits). None = all on GPU."""
     torch = _lazy_torch()
     from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
     tok = AutoTokenizer.from_pretrained(model_id, trust_remote_code=True)
     if tok.pad_token is None: tok.pad_token = tok.eos_token
     bnb = BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type="nf4",
-                             bnb_4bit_compute_dtype=torch.bfloat16, bnb_4bit_use_double_quant=True)
-    model = AutoModelForCausalLM.from_pretrained(model_id, quantization_config=bnb,
-                                                 device_map="auto", trust_remote_code=True)
+                             bnb_4bit_compute_dtype=torch.bfloat16, bnb_4bit_use_double_quant=True,
+                             llm_int8_enable_fp32_cpu_offload=bool(max_gpu_gib))
+    kw = dict(quantization_config=bnb, device_map="auto", trust_remote_code=True)
+    if max_gpu_gib:
+        kw["max_memory"] = {0: f"{int(max_gpu_gib)}GiB", "cpu": "96GiB"}
+    model = AutoModelForCausalLM.from_pretrained(model_id, **kw)
     model.eval()
     return model, tok
 
@@ -308,7 +313,7 @@ def _write_chat_jsonl(rows, path):
 # ══════════════════════════════════════════════════════════════════════════════
 # 3) TRAIN — QLoRA, session-safe (checkpoints + early export)
 # ══════════════════════════════════════════════════════════════════════════════
-def train(data_path, base_id, out_dir, epochs, lr, maxlen, budget):
+def train(data_path, base_id, out_dir, epochs, lr, maxlen, budget, batch=2, gpu_mem_gib=None):
     torch = _lazy_torch()
     from datasets import load_dataset
     from peft import LoraConfig, get_peft_model, prepare_model_for_kbit_training, PeftModel
@@ -316,7 +321,8 @@ def train(data_path, base_id, out_dir, epochs, lr, maxlen, budget):
     from trl import SFTTrainer, SFTConfig
     os.makedirs(out_dir, exist_ok=True)
 
-    model, tok = load_4bit(base_id)
+    if gpu_mem_gib: log(f"train: CPU-offload mode (cap {gpu_mem_gib} GiB VRAM) — lets a big model fit, but SLOWER")
+    model, tok = load_4bit(base_id, max_gpu_gib=gpu_mem_gib)
     model = prepare_model_for_kbit_training(model)
     model.config.use_cache = False
     # stronger LoRA: rank 32 + rsLoRA (more stable at higher rank) — more capacity to learn
@@ -364,12 +370,14 @@ def train(data_path, base_id, out_dir, epochs, lr, maxlen, budget):
                 control.should_training_stop = True
             return control
 
-    cfg_kw = dict(output_dir=out_dir, num_train_epochs=epochs, per_device_train_batch_size=2,
-                  per_device_eval_batch_size=2, gradient_accumulation_steps=8, learning_rate=lr,
+    grad_accum = max(1, 16 // max(1, batch))                             # keep effective batch ~16
+    cfg_kw = dict(output_dir=out_dir, num_train_epochs=epochs, per_device_train_batch_size=batch,
+                  per_device_eval_batch_size=1, gradient_accumulation_steps=grad_accum, learning_rate=lr,
                   lr_scheduler_type="cosine", warmup_ratio=0.05, logging_steps=5,
                   save_strategy="steps", save_steps=step_every, save_total_limit=2, bf16=True,
                   max_seq_length=maxlen, packing=False, dataset_text_field="text",
-                  neftune_noise_alpha=5, report_to="none")               # NEFTune: free quality boost
+                  optim="paged_adamw_8bit",                              # paged 8-bit optimizer: memory-safe
+                  gradient_checkpointing=True, neftune_noise_alpha=5, report_to="none")  # NEFTune: free quality boost
     if use_eval:
         cfg_kw.update(eval_strategy="steps", eval_steps=step_every,
                       load_best_model_at_end=True, metric_for_best_model="eval_loss", greater_is_better=False)
@@ -501,7 +509,7 @@ def cmd_auto(a):
         data = os.path.join(a.out, "dataset.jsonl"); os.makedirs(a.out, exist_ok=True)
         synthesize(a.task, a.n, data, a.teacher, budget, do_research=not a.no_research)
     test = data.replace(".jsonl", "") + ".test.jsonl"
-    merged = train(data, a.base, a.out, a.epochs, a.lr, a.maxlen, budget)
+    merged = train(data, a.base, a.out, a.epochs, a.lr, a.maxlen, budget, batch=a.batch, gpu_mem_gib=a.gpu_mem_gib)
     try: evaluate(merged, test, a.teacher, budget, base_id=a.base)   # includes base-vs-fine-tuned lift
     except Exception as e: log(f"evaluate: skipped ({e})")
     gguf = os.path.join(a.out, "OAI.gguf")
@@ -514,9 +522,12 @@ def cmd_auto(a):
     log("⬇  DOWNLOAD it now — the session is temporary and everything here is lost when it ends.")
 
 PRESETS = {
-    "fast":     dict(base="Qwen/Qwen2.5-3B-Instruct",        teacher="Qwen/Qwen2.5-7B-Instruct",  n=800,  epochs=2.0, maxlen=1536),
-    "balanced": dict(base="Qwen/Qwen2.5-Coder-7B-Instruct",  teacher="Qwen/Qwen2.5-7B-Instruct",  n=1500, epochs=3.0, maxlen=2048),
-    "max":      dict(base="Qwen/Qwen2.5-Coder-14B-Instruct", teacher="Qwen/Qwen2.5-32B-Instruct", n=3500, epochs=3.0, maxlen=2048),
+    "fast":     dict(base="Qwen/Qwen2.5-3B-Instruct",         teacher="Qwen/Qwen2.5-7B-Instruct",  n=800,  epochs=2.0, maxlen=1536, batch=2, gpu_mem_gib=None),
+    "balanced": dict(base="Qwen/Qwen2.5-Coder-7B-Instruct",   teacher="Qwen/Qwen2.5-7B-Instruct",  n=1500, epochs=3.0, maxlen=2048, batch=2, gpu_mem_gib=None),
+    "max":      dict(base="Qwen/Qwen2.5-Coder-14B-Instruct",  teacher="Qwen/Qwen2.5-32B-Instruct", n=3500, epochs=3.0, maxlen=2048, batch=2, gpu_mem_gib=None),
+    # EXPERIMENTAL: 32B won't fit 20 GB on-GPU, so ultra caps VRAM at 18 GiB and spills to CPU (slower).
+    # Run 'max' (14B) FIRST to bank a guaranteed model, THEN try this with spare hours. May still OOM.
+    "ultra":    dict(base="Qwen/Qwen2.5-Coder-32B-Instruct",  teacher="Qwen/Qwen2.5-32B-Instruct", n=3000, epochs=2.0, maxlen=1024, batch=1, gpu_mem_gib=18),
 }
 def main():
     # preset resolves the DEFAULTS; any explicit flag still overrides them
@@ -533,6 +544,9 @@ def main():
         sp.add_argument("--epochs", type=float, default=D["epochs"])
         sp.add_argument("--lr", type=float, default=2e-4)
         sp.add_argument("--maxlen", type=int, default=D["maxlen"])
+        sp.add_argument("--batch", type=int, default=D.get("batch", 2), help="per-device train batch (lower = less VRAM)")
+        sp.add_argument("--gpu-mem-gib", type=int, default=D.get("gpu_mem_gib", None), dest="gpu_mem_gib",
+                        help="cap VRAM (GiB) and spill overflow to CPU — lets a 32B fit on 20 GB, but SLOWER")
         sp.add_argument("--quant", default="Q4_K_M")
         sp.add_argument("--deadline-hours", type=float, default=20.0, dest="deadline_hours")
         sp.add_argument("--no-research", action="store_true")
@@ -548,7 +562,7 @@ def main():
     if a.cmd == "auto": cmd_auto(a)
     elif a.cmd == "discover": discover(a.task)
     elif a.cmd == "synthesize": synthesize(a.task, a.n, a.data, a.teacher, Budget(a.deadline_hours), do_research=not a.no_research)
-    elif a.cmd == "train": train(a.data, a.base, a.out, a.epochs, a.lr, a.maxlen, Budget(a.deadline_hours))
+    elif a.cmd == "train": train(a.data, a.base, a.out, a.epochs, a.lr, a.maxlen, Budget(a.deadline_hours), batch=a.batch, gpu_mem_gib=a.gpu_mem_gib)
     elif a.cmd == "evaluate": evaluate(a.model, a.test, a.teacher, Budget(a.deadline_hours), base_id=a.base)
     elif a.cmd == "export": export_gguf(a.model, a.gguf, a.quant)
 

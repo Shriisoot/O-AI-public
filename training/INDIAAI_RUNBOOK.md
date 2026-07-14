@@ -63,6 +63,8 @@ Presets set sensible model/size defaults (any flag still overrides them):
 - `--preset fast` → 3B, n=800 (quickest)
 - `--preset balanced` → 7B-Coder, n=1500 (recommended)
 - `--preset max` → **14B-Coder + 32B teacher, n=3500** (best quality — see §E2; ~6–10 h)
+- `--preset ultra` → **32B-Coder via CPU offload** (EXPERIMENTAL, may OOM — see §E3; do this
+  only *after* a 14B is safely downloaded)
 - `--deadline-hours 20` leaves a ~2 h safety margin inside your 22 h slot: it will **stop
   training early and still export** rather than get killed with nothing.
 - Watch the timestamped logs. You'll see: discover → synthesize (generate + critic filter)
@@ -127,8 +129,44 @@ the extra hours for a **bigger, more diverse dataset** and a **smarter teacher**
   checkpointing + batch size 2). Still tight? Step down to `Qwen/Qwen2.5-7B-Instruct`.
 
 **Honest take:** a 14B trained on a big, diverse, critic-filtered dataset is the strongest
-result you can safely get from this slot. Chasing 32B risks losing the whole session to an
-OOM crash — not worth it.
+result you can **safely** get from this slot. If you still have hours to spare after it, you
+can *gamble* them on a 32B — see §E3. But bank the 14B first.
+
+## E3. EXPERIMENTAL — try a 32B with your spare hours (`--preset ultra`)
+
+Only do this **after §E2's 14B has finished, been evaluated, and been DOWNLOADED.** The 14B
+is your guaranteed win; the 32B is a bonus attempt with whatever time is left. It may work —
+or it may OOM and produce nothing. That's fine, because you already have the 14B saved.
+
+**Why 32B doesn't "just fit":** a 32B in 4-bit is ~19–20 GB of weights alone — before any
+activations, optimizer state, or LoRA. It will **not** train fully on-GPU on a 20 GB card.
+The `ultra` preset works around this by **capping VRAM at 18 GiB and spilling the overflow
+layers to system RAM (CPU offload)**. That makes it *fit*, but the CPU layers are slow — expect
+**3–6× slower** steps. Budget accordingly.
+
+```python
+# ONLY after the 14B is downloaded. Give it a hard deadline so it self-exports in time.
+!python oai_studio_train.py auto \
+  --task "an AI that writes, explains and debugs Python code" \
+  --preset ultra \
+  --out /kaggle/working/oai-32b \
+  --deadline-hours 8        # <-- however many spare hours you actually have
+```
+The `ultra` preset already sets: 32B base, **batch 1**, **maxlen 1024**, and **--gpu-mem-gib 18**
+(CPU offload ON). The time-budget guard still stops early and exports whatever it trained.
+
+**Two real risks — know them going in:**
+1. **VRAM OOM at load/train.** If it dies, lower the cap: add `--gpu-mem-gib 16`, or
+   `--maxlen 768`. Still dying → the card just can't hold it; fall back to the 14B (which you
+   already have). This is expected, not a failure on your part.
+2. **System-RAM OOM at the *merge* step.** Merging a 32B to fp16 needs ~**64 GB system RAM**
+   (not VRAM). Check the box first: `!free -g`. If it has <70 GB free, the merge will fail
+   *after* training — so the adapter is still saved in `/kaggle/working/oai-32b/adapter`;
+   download that folder and tell me, and I'll merge/convert it a low-RAM way later.
+
+**Bottom line:** `ultra` is a genuine shot at a 32B on this hardware, but it is a gamble on a
+fixed slot. Sequence it: **14B first (guaranteed) → download → then 32B with spare time.** Do
+not run `ultra` as your only attempt.
 
 ## F. Load it on your PC
 1. Copy the downloaded `.gguf` into O-AI's models folder (**app → Settings → Backup →
