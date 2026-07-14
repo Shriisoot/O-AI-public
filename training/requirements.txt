@@ -1,0 +1,13 @@
+# O-AI Studio Trainer — pinned to a known-compatible set so nothing breaks mid-session.
+# NOTE: the A100 notebook already has a working torch + CUDA — do NOT reinstall torch.
+# Install these ON TOP of it. (These versions match the APIs used in oai_studio_train.py.)
+transformers==4.44.2
+trl==0.9.6
+peft==0.12.0
+bitsandbytes==0.43.3
+accelerate==0.33.0
+datasets==2.21.0
+huggingface_hub==0.24.6
+sentencepiece==0.2.0
+protobuf==3.20.3
+requests>=2.31.0

@@ -1,0 +1,111 @@
+# O-AI on IndiaAI / AIKosh A100 — the day-of runbook
+
+**Your slot:** 2026-07-18, **10:00 IST → 08:00 IST (next day)** ≈ 22 hours, 20 GB A100 partition.
+**File-copy window:** ~**08:30 IST on 2026-07-18** (status becomes *"Ready for File Copy"* ~1.5 h before the slot).
+
+This is the exact, in-order plan. Everything is single-GPU, session-safe, and needs **no API key**.
+
+---
+
+## A. BEFORE the day — get these files ready (do this now)
+
+From this repo's `training/` folder, have these 3 files on hand to upload:
+1. **`oai_studio_train.py`** — the whole pipeline (the "AI that builds AIs").
+2. **`requirements.txt`** — pinned libraries.
+3. *(optional)* **`oai_train.jsonl`** — a starter identity/persona/coding dataset. Build it with:
+   ```bash
+   node build_dataset.js --out oai_train.jsonl
+   # or include your own O-AI data:
+   node build_dataset.js --store "C:/Users/<you>/AppData/Roaming/O-AI/store.json" --out oai_train.jsonl
+   ```
+
+> Tip: also keep this runbook open. Decide your **task sentence** in advance, e.g.
+> *"an AI that writes, explains and debugs Python code"* or *"an AI cybersecurity assistant"*.
+
+---
+
+## B. At ~08:30 IST (File Copy window) — copy artefacts in
+
+When status = **"Ready for File Copy"**, upload `oai_studio_train.py`, `requirements.txt`
+(and `oai_train.jsonl` if you built one) into the notebook's working directory.
+
+---
+
+## C. At 10:00 IST (slot starts) — run these cells in order
+
+**Cell 1 — install (2–4 min).** Do NOT reinstall torch; it's already there.
+```python
+!pip install -q -r requirements.txt
+import torch; print("GPU:", torch.cuda.get_device_name(0), "| VRAM GB:", round(torch.cuda.get_device_properties(0).total_memory/1e9,1))
+```
+
+**Cell 2 — build the whole model, fully automatic.** One command does it all:
+discover → (synthesize its own dataset if none) → train (QLoRA) → evaluate → export GGUF.
+```python
+!python oai_studio_train.py auto \
+  --task "an AI that writes, explains and debugs Python code" \
+  --base Qwen/Qwen2.5-Coder-7B-Instruct \
+  --teacher Qwen/Qwen2.5-7B-Instruct \
+  --n 1500 --epochs 3 \
+  --out /kaggle/working/oai-model \
+  --deadline-hours 20
+```
+- `--deadline-hours 20` leaves a ~2 h safety margin inside your 22 h slot: it will **stop
+  training early and still export** rather than get killed with nothing.
+- Watch the timestamped logs. You'll see: discover → synthesize (generate + critic filter)
+  → train → evaluate → export. Total for 1500 examples / 3 epochs on an A100: ~**3–6 h**.
+
+**Cell 3 — DOWNLOAD your model the moment it's ready (don't wait!).**
+```python
+import glob
+print(glob.glob('/kaggle/working/oai-model/*.gguf'))   # find the file
+```
+Then download `OAI-Q4_K_M.gguf` (or `OAI.f16.gguf`) from the Files/Output panel.
+**The session is temporary — anything not downloaded is lost when it ends.**
+
+---
+
+## D. If you want to give it YOUR pre-made dataset instead of synthesizing
+```python
+!python oai_studio_train.py auto --task "..." --dataset oai_train.jsonl \
+  --base Qwen/Qwen2.5-Coder-7B-Instruct --out /kaggle/working/oai-model --deadline-hours 20
+```
+
+## E. Run stages one at a time (more control / debugging)
+```python
+# just see what public datasets exist:
+!python oai_studio_train.py discover --task "medical question answering"
+
+# make a dataset only (research + generate + critic filter):
+!python oai_studio_train.py synthesize --task "..." --data data.jsonl --n 1500 --teacher Qwen/Qwen2.5-7B-Instruct
+
+# train only:
+!python oai_studio_train.py train --data data.jsonl --base Qwen/Qwen2.5-Coder-7B-Instruct --out /kaggle/working/oai-model --epochs 3
+
+# export only:
+!python oai_studio_train.py export --model /kaggle/working/oai-model/merged --gguf OAI.gguf
+```
+
+---
+
+## F. Load it on your PC
+1. Copy the downloaded `.gguf` into O-AI's models folder (**app → Settings → Backup →
+   "Open Folder"**, then `oai-models/`).
+2. **Model Manager → select it → Load.** Chat — it's your own trained O-AI, fully offline.
+
+---
+
+## Session-safe rules (important with a fixed slot)
+- Keep `--deadline-hours` **≤ your real hours minus 2**. The script self-stops in time to export.
+- **Download early, download often.** The GGUF is the prize — pull it as soon as it appears.
+- If the notebook has **no internet**, synthesis still works from the teacher's own knowledge;
+  add `--no-research` to skip the web-grounding step and save time.
+- Out of memory? Lower `--maxlen 1536` and/or use a smaller base (`Qwen/Qwen2.5-3B-Instruct`).
+  20 GB comfortably fits a 7B QLoRA, so this is rarely needed.
+
+## What "it trains other models / makes datasets" means here (honest)
+`oai_studio_train.py` **is** that O-AI: give it any task and it finds or **creates** the
+dataset (grounded web research + a local teacher model + a critic filter), trains a model,
+checks it, and ships a GGUF — with no API key. It won't produce a GPT/Claude-class model
+(that's a company-scale effort), but it genuinely builds capable, specialised models that
+are yours and run offline.
