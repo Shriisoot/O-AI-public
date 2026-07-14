@@ -39,17 +39,30 @@ When status = **"Ready for File Copy"**, upload `oai_studio_train.py`, `requirem
 import torch; print("GPU:", torch.cuda.get_device_name(0), "| VRAM GB:", round(torch.cuda.get_device_properties(0).total_memory/1e9,1))
 ```
 
-**Cell 2 — build the whole model, fully automatic.** One command does it all:
-discover → (synthesize its own dataset if none) → train (QLoRA) → evaluate → export GGUF.
+**Cell 1b — SMOKE TEST first (~10 min, do NOT skip).** Confirms the environment + libraries
+work before you commit hours. Watch the logs for **"completion-only loss ON"** and no errors.
 ```python
+!python oai_studio_train.py auto --task "an AI that writes Python code" \
+  --preset fast --n 40 --epochs 1 --no-export --out /kaggle/working/smoke --deadline-hours 1
+```
+If that finishes and prints a pass-rate line, you're good. If it errors, paste it to Sankalp's
+assistant (me) and I'll fix it — then run the real thing:
+
+**Cell 2 — build the whole model, fully automatic.** One command does it all:
+discover → (synthesize its own dataset if none) → train → evaluate (with base-vs-fine-tuned
+lift) → export GGUF. Uses dimension-based synthetic data + a binary Pass/Fail judge +
+rank-32 rsLoRA + NEFTune + completion-only loss + best-checkpoint selection.
+```python
+# balanced (7B) — the safe default:
 !python oai_studio_train.py auto \
   --task "an AI that writes, explains and debugs Python code" \
-  --base Qwen/Qwen2.5-Coder-7B-Instruct \
-  --teacher Qwen/Qwen2.5-7B-Instruct \
-  --n 1500 --epochs 3 \
-  --out /kaggle/working/oai-model \
-  --deadline-hours 20
+  --preset balanced \
+  --out /kaggle/working/oai-model --deadline-hours 20
 ```
+Presets set sensible model/size defaults (any flag still overrides them):
+- `--preset fast` → 3B, n=800 (quickest)
+- `--preset balanced` → 7B-Coder, n=1500 (recommended)
+- `--preset max` → **14B-Coder + 32B teacher, n=3500** (best quality — see §E2; ~6–10 h)
 - `--deadline-hours 20` leaves a ~2 h safety margin inside your 22 h slot: it will **stop
   training early and still export** rather than get killed with nothing.
 - Watch the timestamped logs. You'll see: discover → synthesize (generate + critic filter)

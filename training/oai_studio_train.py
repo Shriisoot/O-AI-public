@@ -11,12 +11,17 @@
 #      covers the failure space instead of repetitive happy-path examples. Grounds on web
 #      research (optional) with a LOCAL teacher model, then a CRITIC pass filters the bad
 #      ones (no API key, ever),
-#   3) TRAIN a model on it (4-bit QLoRA — fits a 20 GB GPU), checkpointing so a
-#      session cut-off never loses work, and EXPORTING early,
-#   4) EVALUATE the result on a held-out split,
+#   3) TRAIN a model on it (4-bit QLoRA, rank-32 + rsLoRA, NEFTune, completion-only loss,
+#      best-checkpoint selection) — fits a 20 GB GPU, checkpoints + resumes so a session
+#      cut-off never loses work, and exports early,
+#   4) EVALUATE with a binary Pass/Fail LLM-judge on a held-out split, reporting the
+#      BASE-vs-fine-tuned lift,
 #   5) EXPORT to GGUF for the O-AI desktop app.
 #
 # Built for a 20 GB A100 partition / ~22 h slot. No multi-node/HPC. No API keys.
+# Methods sourced via the skills ecosystem: dimension-based synthetic data + binary
+# LLM-judge (Hamel Husain's generate-synthetic-data / write-judge-prompt skills).
+# Presets: --preset fast | balanced | max.
 #
 # Quick start (full auto):
 #   python oai_studio_train.py auto \
@@ -230,7 +235,9 @@ def synthesize(task, n, out_path, teacher_id, budget, do_research=True):
             seen.add(key); rows.append({"instruction": q, "response": a})
         if i % 10 == 0: log(f"synthesize: {len(rows)}/{n} generated across {i} cases…  (time left {int(budget.left()//60)} min)")
 
-    log(f"synthesize: generated {len(rows)} raw examples over {i} distinct cases, running the CRITIC filter…")
+    before = len(rows)
+    rows = _dedup_semantic(rows)
+    log(f"synthesize: generated {before} raw over {i} cases → {len(rows)} after near-duplicate removal; running the CRITIC (binary Pass/Fail) filter…")
     kept = _critic_filter(model, tok, task, rows, budget)
     free(model, tok)
 
@@ -242,18 +249,48 @@ def synthesize(task, n, out_path, teacher_id, budget, do_research=True):
     log(f"synthesize: kept {len(kept)} good examples → {len(train)} train / {len(test)} test written to {out_path}")
     return out_path
 
+def _judge_binary(model, tok, instruction, output, criterion, reference=None):
+    """LLM-as-Judge, done right (Hamel Husain's write-judge-prompt method): a BINARY
+    Pass/Fail verdict with a critique written FIRST, not a noisy 1-5 Likert score.
+    Returns True (Pass) / False (Fail)."""
+    ref = (f"\nReference answer (ground truth for correctness):\n{reference}\n" if reference else "")
+    raw = chat_generate(model, tok, [
+        {"role": "system", "content":
+            "You are a strict evaluator checking ONE criterion. First write a 1-2 sentence critique "
+            "citing concrete evidence, THEN give a binary verdict. Output ONLY JSON: "
+            '{"critique":"...","result":"Pass"} or {"critique":"...","result":"Fail"}. No Likert scores.'},
+        {"role": "user", "content": f"Criterion: {criterion}\n\nInstruction:\n{instruction}\n\nAnswer being judged:\n{output}\n{ref}\nReturn ONLY the JSON."}
+    ], max_new=220, temperature=0.0)
+    m = re.search(r'"result"\s*:\s*"?\s*(pass|fail)', raw, re.I)
+    if m: return m.group(1).lower() == "pass"
+    return bool(re.search(r"\bpass\b", raw, re.I)) and not re.search(r"\bfail\b", raw, re.I)  # lenient fallback
+
+def _near_dup(a, b):
+    """Cheap near-duplicate check: 3-gram Jaccard over words. No deps."""
+    def grams(s):
+        w = re.findall(r"\w+", s.lower())
+        return set(tuple(w[i:i+3]) for i in range(max(0, len(w) - 2))) or {tuple(w)}
+    ga, gb = grams(a), grams(b)
+    if not ga or not gb: return False
+    return len(ga & gb) / len(ga | gb) > 0.7
+
+def _dedup_semantic(rows):
+    """Drop near-duplicate instructions (bucketed by first word to stay O(n·k))."""
+    kept, buckets = [], {}
+    for r in rows:
+        q = r["instruction"]; b = (re.findall(r"\w+", q.lower()) or ["_"])[0]
+        if any(_near_dup(q, kr["instruction"]) for kr in buckets.get(b, [])[-40:]): continue
+        buckets.setdefault(b, []).append(r); kept.append(r)
+    return kept
+
 def _critic_filter(model, tok, task, rows, budget):
+    criterion = f"The response is factually CORRECT, complete, and genuinely useful for this task: {task}"
     kept = []
     for i, r in enumerate(rows):
         if not budget.ok(reserve_min=75):  # never let the critic eat the training budget
             kept.extend(rows[i:]); log("critic: low on time — keeping the rest unfiltered"); break
-        judge = chat_generate(model, tok, [
-            {"role": "system", "content": "You are a strict data-quality judge. Reply with ONLY a single number 1-5 for how correct AND useful this example is for the task. 5 = excellent, 1 = wrong/useless."},
-            {"role": "user", "content": f"Task: {task}\n\nInstruction: {r['instruction']}\n\nResponse: {r['response']}\n\nScore (1-5):"}
-        ], max_new=4, temperature=0.0)
-        m = re.search(r"[1-5]", judge)
-        if m and int(m.group(0)) >= 4: kept.append(r)
-        if (i + 1) % 25 == 0: log(f"critic: judged {i+1}/{len(rows)}, kept {len(kept)}")
+        if _judge_binary(model, tok, r["instruction"], r["response"], criterion): kept.append(r)
+        if (i + 1) % 25 == 0: log(f"critic: judged {i+1}/{len(rows)}, kept {len(kept)} (Pass)")
     return kept
 
 def _to_messages(r):
@@ -282,7 +319,9 @@ def train(data_path, base_id, out_dir, epochs, lr, maxlen, budget):
     model, tok = load_4bit(base_id)
     model = prepare_model_for_kbit_training(model)
     model.config.use_cache = False
-    lora = LoraConfig(r=16, lora_alpha=32, lora_dropout=0.05, bias="none", task_type="CAUSAL_LM",
+    # stronger LoRA: rank 32 + rsLoRA (more stable at higher rank) — more capacity to learn
+    lora = LoraConfig(r=32, lora_alpha=64, lora_dropout=0.05, bias="none", task_type="CAUSAL_LM",
+                      use_rslora=True,
                       target_modules=["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"])
     model = get_peft_model(model, lora)
     model.print_trainable_parameters()
@@ -292,6 +331,30 @@ def train(data_path, base_id, out_dir, epochs, lr, maxlen, budget):
     ds = ds.map(fmt, remove_columns=ds.column_names)
     log(f"train: {len(ds)} examples, base {base_id}, {epochs} epochs")
 
+    # small eval split → watch overfitting + keep the BEST checkpoint (only when enough data)
+    use_eval = len(ds) >= 200
+    if use_eval:
+        sp = ds.train_test_split(test_size=min(0.1, 64.0 / len(ds)), seed=42)
+        train_ds, eval_ds = sp["train"], sp["test"]
+    else:
+        train_ds, eval_ds = ds, None
+    total_steps = max(1, int((len(train_ds) / 16) * epochs))
+    step_every = max(5, total_steps // 5)
+
+    # train on RESPONSES only (mask the prompt tokens) — a big instruction-tuning quality
+    # win. Verified against a sample so it can't silently mask everything; safe fallback.
+    collator = None
+    try:
+        from trl import DataCollatorForCompletionOnlyLM
+        resp_tmpl = "<|im_start|>assistant\n"   # ChatML (Qwen2.5 family — the default base)
+        if len(train_ds) and resp_tmpl.strip() in train_ds[0]["text"]:
+            collator = DataCollatorForCompletionOnlyLM(response_template=resp_tmpl, tokenizer=tok)
+            log("train: completion-only loss ON (learns to produce responses, not memorise prompts)")
+        else:
+            log("train: response template not found → completion-only OFF (safe full-sequence fallback)")
+    except Exception as e:
+        log(f"train: completion-only unavailable ({e}) → full-sequence (safe fallback)")
+
     adapter_dir = os.path.join(out_dir, "adapter")
     class Guard(TrainerCallback):
         # stop early (and cleanly) if we're about to run out of session, so we still export
@@ -300,14 +363,29 @@ def train(data_path, base_id, out_dir, epochs, lr, maxlen, budget):
                 log("train: session time nearly up → stopping to export what we have")
                 control.should_training_stop = True
             return control
-    cfg = SFTConfig(output_dir=out_dir, num_train_epochs=epochs, per_device_train_batch_size=2,
-                    gradient_accumulation_steps=8, learning_rate=lr, lr_scheduler_type="cosine",
-                    warmup_ratio=0.05, logging_steps=5, save_strategy="steps", save_steps=50,
-                    save_total_limit=2, bf16=True, max_seq_length=maxlen, packing=False,
-                    dataset_text_field="text", report_to="none")
-    trainer = SFTTrainer(model=model, args=cfg, train_dataset=ds, tokenizer=tok, callbacks=[Guard()])
+
+    cfg_kw = dict(output_dir=out_dir, num_train_epochs=epochs, per_device_train_batch_size=2,
+                  per_device_eval_batch_size=2, gradient_accumulation_steps=8, learning_rate=lr,
+                  lr_scheduler_type="cosine", warmup_ratio=0.05, logging_steps=5,
+                  save_strategy="steps", save_steps=step_every, save_total_limit=2, bf16=True,
+                  max_seq_length=maxlen, packing=False, dataset_text_field="text",
+                  neftune_noise_alpha=5, report_to="none")               # NEFTune: free quality boost
+    if use_eval:
+        cfg_kw.update(eval_strategy="steps", eval_steps=step_every,
+                      load_best_model_at_end=True, metric_for_best_model="eval_loss", greater_is_better=False)
+    cfg = SFTConfig(**cfg_kw)
+    trainer = SFTTrainer(model=model, args=cfg, train_dataset=train_ds, eval_dataset=eval_ds,
+                         tokenizer=tok, data_collator=collator, callbacks=[Guard()])
+
+    # resume from a prior checkpoint if this out_dir already has one (2nd session)
+    resume = None
     try:
-        trainer.train()
+        import glob as _g
+        cks = _g.glob(os.path.join(out_dir, "checkpoint-*"))
+        if cks: resume = sorted(cks, key=lambda p: int(re.findall(r"\d+", os.path.basename(p))[-1]))[-1]; log(f"train: resuming from {resume}")
+    except Exception: pass
+    try:
+        trainer.train(resume_from_checkpoint=resume)
     except Exception as e:
         log(f"train: interrupted ({e}) — exporting the last checkpoint anyway")
     trainer.model.save_pretrained(adapter_dir); tok.save_pretrained(adapter_dir)
@@ -329,29 +407,42 @@ def train(data_path, base_id, out_dir, epochs, lr, maxlen, budget):
 # ══════════════════════════════════════════════════════════════════════════════
 # 4) EVALUATE — quick held-out check
 # ══════════════════════════════════════════════════════════════════════════════
-def evaluate(model_dir, test_path, teacher_id, budget, limit=20):
+def evaluate(model_dir, test_path, teacher_id, budget, base_id=None, limit=25):
     if not os.path.exists(test_path):
         log(f"evaluate: no test file at {test_path} — skipping"); return None
     tests = [json.loads(l) for l in open(test_path, encoding="utf-8")][:limit]
-    model, tok = load_4bit(model_dir)
-    preds = []
-    for t in tests:
-        msgs = [m for m in t["messages"] if m["role"] != "assistant"]
-        preds.append((t["messages"][-1]["content"], chat_generate(model, tok, msgs, max_new=400, temperature=0.2)))
-    free(model, tok)
-    # judge with the teacher
-    judge_m, judge_t = load_4bit(teacher_id)
-    scores = []
-    for gold, pred in preds:
-        if not budget.ok(reserve_min=20): break
-        j = chat_generate(judge_m, judge_t, [
-            {"role": "system", "content": "Rate the model answer 1-5 for correctness/helpfulness vs the reference. Reply ONLY a number 1-5."},
-            {"role": "user", "content": f"Reference: {gold}\n\nModel answer: {pred}\n\nScore:"}], max_new=4, temperature=0.0)
-        m = re.search(r"[1-5]", j); scores.append(int(m.group(0)) if m else 3)
-    free(judge_m, judge_t)
-    avg = sum(scores) / len(scores) if scores else 0
-    log(f"evaluate: average quality {avg:.2f}/5 over {len(scores)} held-out examples")
-    return avg
+    def run(mid):
+        m, tk = load_4bit(mid); out = []
+        for t in tests:
+            msgs = [x for x in t["messages"] if x["role"] != "assistant"]
+            out.append((t["messages"][-1]["content"], msgs[-1]["content"], chat_generate(m, tk, msgs, max_new=400, temperature=0.2)))
+        free(m, tk); return out
+    log("evaluate: generating answers from the FINE-TUNED model…")
+    ft = run(model_dir)
+    base = None
+    if base_id and budget.ok(reserve_min=35):
+        log("evaluate: generating answers from the BASE model (to measure the lift)…")
+        base = run(base_id)
+    # binary Pass/Fail judge (Hamel method) with the teacher
+    jm, jt = load_4bit(teacher_id)
+    crit = "The answer correctly, completely and helpfully addresses the instruction"
+    def rate(preds):
+        p = n = 0
+        for gold, instr, pred in preds:
+            if not budget.ok(reserve_min=15): break
+            n += 1
+            if _judge_binary(jm, jt, instr, pred, crit, reference=gold): p += 1
+        return p, n
+    fp, fn = rate(ft)
+    bp = bn = 0
+    if base: bp, bn = rate(base)
+    free(jm, jt)
+    ftr = (fp / fn) if fn else 0.0
+    log(f"evaluate: FINE-TUNED pass rate = {fp}/{fn} = {ftr*100:.0f}%")
+    if base and bn:
+        br = bp / bn
+        log(f"evaluate: BASE model pass rate = {bp}/{bn} = {br*100:.0f}%  →  fine-tuning lift {(ftr-br)*100:+.0f} points")
+    return ftr
 
 # ══════════════════════════════════════════════════════════════════════════════
 # 5) EXPORT — GGUF via llama.cpp (so the O-AI app can load it)
@@ -380,36 +471,68 @@ def export_gguf(merged_dir, out_gguf, quant="Q4_K_M"):
 # ══════════════════════════════════════════════════════════════════════════════
 # Orchestration
 # ══════════════════════════════════════════════════════════════════════════════
+def _preflight(a):
+    """Fail-fast environment check so problems surface in seconds, not 3 hours in."""
+    log("preflight: checking environment…")
+    try:
+        torch = _lazy_torch()
+        if not torch.cuda.is_available():
+            log("preflight: ⚠ NO GPU DETECTED — enable the GPU accelerator, or training will be unusably slow.")
+        else:
+            pr = torch.cuda.get_device_properties(0); vram = pr.total_memory / 1e9
+            log(f"preflight: GPU {pr.name}, {vram:.0f} GB VRAM")
+            if any(s in a.base.lower() for s in ["14b", "32b"]) and vram < 19:
+                log("preflight: ⚠ big base on <19 GB VRAM may OOM — consider --base Qwen/Qwen2.5-Coder-7B-Instruct.")
+    except Exception as e:
+        log(f"preflight: torch check failed ({e})")
+    try:
+        import shutil; free_gb = shutil.disk_usage(".").free / 1e9
+        log(f"preflight: free disk {free_gb:.0f} GB")
+        if free_gb < 40: log("preflight: ⚠ low disk (<40 GB) — model downloads + checkpoints may not fit.")
+    except Exception: pass
+    log(f"preflight: plan → base={a.base}  teacher={a.teacher}  n={a.n}  epochs={a.epochs}  deadline={a.deadline_hours}h")
+
 def cmd_auto(a):
+    _preflight(a)
     budget = Budget(a.deadline_hours)
     data = a.dataset
     if not data:
-        found = discover(a.task)
-        # (For simplicity we always synthesize a fresh, task-specific set. Discovered
-        #  datasets are surfaced above so you can plug one in with --dataset if you prefer.)
+        discover(a.task)  # surfaces existing datasets; we then synthesize a fresh, task-specific one
         data = os.path.join(a.out, "dataset.jsonl"); os.makedirs(a.out, exist_ok=True)
         synthesize(a.task, a.n, data, a.teacher, budget, do_research=not a.no_research)
     test = data.replace(".jsonl", "") + ".test.jsonl"
     merged = train(data, a.base, a.out, a.epochs, a.lr, a.maxlen, budget)
-    try: evaluate(merged, test, a.teacher, budget)
+    try: evaluate(merged, test, a.teacher, budget, base_id=a.base)   # includes base-vs-fine-tuned lift
     except Exception as e: log(f"evaluate: skipped ({e})")
     gguf = os.path.join(a.out, "OAI.gguf")
+    final = None
     if not a.no_export:
-        try: export_gguf(merged, gguf, a.quant)
+        try: final = export_gguf(merged, gguf, a.quant)
         except Exception as e: log(f"export: failed ({e}) — the merged model in {merged} is still usable")
-    log("AUTO DONE. Remember to DOWNLOAD your model before the session ends.")
+    log("═" * 60)
+    log(f"AUTO DONE.  Model: {final or merged}")
+    log("⬇  DOWNLOAD it now — the session is temporary and everything here is lost when it ends.")
 
+PRESETS = {
+    "fast":     dict(base="Qwen/Qwen2.5-3B-Instruct",        teacher="Qwen/Qwen2.5-7B-Instruct",  n=800,  epochs=2.0, maxlen=1536),
+    "balanced": dict(base="Qwen/Qwen2.5-Coder-7B-Instruct",  teacher="Qwen/Qwen2.5-7B-Instruct",  n=1500, epochs=3.0, maxlen=2048),
+    "max":      dict(base="Qwen/Qwen2.5-Coder-14B-Instruct", teacher="Qwen/Qwen2.5-32B-Instruct", n=3500, epochs=3.0, maxlen=2048),
+}
 def main():
+    # preset resolves the DEFAULTS; any explicit flag still overrides them
+    _pre = argparse.ArgumentParser(add_help=False); _pre.add_argument("--preset", default="balanced")
+    D = PRESETS.get(_pre.parse_known_args()[0].preset, PRESETS["balanced"])
     p = argparse.ArgumentParser(description="O-AI Studio Trainer — the AI that builds AIs")
     sub = p.add_subparsers(dest="cmd", required=True)
     def common(sp):
-        sp.add_argument("--base", default="Qwen/Qwen2.5-Coder-7B-Instruct")
-        sp.add_argument("--teacher", default="Qwen/Qwen2.5-7B-Instruct")
+        sp.add_argument("--preset", default="balanced", choices=list(PRESETS), help="fast | balanced | max (sets sensible defaults)")
+        sp.add_argument("--base", default=D["base"])
+        sp.add_argument("--teacher", default=D["teacher"])
         sp.add_argument("--out", default="oai-model")
-        sp.add_argument("--n", type=int, default=1500)
-        sp.add_argument("--epochs", type=float, default=3.0)
+        sp.add_argument("--n", type=int, default=D["n"])
+        sp.add_argument("--epochs", type=float, default=D["epochs"])
         sp.add_argument("--lr", type=float, default=2e-4)
-        sp.add_argument("--maxlen", type=int, default=2048)
+        sp.add_argument("--maxlen", type=int, default=D["maxlen"])
         sp.add_argument("--quant", default="Q4_K_M")
         sp.add_argument("--deadline-hours", type=float, default=20.0, dest="deadline_hours")
         sp.add_argument("--no-research", action="store_true")
@@ -426,7 +549,7 @@ def main():
     elif a.cmd == "discover": discover(a.task)
     elif a.cmd == "synthesize": synthesize(a.task, a.n, a.data, a.teacher, Budget(a.deadline_hours), do_research=not a.no_research)
     elif a.cmd == "train": train(a.data, a.base, a.out, a.epochs, a.lr, a.maxlen, Budget(a.deadline_hours))
-    elif a.cmd == "evaluate": evaluate(a.model, a.test, a.teacher, Budget(a.deadline_hours))
+    elif a.cmd == "evaluate": evaluate(a.model, a.test, a.teacher, Budget(a.deadline_hours), base_id=a.base)
     elif a.cmd == "export": export_gguf(a.model, a.gguf, a.quant)
 
 if __name__ == "__main__":
