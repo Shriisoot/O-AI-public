@@ -5,9 +5,12 @@
 # One self-contained, single-GPU, SESSION-SAFE pipeline. Give it a task in plain
 # English and it will:
 #   1) DISCOVER an existing dataset on the Hugging Face Hub, and if none fits,
-#   2) SYNTHESIZE a real dataset itself — grounding on web research (optional) and
-#      generating labelled examples with a LOCAL teacher model, then a CRITIC pass
-#      filters out the bad ones (no API key, ever),
+#   2) SYNTHESIZE a real dataset itself — using DIMENSION-BASED tuple generation (derive
+#      axes of variation → build diverse cases → write one example per case in a separate
+#      step; Hamel Husain's method, via the generate-synthetic-data skill) so the data
+#      covers the failure space instead of repetitive happy-path examples. Grounds on web
+#      research (optional) with a LOCAL teacher model, then a CRITIC pass filters the bad
+#      ones (no API key, ever),
 #   3) TRAIN a model on it (4-bit QLoRA — fits a 20 GB GPU), checkpointing so a
 #      session cut-off never loses work, and EXPORTING early,
 #   4) EVALUATE the result on a held-out split,
@@ -164,6 +167,33 @@ def _parse_pairs(raw):
             except Exception: continue
     return pairs
 
+def _derive_dimensions(model, tok, task):
+    """Ask the teacher for 3 axes of variation (targeting likely failure cases). This is
+    what makes the data DIVERSE instead of repetitive happy-path examples — the core of
+    Hamel Husain's dimension-based method for good synthetic data."""
+    raw = chat_generate(model, tok, [
+        {"role": "system", "content": "You design evaluation/training data. Output ONLY JSON."},
+        {"role": "user", "content":
+            f'For training an AI on this task:\n"{task}"\n\n'
+            "Define exactly 3 DIMENSIONS of variation that make the data diverse and cover likely "
+            "FAILURE cases (e.g. difficulty, input type/format, user persona, edge cases, ambiguity). "
+            'Each dimension gets 3-5 concrete values. Return ONLY:\n'
+            '{"dimensions":[{"name":"...","values":["...","..."]},{"name":"...","values":[...]},{"name":"...","values":[...]}]}'}],
+        max_new=400, temperature=0.6)
+    dims = []
+    m = re.search(r"\{[\s\S]*\}", raw)
+    if m:
+        try:
+            for d in json.loads(m.group(0)).get("dimensions", []):
+                if d.get("name") and d.get("values"): dims.append({"name": str(d["name"]), "values": [str(v) for v in d["values"]][:5]})
+        except Exception: pass
+    if len(dims) < 2:  # robust fallback
+        dims = [{"name": "difficulty", "values": ["beginner", "intermediate", "advanced", "expert"]},
+                {"name": "style", "values": ["direct question", "real-world scenario", "step-by-step", "edge case / tricky input"]},
+                {"name": "form", "values": ["short", "detailed", "with an example", "ambiguous/underspecified"]}]
+    log("synthesize: dimensions → " + "; ".join(d["name"] + "(" + str(len(d["values"])) + ")" for d in dims))
+    return dims
+
 def synthesize(task, n, out_path, teacher_id, budget, do_research=True):
     log(f"synthesize: making ~{n} examples for: {task}")
     ground = web_research(task) if do_research else ""
@@ -171,28 +201,36 @@ def synthesize(task, n, out_path, teacher_id, budget, do_research=True):
     else: log("synthesize: no web grounding (offline or disabled) — using the teacher's own knowledge")
 
     model, tok = load_4bit(teacher_id)
-    sys_msg = ("You are a meticulous dataset creator. You produce high-quality, DIVERSE, factually-correct "
-               "instruction/response training examples for a specific task. Output ONLY a JSON array of objects "
-               'like {"instruction": "...", "response": "..."} — no prose, no markdown fences.')
-    seen, rows, batch = set(), [], 8
-    attempts, max_attempts = 0, max(20, (n // batch) * 3)
-    while len(rows) < n and attempts < max_attempts and budget.ok(reserve_min=90):
-        attempts += 1
-        style = random.choice(["beginner-level", "advanced/expert", "edge cases and tricky inputs",
-                               "real-world practical", "step-by-step reasoning", "short and direct"])
+    # ── Dimension-based tuple generation (diverse, failure-covering — not happy-path) ──
+    dims = _derive_dimensions(model, tok, task)
+    import itertools
+    combos = list(itertools.product(*[d["values"] for d in dims]))
+    random.shuffle(combos)
+    per_tuple = 2                                   # a couple of phrasings per distinct case
+    tuples = (combos * ((n // (max(1, len(combos)) * per_tuple)) + 2))[: (n // per_tuple) + 4]
+
+    sys_msg = ("You are a meticulous dataset creator. For a GIVEN case you write ONE realistic, "
+               "factually-correct instruction/response training example. Output ONLY a JSON array "
+               'of objects like {"instruction":"...","response":"..."} — no prose, no fences.')
+    seen, rows, i = set(), [], 0
+    for combo in tuples:
+        if len(rows) >= n or not budget.ok(reserve_min=90): break
+        i += 1
+        spec = "; ".join(f"{d['name']}={v}" for d, v in zip(dims, combo))
+        # Step 2 (separate prompt from dimension choice) → avoids repetitive phrasing.
         user = (f"TASK the trained AI must do:\n{task}\n\n"
-                + (f"Reference material (ground your examples in this, stay factual):\n{ground[:3000]}\n\n" if ground else "")
-                + f"Generate {batch} NEW, varied examples ({style}). Each 'response' must be genuinely correct and complete. "
-                  f"Return ONLY the JSON array.")
+                + (f"Reference material (ground in this, stay factual):\n{ground[:2500]}\n\n" if ground else "")
+                + f"Write {per_tuple} DIFFERENT examples for exactly this case:\n{spec}\n"
+                  f"Each 'response' must be genuinely correct and complete. Return ONLY the JSON array.")
         raw = chat_generate(model, tok, [{"role": "system", "content": sys_msg}, {"role": "user", "content": user}],
-                            max_new=1400, temperature=0.9)
+                            max_new=1200, temperature=0.85)
         for q, a in _parse_pairs(raw):
             key = q.lower()[:120]
             if key in seen or len(q) < 6 or len(a) < 4: continue
             seen.add(key); rows.append({"instruction": q, "response": a})
-        if attempts % 5 == 0: log(f"synthesize: {len(rows)}/{n} generated…  (time left {int(budget.left()//60)} min)")
+        if i % 10 == 0: log(f"synthesize: {len(rows)}/{n} generated across {i} cases…  (time left {int(budget.left()//60)} min)")
 
-    log(f"synthesize: generated {len(rows)} raw examples, running the CRITIC filter…")
+    log(f"synthesize: generated {len(rows)} raw examples over {i} distinct cases, running the CRITIC filter…")
     kept = _critic_filter(model, tok, task, rows, budget)
     free(model, tok)
 
