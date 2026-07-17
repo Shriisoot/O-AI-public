@@ -97,11 +97,23 @@ Presets set sensible model/size defaults (any flag still overrides them):
 
 **Cell 3 — DOWNLOAD your model the moment it's ready (don't wait!).**
 ```python
-import glob
-print(glob.glob('/kaggle/working/oai-model/*.gguf'))   # find the file
+import glob, os
+ggufs = sorted(glob.glob('/kaggle/working/oai-model/*.gguf'), key=os.path.getsize, reverse=True)
+for g in ggufs: print(f"{g}  ({os.path.getsize(g)/1e9:.2f} GB)")
+print("MODEL_CARD:", glob.glob('/kaggle/working/oai-model/MODEL_CARD.md'))
 ```
-Then download `OAI-Q4_K_M.gguf` (or `OAI.f16.gguf`) from the Files/Output panel.
-**The session is temporary — anything not downloaded is lost when it ends.**
+Download **`OAI-Q4_K_M.gguf`** (the small, recommended one) **and `MODEL_CARD.md`** from the
+Files/Output panel. On Colab you can force a download with:
+```python
+from google.colab import files; files.download(ggufs[0])   # Colab only; on Kaggle use the Output panel
+```
+**The session is temporary — anything not downloaded is lost when it ends. Pull the file the
+instant the log prints `AUTO DONE`.**
+
+> **If a cell crashed partway (train/export) — just re-run Cell 2 exactly as-is.** The script
+> now **reuses the dataset it already synthesized** (the expensive multi-hour part) and resumes
+> training from the last checkpoint, so a restart costs minutes, not hours. Only delete
+> `/kaggle/working/oai-model/dataset.jsonl` if you deliberately want a fresh dataset.
 
 ---
 

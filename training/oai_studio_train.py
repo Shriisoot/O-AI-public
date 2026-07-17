@@ -335,6 +335,55 @@ def _write_chat_jsonl(rows, path):
         for r in rows:
             f.write(json.dumps(r if "messages" in r else _to_messages(r), ensure_ascii=False) + "\n")
 
+def _count_lines(path):
+    """How many non-blank lines a JSONL has (0 if missing). Used to resume after a crash."""
+    if not path or not os.path.exists(path): return 0
+    try:
+        with open(path, encoding="utf-8") as f:
+            return sum(1 for ln in f if ln.strip())
+    except Exception:
+        return 0
+
+def _human_size(path):
+    try: return f"{os.path.getsize(path)/1e9:.2f} GB"
+    except Exception: return "?"
+
+def _write_model_card(out_dir, a, eval_result, final_path):
+    """Write a MODEL_CARD.md next to the model so the downloaded artifact is self-documenting —
+    what it is, how it was built, how it scored, and how to load it. Best-effort; never fatal."""
+    try:
+        lines = [f"# O-AI — trained model card", "",
+                 f"- **Built:** {time.strftime('%Y-%m-%d %H:%M')} (local to the training session)",
+                 f"- **Task:** {a.task}",
+                 f"- **Base model:** `{a.base}`",
+                 f"- **Teacher (data + judge):** `{a.teacher}`",
+                 f"- **Method:** 4-bit QLoRA (rank-32 rsLoRA) + NEFTune + completion-only loss + best-checkpoint",
+                 f"- **Data:** ~{a.n} synthesized + critic-filtered examples"
+                 + (f" + merged identity/persona seed (`{a.seed_file}`)" if getattr(a, 'seed_file', '') else ""),
+                 f"- **Epochs:** {a.epochs}   **Max seq len:** {a.maxlen}", ""]
+        if isinstance(eval_result, dict) and eval_result.get("n"):
+            ft = eval_result["finetuned_rate"] * 100
+            lines.append(f"## Evaluation (binary Pass/Fail judge, held-out split)")
+            lines.append(f"- **Fine-tuned pass rate:** {eval_result['finetuned_pass']}/{eval_result['n']} = **{ft:.0f}%**")
+            if eval_result.get("base_n"):
+                br = eval_result["base_rate"] * 100
+                lines.append(f"- **Base model pass rate:** {eval_result['base_pass']}/{eval_result['base_n']} = {br:.0f}%")
+                lines.append(f"- **Fine-tuning lift:** **{ft-br:+.0f} points**")
+            if ft < 40:
+                lines.append("")
+                lines.append("> ⚠ Low pass rate — the model may be undertrained or (if this was the "
+                             "experimental 32B offload run) corrupted. Prefer a run that scored higher.")
+            lines.append("")
+        lines += ["## How to load it in O-AI",
+                  "1. Copy the `.gguf` into the app's models folder (**Settings → Backup → \"Open Folder\"** → `oai-models/`).",
+                  "2. **Model Manager → select it → Load.** Chat — it runs fully offline.", ""]
+        if final_path: lines.append(f"_Model file: `{os.path.basename(final_path)}` ({_human_size(final_path)})_")
+        with open(os.path.join(out_dir, "MODEL_CARD.md"), "w", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\n")
+        log(f"card: wrote MODEL_CARD.md → {out_dir} (download it with the model)")
+    except Exception as e:
+        log(f"card: skipped ({e})")
+
 # ══════════════════════════════════════════════════════════════════════════════
 # 3) TRAIN — QLoRA, session-safe (checkpoints + early export)
 # ══════════════════════════════════════════════════════════════════════════════
@@ -471,11 +520,12 @@ def evaluate(model_dir, test_path, teacher_id, budget, base_id=None, limit=25):
     if base: bp, bn = rate(base)
     free(jm, jt)
     ftr = (fp / fn) if fn else 0.0
+    br = (bp / bn) if bn else 0.0
     log(f"evaluate: FINE-TUNED pass rate = {fp}/{fn} = {ftr*100:.0f}%")
     if base and bn:
-        br = bp / bn
         log(f"evaluate: BASE model pass rate = {bp}/{bn} = {br*100:.0f}%  →  fine-tuning lift {(ftr-br)*100:+.0f} points")
-    return ftr
+    return {"finetuned_pass": fp, "n": fn, "finetuned_rate": ftr,
+            "base_pass": bp, "base_n": bn, "base_rate": br}
 
 # ══════════════════════════════════════════════════════════════════════════════
 # 5) EXPORT — GGUF via llama.cpp (so the O-AI app can load it)
@@ -498,7 +548,15 @@ def export_gguf(merged_dir, out_gguf, quant="Q4_K_M"):
     if qbin and os.path.exists(f16):
         subprocess.run([qbin, f16, out_gguf, quant], check=False)
     final = out_gguf if os.path.exists(out_gguf) else (f16 if os.path.exists(f16) else None)
-    log(f"export: ✅ GGUF ready → {final}  (download this and drop it in the O-AI app's oai-models/ folder)")
+    if final:
+        sz = os.path.getsize(final)
+        if sz < 100 * 1024 * 1024:   # a real quantized LLM is always > ~1 GB; <100 MB = something broke
+            log(f"export: ⚠ {final} is only {_human_size(final)} — that's suspiciously small; the convert step "
+                f"likely failed. Check the log above; the merged HF model in {merged_dir} is still usable.")
+        else:
+            log(f"export: ✅ GGUF ready → {final} ({_human_size(final)})  (download this → O-AI app's oai-models/ folder)")
+    else:
+        log(f"export: ⚠ no GGUF produced — the merged HF model in {merged_dir} is still usable; retry export later.")
     return final
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -530,21 +588,34 @@ def cmd_auto(a):
     budget = Budget(a.deadline_hours)
     data = a.dataset
     if not data:
-        discover(a.task)  # surfaces existing datasets; we then synthesize a fresh, task-specific one
         data = os.path.join(a.out, "dataset.jsonl"); os.makedirs(a.out, exist_ok=True)
-        synthesize(a.task, a.n, data, a.teacher, budget, do_research=not a.no_research, seed_path=a.seed_file or None)
+        # CRASH-RESUME: synthesis is the expensive part (hours). If a previous run already
+        # produced the dataset here, REUSE it instead of regenerating — so re-running `auto`
+        # after a train/export crash costs minutes, not hours. Delete the file to force fresh.
+        have = _count_lines(data)
+        if have >= max(50, a.n // 4):
+            log(f"auto: reusing existing dataset ({have} rows) at {data} — skipping synthesis. "
+                f"(delete it to force a fresh one.)")
+        else:
+            discover(a.task)  # surfaces existing datasets; we then synthesize a fresh, task-specific one
+            synthesize(a.task, a.n, data, a.teacher, budget, do_research=not a.no_research, seed_path=a.seed_file or None)
     test = data.replace(".jsonl", "") + ".test.jsonl"
     merged = train(data, a.base, a.out, a.epochs, a.lr, a.maxlen, budget, batch=a.batch, gpu_mem_gib=a.gpu_mem_gib)
-    try: evaluate(merged, test, a.teacher, budget, base_id=a.base)   # includes base-vs-fine-tuned lift
+    eval_result = None
+    try: eval_result = evaluate(merged, test, a.teacher, budget, base_id=a.base)   # base-vs-fine-tuned lift
     except Exception as e: log(f"evaluate: skipped ({e})")
     gguf = os.path.join(a.out, "OAI.gguf")
     final = None
     if not a.no_export:
         try: final = export_gguf(merged, gguf, a.quant)
         except Exception as e: log(f"export: failed ({e}) — the merged model in {merged} is still usable")
+    _write_model_card(a.out, a, eval_result, final)   # self-documenting artifact, downloaded with the model
     log("═" * 60)
-    log(f"AUTO DONE.  Model: {final or merged}")
-    log("⬇  DOWNLOAD it now — the session is temporary and everything here is lost when it ends.")
+    log(f"AUTO DONE.  Model: {final or merged}" + (f"  ({_human_size(final)})" if final else ""))
+    if isinstance(eval_result, dict) and eval_result.get("n"):
+        log(f"AUTO DONE.  Quality: {eval_result['finetuned_pass']}/{eval_result['n']} "
+            f"= {eval_result['finetuned_rate']*100:.0f}% pass rate on held-out eval.")
+    log("⬇  DOWNLOAD now: the .gguf AND MODEL_CARD.md — the session is temporary; anything left here is lost.")
 
 PRESETS = {
     "fast":     dict(base="Qwen/Qwen2.5-3B-Instruct",         teacher="Qwen/Qwen2.5-7B-Instruct",  n=800,  epochs=2.0, maxlen=1536, batch=2, gpu_mem_gib=None),
