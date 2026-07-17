@@ -1407,6 +1407,31 @@ button, .ni, .ibtn, .sbtn, .btn, .pi, .tb-dot,
           <div class="sgroup-title">Computer Control (off by default)</div>
           <div class="srow"><div class="sinfo"><div class="sname">Allow O-AI to control my mouse &amp; keyboard</div><div class="sdesc">Lets O-AI actually move the cursor, click, type and press keys to do tasks on your PC (not just run commands). Only works while this is on — turn it off anytime to instantly revoke.</div></div><div class="tog" id="tog-consent-pccontrol"></div></div>
         </div>
+        <div class="sgroup">
+          <div class="sgroup-title">Network</div>
+          <div class="srow"><div class="sinfo"><div class="sname">Allow O-AI to access the internet</div><div class="sdesc">Master switch for ALL of O-AI's web access — research, reading websites, competitor analysis, Search Console, and cloud AI keys. Turn it off for a fully offline, private session (your local model still works).</div></div><div class="tog" id="tog-network"></div></div>
+        </div>
+        <div class="sgroup">
+          <div class="sgroup-title">Google Search Console (optional)</div>
+          <div class="sdesc" style="margin-bottom:8px">Connect your Search Console so O-AI can report your site's real clicks, impressions and top queries. Read-only — O-AI can never change your account.
+            <a href="#" id="gsc-help-toggle" style="color:var(--accent)">Setup steps ▾</a></div>
+          <div id="gsc-help" style="display:none;font-size:12px;color:var(--muted);background:var(--s2);border:1px solid var(--border);border-radius:6px;padding:10px;margin-bottom:8px;line-height:1.5">
+            1. <b>console.cloud.google.com</b> → create/select a project.<br>
+            2. APIs &amp; Services → Library → enable <b>Google Search Console API</b>.<br>
+            3. OAuth consent screen → External → add your own Google email as a <b>Test user</b>.<br>
+            4. Credentials → Create credentials → <b>OAuth client ID</b> → type <b>Desktop app</b>.<br>
+            5. Copy the <b>Client ID</b> and <b>Client secret</b> below, Save, then Connect.
+          </div>
+          <div class="srow"><div class="sinfo"><div class="sname">Client ID</div></div><input type="text" id="gsc-client-id" placeholder="xxxxx.apps.googleusercontent.com" style="flex:1;min-width:0;background:var(--s2);border:1px solid var(--border);border-radius:5px;color:var(--fg);padding:6px 8px;font-size:12px"/></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Client secret</div></div><input type="password" id="gsc-client-secret" placeholder="paste secret (stored encrypted)" style="flex:1;min-width:0;background:var(--s2);border:1px solid var(--border);border-radius:5px;color:var(--fg);padding:6px 8px;font-size:12px"/></div>
+          <div class="srow" style="gap:8px">
+            <button class="btn" id="gsc-save">Save credentials</button>
+            <button class="btn" id="gsc-connect">Connect Google account</button>
+            <span id="gsc-status" style="font-size:12px;color:var(--muted);align-self:center"></span>
+          </div>
+          <div class="srow" id="gsc-site-row" style="display:none"><div class="sinfo"><div class="sname">Your property</div></div><select class="sselect" id="gsc-site"></select></div>
+          <div id="gsc-report" style="display:none;font-size:12px;background:var(--s2);border:1px solid var(--border);border-radius:6px;padding:10px;margin-top:6px;white-space:pre-wrap;line-height:1.5"></div>
+        </div>
       </div>
       <div class="spane" id="st-appear">
         <div class="sgroup">
@@ -3735,6 +3760,19 @@ async function runSelfTest(){
   $('st-run').disabled=false; $('st-stop').style.display='none';
 }
 
+// Format a Search Console summary into a readable block (shared by Settings + chat).
+function _fmtGsc(sm,site){
+  if(!sm||!sm.totals)return 'No data.';
+  var t=sm.totals,r=sm.range||{};
+  var out='📊 Search Console — '+(site||'')+'\n'+(r.startDate||'')+' → '+(r.endDate||'')+'\n\n'+
+    'Clicks: '+t.clicks+'   Impressions: '+t.impressions+'\nCTR: '+t.ctr+'%   Avg position: '+t.position+'\n';
+  if(sm.topQueries&&sm.topQueries.length){
+    out+='\nTop queries:\n';
+    sm.topQueries.slice(0,8).forEach(function(q,i){out+=(i+1)+'. "'+q.query+'" — '+q.clicks+' clicks, '+q.impressions+' impr, pos '+q.position+'\n';});
+  }
+  return out;
+}
+
 // ── Settings ────────────────────────────────────────────────────────
 function initSettings(){
   document.querySelectorAll('.stab[data-pane]').forEach(t=>t.addEventListener('click',()=>{document.querySelectorAll('.stab').forEach(s=>s.classList.remove('act'));document.querySelectorAll('.spane').forEach(s=>s.classList.remove('act'));t.classList.add('act');const p=$(t.dataset.pane);if(p)p.classList.add('act');}));
@@ -3750,6 +3788,22 @@ function initSettings(){
   (function(){var cm=$('tog-companion');if(!cm)return;cm.classList.toggle('on',DATA.companionMode===true);cm.addEventListener('click',async function(){cm.classList.toggle('on');DATA.companionMode=cm.classList.contains('on');if(DATA.companionMode){try{noteUserActivity();}catch(_){}notify('Companion mode on — I\'ll check in when you\'re quiet (voice output must be on).');}if(OAI)try{await OAI.writeStore(DATA);}catch{}});})();
   // UI density / zoom
   (function(){var ds=$('ui-density');if(!ds)return;var zmap={compact:0.9,normal:1,comfortable:1.08};var d=DATA.uiDensity||'normal';ds.value=d;try{document.body.style.zoom=zmap[d]||1;}catch(_){}ds.addEventListener('change',async function(){DATA.uiDensity=ds.value;try{document.body.style.zoom=zmap[ds.value]||1;}catch(_){}if(OAI)try{await OAI.writeStore(DATA);}catch{}});})();
+  // Network access master switch — wired to the REAL gate in main (fetchUrl reads the same store).
+  (function(){var nt=$('tog-network');if(!nt)return;
+    (async function(){try{var st=await OAI.networkStatus();nt.classList.toggle('on',!!(st&&st.allowed));}catch(_){nt.classList.toggle('on',!(DATA.consent&&DATA.consent.networkAccess===false));}})();
+    nt.addEventListener('click',async function(){var want=!nt.classList.contains('on');try{var r=await OAI.networkSet(want);var on=!!(r&&r.allowed);nt.classList.toggle('on',on);DATA.consent=DATA.consent||{};DATA.consent.networkAccess=on;notify(on?'Internet access ON — web features enabled.':'Internet access OFF — O-AI is now fully offline.',on?'var(--green)':'var(--gold)');}catch(e){notify('Could not change network access: '+e.message,'var(--red-c)');}});
+  })();
+  // Google Search Console setup + connect + report
+  (function(){
+    var help=$('gsc-help-toggle'); if(help)help.addEventListener('click',function(e){e.preventDefault();var h=$('gsc-help');if(h)h.style.display=h.style.display==='none'?'block':'none';});
+    function gscStatus(msg,col){var s=$('gsc-status');if(s){s.textContent=msg||'';s.style.color=col||'var(--muted)';}}
+    async function refreshGsc(){try{var c=await OAI.gscConfigGet();if(!c||!c.ok)return;var idEl=$('gsc-client-id');if(idEl&&c.hasClientId&&!idEl.value)idEl.placeholder='(saved) xxxxx.apps.googleusercontent.com';var secEl=$('gsc-client-secret');if(secEl&&c.hasSecret)secEl.placeholder='(saved — leave blank to keep)';gscStatus(c.connected?'Connected ✓':(c.hasClientId&&c.hasSecret?'Credentials saved — click Connect.':'Not configured yet.'),c.connected?'var(--green)':'var(--muted)');if(c.connected)loadSites();}catch(_){}}
+    async function loadSites(){try{var r=await OAI.gscSites();if(!r||!r.ok){gscStatus('Connect issue: '+((r&&r.error)||'failed'),'var(--gold)');return;}var sel=$('gsc-site'),row=$('gsc-site-row');if(!sel)return;sel.innerHTML='';(r.sites||[]).forEach(function(s){var o=document.createElement('option');o.value=s.siteUrl;o.textContent=s.siteUrl;sel.appendChild(o);});if(row)row.style.display=(r.sites&&r.sites.length)?'flex':'none';if(r.sites&&r.sites.length){sel.onchange=runReport;runReport();}}catch(e){gscStatus('Could not list sites: '+e.message,'var(--gold)');}}
+    async function runReport(){var sel=$('gsc-site'),rep=$('gsc-report');if(!sel||!sel.value)return;gscStatus('Loading '+sel.value+' …');try{var r=await OAI.gscQuery({siteUrl:sel.value,range:'month'});if(!r||!r.ok){gscStatus('Report failed: '+((r&&r.error)||'error'),'var(--red-c)');return;}gscStatus('Connected ✓','var(--green)');if(rep){rep.style.display='block';rep.textContent=_fmtGsc(r.summary,sel.value);}}catch(e){gscStatus('Report failed: '+e.message,'var(--red-c)');}}
+    var save=$('gsc-save');if(save)save.addEventListener('click',async function(){var id=($('gsc-client-id')||{}).value||'';var sec=($('gsc-client-secret')||{}).value||'';try{var r=await OAI.gscConfigSet({clientId:id,clientSecret:sec});if(r&&r.ok){var se=$('gsc-client-secret');if(se)se.value='';notify('Search Console credentials saved.','var(--green)');refreshGsc();}else notify('Save failed: '+((r&&r.error)||''),'var(--red-c)');}catch(e){notify('Save failed: '+e.message,'var(--red-c)');}});
+    var conn=$('gsc-connect');if(conn)conn.addEventListener('click',async function(){gscStatus('Opening Google sign-in…');try{var r=await OAI.gscAuthStart();if(r&&r.ok){notify('Google Search Console connected ✓','var(--green)');gscStatus('Connected ✓','var(--green)');loadSites();}else{gscStatus('Not connected: '+((r&&r.error)||''),'var(--gold)');notify('Connect failed: '+((r&&r.error)||''),'var(--red-c)');}}catch(e){gscStatus('Connect failed: '+e.message,'var(--red-c)');}});
+    refreshGsc();
+  })();
   const tmap={'tog-gpu':'gpuEnabled','tog-bg':'backgroundMode','tog-speak':'autoSpeak','tog-enc':'encryptData','tog-upd':'autoUpdate','tog-learn':'learnFromUsage'};
   Object.entries(tmap).forEach(([id,key])=>{const el=$(id);if(!el)return;if(DATA[key]!==false)el.classList.add('on');else el.classList.remove('on');el.addEventListener('click',async()=>{el.classList.toggle('on');DATA[key]=el.classList.contains('on');if(OAI)try{await OAI.writeStore(DATA);}catch{};});});
   // Continual-learning summary + "View / clear" → jumps to the Memory view
@@ -6382,6 +6436,63 @@ async function runAgentTask(){
       } else {
         agentLog('Couldn\'t read that site — it may block automated access. Try opening it instead.','warn');
       }
+      agentRunning=false; agentProgress(0,''); if(OAI)try{OAI.setTrayStatus('idle');}catch{} return;
+    }
+
+    // Shared: render a final answer bubble into the agent log (used by the fast-paths below).
+    function _fpBubble(label,text,accent){
+      var box=document.getElementById('agent-log'); if(!box)return;
+      var w=document.createElement('div'); w.style.cssText='background:var(--s2);border:1px solid var(--border2);border-radius:10px;padding:10px 13px;margin:6px 0;font-size:12px;line-height:1.7;color:var(--text);';
+      var l=document.createElement('div'); l.style.cssText='font-size:10px;font-weight:700;color:'+(accent||'var(--bright)')+';margin-bottom:5px;'; l.textContent=label;
+      var b=document.createElement('div'); b.style.whiteSpace='pre-wrap'; b.textContent=text; w.appendChild(l); w.appendChild(b);
+      box.appendChild(w); box.scrollTop=box.scrollHeight;
+    }
+
+    // ── Search Console analytics fast-path ────────────────────────
+    // "my search console analytics this month", "how's my search traffic", "clicks and impressions".
+    var _gscFp=/\b(?:search console|search analytics|search traffic|website analytics|site analytics|my (?:seo|search)\s+(?:analytics|stats|data|traffic|performance|numbers)|clicks and impressions|impressions and clicks)\b/i.test(task);
+    if(_gscFp){
+      var _gscRange=/\b(?:last\s*28|past\s*(?:month|28|four weeks))\b/i.test(task)?'last28':'month';
+      agentLog('Fetching Search Console analytics…','step'); agentProgress(30,'Querying Google…');
+      try{
+        var _gr=await OAI.gscQuery({range:_gscRange});
+        if(_gr&&_gr.ok){
+          var _gt=_fmtGsc(_gr.summary,_gr.site);
+          _fpBubble('Search Console',_gt,'var(--green)');
+          agentProgress(100,'Done!'); agentLog('Pulled analytics for '+_gr.site,'ok');
+          if(typeof voiceOn!=='undefined'&&voiceOn&&typeof speak==='function'){try{var _s=_gr.summary.totals;speak('This month your site got '+_s.clicks+' clicks from '+_s.impressions+' impressions, with an average position of '+_s.position+'.');}catch(_){}}
+        } else {
+          var _ge=(_gr&&_gr.error)||'unknown error';
+          if(/isn't configured|not configured/i.test(_ge)) _fpBubble('Search Console','Not set up yet. Go to Settings → Privacy → Google Search Console, add your Google OAuth Client ID + Secret, and click Connect. (Setup steps are in that panel.)','var(--gold)');
+          else if(/isn't connected|not connected/i.test(_ge)) _fpBubble('Search Console','Almost there — your credentials are saved but not connected. Open Settings → Privacy → Google Search Console and click "Connect Google account".','var(--gold)');
+          else if(/network access is off/i.test(_ge)) _fpBubble('Search Console','Internet access is off. Turn on "Allow O-AI to access the internet" in Settings → Privacy first.','var(--gold)');
+          else _fpBubble('Search Console','Couldn\'t fetch it: '+_ge,'var(--gold)');
+          agentLog('Search Console: '+_ge,'warn');
+        }
+      }catch(e){ _fpBubble('Search Console','Error: '+e.message,'var(--gold)'); }
+      agentRunning=false; agentProgress(0,''); if(OAI)try{OAI.setTrayStatus('idle');}catch{} return;
+    }
+
+    // ── Website-kind fast-path — "is X a portfolio or a product site?" ──
+    var _clsUrl=(task.match(/(?:https?:\/\/)?(?:www\.)?([a-z0-9][a-z0-9-]{1,}\.(?:com|net|org|io|dev|me|co|ai|in|app|xyz|tech|site|online|info|biz)(?:\/[^\s]*)?)/i)||[])[1]||'';
+    var _clsKind=/\b(?:portfolio|product|saas|e-?commerce|online store|company|corporate|blog|documentation|docs)\b/i.test(task);
+    var _clsAsk=/\b(?:portfolio or|product or|what kind of|what type of|is it a|is (?:this|that|his|her|their|the)\b.*\b(?:site|website|page)|classify|kind of (?:site|website)|type of (?:site|website))\b/i.test(task);
+    if(_clsUrl && _clsKind && _clsAsk && !_wiIsWebsiteTask){
+      agentLog('Analysing website: '+_clsUrl,'step'); agentProgress(30,'Reading the site…');
+      try{
+        var _cr=await OAI.analyzeWebsite({url:_clsUrl});
+        if(_cr&&_cr.ok){
+          var _ct='This looks like '+_cr.verdict+' ('+_cr.confidence+'% of the signals point that way).';
+          if(_cr.evidence&&_cr.evidence.length) _ct+='\n\nSignals I found: '+_cr.evidence.join(', ')+'.';
+          if(_cr.title) _ct='"'+_cr.title+'"\n'+_ct;
+          _fpBubble('Website analysis — '+_cr.url,_ct,'var(--green)');
+          agentProgress(100,'Done!'); agentLog('Classified '+_cr.url+' → '+_cr.kind,'ok');
+          if(typeof voiceOn!=='undefined'&&voiceOn&&typeof speak==='function'){try{speak(_cr.url+' looks like '+_cr.verdict+'.');}catch(_){}}
+        } else {
+          _fpBubble('Website analysis','Couldn\'t read '+_clsUrl+' — '+((_cr&&_cr.error)||'it may block automated access')+'.','var(--gold)');
+          agentLog('analyze-website: '+((_cr&&_cr.error)||'failed'),'warn');
+        }
+      }catch(e){ _fpBubble('Website analysis','Error: '+e.message,'var(--gold)'); }
       agentRunning=false; agentProgress(0,''); if(OAI)try{OAI.setTrayStatus('idle');}catch{} return;
     }
 

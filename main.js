@@ -77,6 +77,7 @@ const { RiskClassifier } = require('./core/governance/risk');
 const { PolicyEngine } = require('./core/governance/policy-engine');
 const { ApprovalWorkflow } = require('./core/governance/approvals');
 const { ConsentManager } = require('./core/governance/consent');
+const searchConsole = require('./core/integrations/searchconsole');
 const { IncidentManager } = require('./core/governance/incidents');
 const { ComplianceReporter } = require('./core/governance/compliance');
 const { GovernanceMonitor, promptInjectionRule, exfiltrationRule, repeatedDenialRule } = require('./core/governance/monitor');
@@ -378,9 +379,21 @@ function getTracker() {
   return activityTracker;
 }
 
+// ── Network access gate ───────────────────────────────────────────
+// A single master switch for ALL outbound web access. Default ON (undefined = allowed)
+// so existing installs keep working; the user can flip it OFF in Settings → Privacy for a
+// fully-offline/private mode. fetchUrl is the chokepoint every web tool funnels through,
+// so gating here covers web research, read-website, search-and-click, competitor analysis, etc.
+function _networkAllowed() {
+  try { const s = readStore() || {}; return !(s.consent && s.consent.networkAccess === false); }
+  catch (_) { return true; }
+}
+const NETWORK_OFF_ERR = 'Network access is off. Turn on "Allow O-AI to access the internet" in Settings → Privacy to let O-AI use the web.';
+
 // ── Web fetch ─────────────────────────────────────────────────────
 function fetchUrl(url, maxBytes = 300000, timeoutMs = 20000, _redirs = 0) {
   return new Promise((resolve, reject) => {
+    if (!_networkAllowed()) { reject(new Error(NETWORK_OFF_ERR)); return; }
     let proto;
     try { proto = url.startsWith('https') ? https : http; } catch { return reject(new Error('Bad URL')); }
     const req = proto.get(url, {
@@ -2674,6 +2687,57 @@ ipcMain.handle('fetch-url', async(_,{url,maxBytes}) => {
   catch(e) { return { ok:false, error:e.message }; }
 });
 
+// ── Website classifier: portfolio vs product vs blog vs docs vs corporate ──
+// Fetches a site and scores signal words in the raw HTML to decide what KIND of site it is.
+// Pure heuristics (no LLM needed) so it's fast and works offline-of-model; returns the
+// evidence so the answer is explainable, not a black-box guess.
+function _normalizeSiteUrl(u) {
+  u = String(u || '').trim();
+  if (!u) return '';
+  if (!/^https?:\/\//i.test(u)) u = 'https://' + u.replace(/^\/+/, '');
+  return u;
+}
+const SITE_SIGNALS = {
+  product:   ['pricing','sign up','signup','start free','free trial','get started','add to cart','buy now',
+              'subscribe','book a demo','request a demo','/month','per month','checkout','our product','features',
+              'plans','start now','create account','log in','login','app store','download the app'],
+  portfolio: ['portfolio','my work','my projects','about me','resume','curriculum vitae',' cv ','hire me',
+              'get in touch','selected work','case study','case studies','personal site','i design','i build',
+              "i'm a",'freelance','my skills','things i','recent work'],
+  blog:      ['blog','latest posts','read more','archive','articles','written by','minute read','tags','newsletter'],
+  docs:      ['documentation','api reference','getting started','developer docs','sdk','installation','quickstart'],
+  corporate: ['our team','careers','about us','contact us','our mission','enterprise','solutions','trusted by',
+              'customers','testimonials','headquarters','investors','press'],
+};
+async function classifyWebsite(url) {
+  const u = _normalizeSiteUrl(url);
+  if (!u) return { ok:false, error:'No URL provided' };
+  let html;
+  try { html = await fetchUrl(u, 250000, 15000); }
+  catch (e) { return { ok:false, error: e.message, url:u }; }
+  const text = extractText(html);
+  const hay = (html + ' ' + text).toLowerCase();
+  const scores = {}; const hits = {};
+  for (const [kind, words] of Object.entries(SITE_SIGNALS)) {
+    hits[kind] = words.filter(w => hay.includes(w));
+    scores[kind] = hits[kind].length;
+  }
+  const ranked = Object.entries(scores).sort((a,b) => b[1]-a[1]);
+  const [topKind, topScore] = ranked[0];
+  const total = ranked.reduce((s,[,v]) => s+v, 0) || 1;
+  const confidence = Math.round((topScore/total)*100);
+  // title (best-effort)
+  const tm = html.match(/<title[^>]*>([^<]{1,140})<\/title>/i);
+  const title = tm ? tm[1].trim() : u;
+  const labels = { product:'a product / SaaS website', portfolio:'a personal portfolio site',
+                   blog:'a blog / content site', docs:'a documentation site', corporate:'a company / corporate website' };
+  const verdict = topScore === 0 ? 'unclear (not enough signals)' : labels[topKind];
+  const evidence = hits[topKind].slice(0, 6);
+  return { ok:true, url:u, title, verdict, kind: topScore?topKind:'unknown', confidence,
+           scores, evidence, textPreview: text.slice(0, 600) };
+}
+ipcMain.handle('analyze-website', async (_, { url }) => classifyWebsite(url));
+
 // Search-and-click: search for query, find best matching result, open in Chrome (incognito optional)
 // Runs entirely in main process — no HTML serialization over IPC, no renderer parsing.
 ipcMain.handle('search-and-click', async(_, { query='', target='', incognito=true }) => {
@@ -2751,6 +2815,7 @@ ipcMain.handle('search-and-click', async(_, { query='', target='', incognito=tru
 // Supports: claude, openai, gemini, grok
 function aiPostJson(hostname, path_, headers, body) {
   return new Promise((resolve, reject) => {
+    if (!_networkAllowed()) { reject(new Error(NETWORK_OFF_ERR)); return; }
     const bodyStr = JSON.stringify(body);
     const req = https.request({
       hostname, path: path_, method: 'POST',
@@ -2772,6 +2837,7 @@ function aiPostJson(hostname, path_, headers, body) {
 }
 function aiGetJson(hostname, path_, headers) {
   return new Promise((resolve, reject) => {
+    if (!_networkAllowed()) { reject(new Error(NETWORK_OFF_ERR)); return; }
     const req = https.request({
       hostname, path: path_, method: 'GET',
       headers: { 'Content-Type':'application/json', ...headers }
@@ -3922,6 +3988,119 @@ ipcMain.handle('bridge-status', () => ({ ok: true, running: !!oaiBridge, port: 7
 // plus a way to set it directly so the admin self-test can enable control in one click.
 ipcMain.handle('pc-control-status', () => ({ ok: true, allowed: _pcControlAllowed() }));
 ipcMain.handle('pc-control-set', (_, { on }) => { try { const s = readStore() || {}; s.consent = s.consent || {}; s.consent.pcControl = !!on; writeStore(s); flushStoreSync(); return { ok: true, allowed: _pcControlAllowed() }; } catch (e) { return { ok: false, error: e.message }; } });
+// Master network switch — the same store the fetchUrl gate reads. Default ON.
+ipcMain.handle('network-status', () => ({ ok: true, allowed: _networkAllowed() }));
+ipcMain.handle('network-set', (_, { on }) => { try { const s = readStore() || {}; s.consent = s.consent || {}; s.consent.networkAccess = !!on; writeStore(s); flushStoreSync(); return { ok: true, allowed: _networkAllowed() }; } catch (e) { return { ok: false, error: e.message }; } });
+
+// ── Google Search Console integration ──────────────────────────────
+// Secrets (client secret, refresh token) are encrypted at rest via safeStorage when
+// available, and never sent to the renderer. gsc-config-get returns only booleans.
+function _gscEnc(str) {
+  try { if (str && safeStorage && safeStorage.isEncryptionAvailable()) return 'enc:' + safeStorage.encryptString(String(str)).toString('base64'); } catch (_) {}
+  return str ? 'raw:' + String(str) : '';
+}
+function _gscDec(v) {
+  if (!v) return '';
+  try {
+    if (v.startsWith('enc:') && safeStorage && safeStorage.isEncryptionAvailable()) return safeStorage.decryptString(Buffer.from(v.slice(4), 'base64'));
+    if (v.startsWith('raw:')) return v.slice(4);
+  } catch (_) {}
+  return '';
+}
+function _gscCfg() { const s = readStore() || {}; return (s.integrations && s.integrations.gsc) || {}; }
+function _gscSaveCfg(patch) {
+  const s = readStore() || {}; s.integrations = s.integrations || {};
+  s.integrations.gsc = Object.assign({}, s.integrations.gsc || {}, patch);
+  writeStore(s); flushStoreSync(); return s.integrations.gsc;
+}
+async function _gscAccessToken() {
+  const c = _gscCfg();
+  const clientId = c.clientId, clientSecret = _gscDec(c.clientSecretEnc), refresh = _gscDec(c.refreshTokenEnc);
+  if (!clientId || !clientSecret) throw new Error('Search Console isn\'t configured — add your Google OAuth Client ID + Secret in Settings → Integrations.');
+  if (!refresh) throw new Error('Search Console isn\'t connected yet — click "Connect Google account" in Settings → Integrations.');
+  return searchConsole.refreshAccessToken(clientId, clientSecret, refresh);
+}
+
+ipcMain.handle('gsc-config-set', (_, { clientId, clientSecret }) => {
+  try {
+    const patch = {};
+    if (typeof clientId === 'string') patch.clientId = clientId.trim();
+    if (typeof clientSecret === 'string' && clientSecret.trim()) patch.clientSecretEnc = _gscEnc(clientSecret.trim());
+    _gscSaveCfg(patch);
+    return { ok: true };
+  } catch (e) { return { ok: false, error: e.message }; }
+});
+ipcMain.handle('gsc-config-get', () => {
+  const c = _gscCfg();
+  return { ok: true, hasClientId: !!c.clientId, hasSecret: !!c.clientSecretEnc, connected: !!c.refreshTokenEnc, siteUrl: c.siteUrl || '' };
+});
+// Interactive OAuth: loopback redirect + a consent BrowserWindow. Read-only scope.
+ipcMain.handle('gsc-auth-start', async () => {
+  if (!_networkAllowed()) return { ok: false, error: NETWORK_OFF_ERR };
+  const c = _gscCfg();
+  const clientId = c.clientId, clientSecret = _gscDec(c.clientSecretEnc);
+  if (!clientId || !clientSecret) return { ok: false, error: 'Add your Google OAuth Client ID + Secret first (Settings → Integrations).' };
+  return new Promise(resolve => {
+    let done = false, authWin = null;
+    const server = http.createServer(async (req, res) => {
+      try {
+        const u = new URL(req.url, 'http://127.0.0.1');
+        if (!u.searchParams.has('code') && !u.searchParams.has('error')) { res.writeHead(204); res.end(); return; }
+        const err = u.searchParams.get('error');
+        const code = u.searchParams.get('code');
+        res.writeHead(200, { 'Content-Type': 'text/html' });
+        res.end('<html><body style="font-family:system-ui;text-align:center;padding:60px"><h2>' +
+                (err ? 'Authorization cancelled' : 'O-AI is now connected ✓') + '</h2><p>You can close this tab and return to O-AI.</p></body></html>');
+        const port = server.address().port;
+        const redirectUri = 'http://127.0.0.1:' + port;
+        try { if (authWin && !authWin.isDestroyed()) authWin.close(); } catch (_) {}
+        if (done) return; done = true;
+        server.close();
+        if (err || !code) { resolve({ ok: false, error: 'Authorization was cancelled or denied.' }); return; }
+        try {
+          const tok = await searchConsole.exchangeCode(clientId, clientSecret, code, redirectUri);
+          const patch = {};
+          if (tok.refresh_token) patch.refreshTokenEnc = _gscEnc(tok.refresh_token);
+          _gscSaveCfg(patch);
+          resolve({ ok: true, connected: true });
+        } catch (e) { resolve({ ok: false, error: e.message }); }
+      } catch (e) { try { res.writeHead(500); res.end(); } catch (_) {} if (!done) { done = true; try { server.close(); } catch (_) {} resolve({ ok: false, error: e.message }); } }
+    });
+    server.on('error', e => { if (!done) { done = true; resolve({ ok: false, error: 'Could not start local auth server: ' + e.message }); } });
+    server.listen(0, '127.0.0.1', () => {
+      const port = server.address().port;
+      const redirectUri = 'http://127.0.0.1:' + port;
+      const authUrl = searchConsole.buildAuthUrl(clientId, redirectUri);
+      authWin = new BrowserWindow({ width: 520, height: 680, title: 'Connect Google Search Console', autoHideMenuBar: true, webPreferences: { nodeIntegration: false, contextIsolation: true } });
+      authWin.loadURL(authUrl);
+      authWin.on('closed', () => { authWin = null; if (!done) { done = true; try { server.close(); } catch (_) {} resolve({ ok: false, error: 'Sign-in window was closed before finishing.' }); } });
+    });
+    // hard timeout so we never leak a server/window
+    setTimeout(() => { if (!done) { done = true; try { server.close(); } catch (_) {} try { if (authWin && !authWin.isDestroyed()) authWin.close(); } catch (_) {} resolve({ ok: false, error: 'Sign-in timed out. Please try again.' }); } }, 180000);
+  });
+});
+ipcMain.handle('gsc-sites', async () => {
+  try {
+    if (!_networkAllowed()) return { ok: false, error: NETWORK_OFF_ERR };
+    const at = await _gscAccessToken();
+    const sites = await searchConsole.listSites(at);
+    return { ok: true, sites };
+  } catch (e) { return { ok: false, error: e.message }; }
+});
+ipcMain.handle('gsc-query', async (_, { siteUrl, range = 'month', startDate, endDate } = {}) => {
+  try {
+    if (!_networkAllowed()) return { ok: false, error: NETWORK_OFF_ERR };
+    const c = _gscCfg();
+    const site = siteUrl || c.siteUrl;
+    if (!site) return { ok: false, error: 'No site selected — pick your verified property first.' };
+    if (siteUrl && siteUrl !== c.siteUrl) _gscSaveCfg({ siteUrl });  // remember the chosen property
+    let r = { startDate, endDate };
+    if (!startDate || !endDate) r = range === 'last28' ? searchConsole.lastNDays(28) : searchConsole.monthRange();
+    const at = await _gscAccessToken();
+    const summary = await searchConsole.monthlySummary(at, site, r.startDate, r.endDate);
+    return { ok: true, site, summary };
+  } catch (e) { return { ok: false, error: e.message }; }
+});
 ipcMain.handle('engine-status', async () => {
   // Report whether a model is ACTUALLY loaded in this process's engine right now — not just
   // whether one was loaded in some previous session. After every app restart the in-memory

@@ -28,8 +28,11 @@ function extractFn(name) {
   return SRC.slice(start, end);
 }
 // eval inside a wrapper so http/https resolve and internal recursion binds to itself.
+// fetchUrl now consults a network-access gate (_networkAllowed) + an error string; this
+// harness tests redirect-bounding, so we inject a gate that's always ON (network allowed).
 // eslint-disable-next-line no-eval
-const fetchUrl = eval('(function(http, https){ ' + extractFn('fetchUrl') + '\n; return fetchUrl; })')(http, https);
+const fetchUrl = eval('(function(http, https, _networkAllowed, NETWORK_OFF_ERR){ ' + extractFn('fetchUrl') + '\n; return fetchUrl; })')(
+  http, https, () => true, 'Network access is off.');
 
 createSuite('backend-fetch').run(async (t) => {
   // Local server: /loop redirects to itself; /once redirects to /page; others 200.
@@ -67,6 +70,15 @@ createSuite('backend-fetch').run(async (t) => {
   let directBody = '';
   try { directBody = await fetchUrl(base + '/direct', 100000, 8000); } catch (e) { directBody = 'ERR:' + e.message; }
   t.ok('direct 200 resolves with body', /DIRECT OK/.test(directBody));
+
+  // 5) NETWORK GATE: with the gate OFF, fetchUrl must refuse before touching the socket.
+  // eslint-disable-next-line no-eval
+  const fetchUrlOff = eval('(function(http, https, _networkAllowed, NETWORK_OFF_ERR){ ' + extractFn('fetchUrl') + '\n; return fetchUrl; })')(
+    http, https, () => false, 'Network access is off.');
+  let blocked = false, blockMsg = '';
+  try { await fetchUrlOff(base + '/direct', 100000, 8000); } catch (e) { blocked = true; blockMsg = e.message; }
+  t.ok('network gate OFF blocks the fetch', blocked);
+  t.ok('gate-off rejection says network is off', /network access is off/i.test(blockMsg));
 
   await new Promise(r => server.close(r));
 });

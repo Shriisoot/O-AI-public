@@ -65,6 +65,14 @@ contextBridge.exposeInMainWorld('oai', {
   bridgeStatus:       ()=>ipcRenderer.invoke('bridge-status'), // admin self-test: extension link
   pcControlStatus:    ()=>ipcRenderer.invoke('pc-control-status'),   // true gate state (as the input gate sees it)
   pcControlSet:       on=>ipcRenderer.invoke('pc-control-set',{on}), // set consent directly (one-click enable)
+  networkStatus:      ()=>ipcRenderer.invoke('network-status'),      // master web-access gate state
+  networkSet:         on=>ipcRenderer.invoke('network-set',{on}),    // toggle all outbound web access
+  analyzeWebsite:     o=>ipcRenderer.invoke('analyze-website',o||{}),// classify a site (portfolio/product/…)
+  gscConfigSet:       o=>ipcRenderer.invoke('gsc-config-set',o||{}), // save Google OAuth client id/secret
+  gscConfigGet:       ()=>ipcRenderer.invoke('gsc-config-get'),      // read saved config (no secret)
+  gscAuthStart:       ()=>ipcRenderer.invoke('gsc-auth-start'),      // open Google consent, capture token
+  gscSites:           ()=>ipcRenderer.invoke('gsc-sites'),           // list verified Search Console sites
+  gscQuery:           o=>ipcRenderer.invoke('gsc-query',o||{}),      // pull clicks/impressions/queries
   engineStatus:       ()=>ipcRenderer.invoke('engine-status'),
   getModelStatus:     ()=>ipcRenderer.invoke('get-model-status'),
   getInstalledModels: ()=>ipcRenderer.invoke('get-installed-models'),
