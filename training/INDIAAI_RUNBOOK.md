@@ -75,7 +75,7 @@ a binary Pass/Fail judge + rank-32 rsLoRA + NEFTune + completion-only loss + bes
 selection. **This is the real run — the broad O-AI assistant, 14B, the safe/guaranteed target:**
 ```python
 !python oai_studio_train.py auto \
-  --task "a helpful, general-purpose local AI assistant named O-AI — it chats naturally, remembers context, reasons clearly about everyday questions and requests, and writes, explains, and debugs code across languages" \
+  --task "a helpful, general-purpose local AI assistant named O-AI — it chats naturally, remembers context, reasons clearly about everyday questions and requests, writes, explains, and debugs code across languages, and can explain machine-learning concepts and write code to build and fine-tune AI models" \
   --preset max \
   --seed-file oai_seed.jsonl \
   --out /kaggle/working/oai-model --deadline-hours 18
@@ -152,7 +152,7 @@ a bigger model (see the honest §E3 risk writeup for why 32B is a long-shot, not
 
 ```python
 !python oai_studio_train.py auto \
-  --task "a helpful, general-purpose local AI assistant named O-AI — it chats naturally, remembers context, reasons clearly about everyday questions and requests, and writes, explains, and debugs code across languages" \
+  --task "a helpful, general-purpose local AI assistant named O-AI — it chats naturally, remembers context, reasons clearly about everyday questions and requests, writes, explains, and debugs code across languages, and can explain machine-learning concepts and write code to build and fine-tune AI models" \
   --preset max \
   --n 6000 \
   --seed-file oai_seed.jsonl \
@@ -198,7 +198,7 @@ will show up as a near-0% pass rate rather than something you deploy unknowingly
 ```python
 # ONLY after the 14B is downloaded. Give it a hard deadline so it self-exports in time.
 !python oai_studio_train.py auto \
-  --task "a helpful, general-purpose local AI assistant named O-AI — it chats naturally, remembers context, reasons clearly about everyday questions and requests, and writes, explains, and debugs code across languages" \
+  --task "a helpful, general-purpose local AI assistant named O-AI — it chats naturally, remembers context, reasons clearly about everyday questions and requests, writes, explains, and debugs code across languages, and can explain machine-learning concepts and write code to build and fine-tune AI models" \
   --preset ultra \
   --seed-file oai_seed.jsonl \
   --out /kaggle/working/oai-32b \

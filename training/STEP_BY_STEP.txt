@@ -82,7 +82,7 @@ STEP 3 — THE REAL RUN (this is the big one, ~6-10 hours)
 PASTE THIS AND RUN:
 
 !python oai_studio_train.py auto \
-  --task "a helpful, general-purpose local AI assistant named O-AI - it chats naturally, remembers context, reasons clearly about everyday questions and requests, and writes, explains, and debugs code across languages" \
+  --task "a helpful, general-purpose local AI assistant named O-AI - it chats naturally, remembers context, reasons clearly about everyday questions and requests, writes, explains, and debugs code across languages, and can explain machine-learning concepts and write code to build and fine-tune AI models" \
   --preset max \
   --seed-file oai_seed.jsonl \
   --out /kaggle/working/oai-model --deadline-hours 18
