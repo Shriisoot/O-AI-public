@@ -54,8 +54,12 @@ class Budget:
 # Model helpers
 # ══════════════════════════════════════════════════════════════════════════════
 def load_4bit(model_id, max_gpu_gib=None):
-    """4-bit load. max_gpu_gib caps GPU memory and spills overflow layers to CPU — the
-    ONLY way a 32B fits training on a 20 GB card (slow, but it fits). None = all on GPU."""
+    """4-bit load. max_gpu_gib caps GPU memory and asks accelerate to spill overflow layers
+    to CPU. HONEST CAVEAT: bitsandbytes 0.43.3's 4-bit (nf4) kernels are CUDA-only — there is
+    no supported CPU execution path for a quantized layer. Setting this flag bypasses the
+    library's own safety check (which would otherwise refuse), so it MAY load, MAY crash on
+    the first forward pass, or MAY run but silently corrupt output on the offloaded layers.
+    It is a genuine long-shot, not a reliable-but-slow path. None = all on GPU (safe)."""
     torch = _lazy_torch()
     from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
     tok = AutoTokenizer.from_pretrained(model_id, trust_remote_code=True)
@@ -525,8 +529,10 @@ PRESETS = {
     "fast":     dict(base="Qwen/Qwen2.5-3B-Instruct",         teacher="Qwen/Qwen2.5-7B-Instruct",  n=800,  epochs=2.0, maxlen=1536, batch=2, gpu_mem_gib=None),
     "balanced": dict(base="Qwen/Qwen2.5-Coder-7B-Instruct",   teacher="Qwen/Qwen2.5-7B-Instruct",  n=1500, epochs=3.0, maxlen=2048, batch=2, gpu_mem_gib=None),
     "max":      dict(base="Qwen/Qwen2.5-Coder-14B-Instruct",  teacher="Qwen/Qwen2.5-32B-Instruct", n=3500, epochs=3.0, maxlen=2048, batch=2, gpu_mem_gib=None),
-    # EXPERIMENTAL: 32B won't fit 20 GB on-GPU, so ultra caps VRAM at 18 GiB and spills to CPU (slower).
-    # Run 'max' (14B) FIRST to bank a guaranteed model, THEN try this with spare hours. May still OOM.
+    # LONG-SHOT, not "slow but works": bitsandbytes 0.43.3 has no real CPU execution path for
+    # 4-bit layers, so forcing offload here can OOM, hard-crash, or silently corrupt the offloaded
+    # layers' output. The evaluate() step's pass-rate will expose corruption before you download it.
+    # Run 'max' (14B) FIRST to bank a guaranteed model — only spend LEFTOVER hours on this.
     "ultra":    dict(base="Qwen/Qwen2.5-Coder-32B-Instruct",  teacher="Qwen/Qwen2.5-32B-Instruct", n=3000, epochs=2.0, maxlen=1024, batch=1, gpu_mem_gib=18),
 }
 def main():

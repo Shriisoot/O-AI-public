@@ -35,9 +35,18 @@ When status = **"Ready for File Copy"**, upload `oai_studio_train.py`, `requirem
 
 **Cell 1 — install (2–4 min).** Do NOT reinstall torch; it's already there.
 ```python
+import numpy as _np_before
+_np_before_ver = _np_before.__version__
 !pip install -q -r requirements.txt
 import torch; print("GPU:", torch.cuda.get_device_name(0), "| VRAM GB:", round(torch.cuda.get_device_properties(0).total_memory/1e9,1))
+import numpy, importlib
+if numpy.__version__ != _np_before_ver:
+    print(f"⚠ numpy changed {_np_before_ver} → {numpy.__version__} — RESTART THE KERNEL NOW, then re-run Cell 1 (skip the pip install line the 2nd time) before Cell 1b. A hot-swapped numpy in a live kernel causes cryptic crashes.")
+else:
+    print("numpy unchanged — safe to continue.")
 ```
+**If you see the numpy warning: restart the kernel, re-run this cell (the install line is idempotent —
+safe to run again), confirm it now says "unchanged", then proceed to Cell 1b.**
 
 **Cell 1b — SMOKE TEST first (~10 min, do NOT skip).** Confirms the environment + libraries
 work before you commit hours. Watch the logs for **"completion-only loss ON"** and no errors.
@@ -63,8 +72,8 @@ Presets set sensible model/size defaults (any flag still overrides them):
 - `--preset fast` → 3B, n=800 (quickest)
 - `--preset balanced` → 7B-Coder, n=1500 (recommended)
 - `--preset max` → **14B-Coder + 32B teacher, n=3500** (best quality — see §E2; ~6–10 h)
-- `--preset ultra` → **32B-Coder via CPU offload** (EXPERIMENTAL, may OOM — see §E3; do this
-  only *after* a 14B is safely downloaded)
+- `--preset ultra` → **32B-Coder via CPU offload** (LONG-SHOT, may crash outright — see §E3;
+  only try this *after* a 14B is safely downloaded, with hours you'd otherwise waste)
 - `--deadline-hours 20` leaves a ~2 h safety margin inside your 22 h slot: it will **stop
   training early and still export** rather than get killed with nothing.
 - Watch the timestamped logs. You'll see: discover → synthesize (generate + critic filter)
@@ -132,17 +141,26 @@ the extra hours for a **bigger, more diverse dataset** and a **smarter teacher**
 result you can **safely** get from this slot. If you still have hours to spare after it, you
 can *gamble* them on a 32B — see §E3. But bank the 14B first.
 
-## E3. EXPERIMENTAL — try a 32B with your spare hours (`--preset ultra`)
+## E3. LONG-SHOT ONLY — a 32B with spare hours (`--preset ultra`)
 
-Only do this **after §E2's 14B has finished, been evaluated, and been DOWNLOADED.** The 14B
-is your guaranteed win; the 32B is a bonus attempt with whatever time is left. It may work —
-or it may OOM and produce nothing. That's fine, because you already have the 14B saved.
+Only do this **after §E2's 14B has finished, been evaluated, and been DOWNLOADED.** Treat this
+as a free lottery ticket with leftover time, not a real plan. Corrected honest odds below —
+this is **not** "works but slower," it may not work at all on this software stack.
 
-**Why 32B doesn't "just fit":** a 32B in 4-bit is ~19–20 GB of weights alone — before any
-activations, optimizer state, or LoRA. It will **not** train fully on-GPU on a 20 GB card.
-The `ultra` preset works around this by **capping VRAM at 18 GiB and spilling the overflow
-layers to system RAM (CPU offload)**. That makes it *fit*, but the CPU layers are slow — expect
-**3–6× slower** steps. Budget accordingly.
+**Why it's genuinely uncertain (not just OOM risk):** a 32B in 4-bit is ~19–20 GB of weights
+alone — won't fit fully on a 20 GB card. The `ultra` preset caps VRAM at 18 GiB and asks
+`accelerate`/`bitsandbytes` to spill the rest to system RAM. The problem: **bitsandbytes
+0.43.3's 4-bit (nf4) kernels are CUDA-only** — there is no supported code path to actually
+*compute* a 4-bit layer on the CPU. Setting the offload flag bypasses the library's own
+safety check that would normally block this, but that doesn't mean the offloaded layers work
+correctly once training starts. Three outcomes are all realistic:
+1. It **crashes** at load or on the first forward pass (most likely).
+2. It **OOMs** anyway (VRAM or system RAM).
+3. It **runs to completion but produces a broken/corrupted model** on the offloaded layers.
+
+Outcome 3 sounds scary, but the pipeline's `evaluate()` step already guards against it — it
+runs a real pass-rate check before you'd ever download a broken model, so a corrupted 32B
+will show up as a near-0% pass rate rather than something you deploy unknowingly.
 
 ```python
 # ONLY after the 14B is downloaded. Give it a hard deadline so it self-exports in time.
@@ -152,21 +170,19 @@ layers to system RAM (CPU offload)**. That makes it *fit*, but the CPU layers ar
   --out /kaggle/working/oai-32b \
   --deadline-hours 8        # <-- however many spare hours you actually have
 ```
-The `ultra` preset already sets: 32B base, **batch 1**, **maxlen 1024**, and **--gpu-mem-gib 18**
-(CPU offload ON). The time-budget guard still stops early and exports whatever it trained.
+The `ultra` preset sets: 32B base, **batch 1**, **maxlen 1024**, **--gpu-mem-gib 18** (offload
+attempted). The time-budget guard still stops early and exports whatever it trained.
 
-**Two real risks — know them going in:**
-1. **VRAM OOM at load/train.** If it dies, lower the cap: add `--gpu-mem-gib 16`, or
-   `--maxlen 768`. Still dying → the card just can't hold it; fall back to the 14B (which you
-   already have). This is expected, not a failure on your part.
-2. **System-RAM OOM at the *merge* step.** Merging a 32B to fp16 needs ~**64 GB system RAM**
-   (not VRAM). Check the box first: `!free -g`. If it has <70 GB free, the merge will fail
-   *after* training — so the adapter is still saved in `/kaggle/working/oai-32b/adapter`;
-   download that folder and tell me, and I'll merge/convert it a low-RAM way later.
+**If it crashes:** that's expected, not a failure on your part — paste me the error and I'll
+look, but don't burn slot time debugging it. Fall back to the 14B you already have.
+**System-RAM note:** if it does get as far as merging, a 32B merge to fp16 needs ~**64 GB**
+system RAM (not VRAM) — check with `!free -g` first. If the merge fails, the adapter is still
+saved in `/kaggle/working/oai-32b/adapter`; download that folder and I can convert it later.
 
-**Bottom line:** `ultra` is a genuine shot at a 32B on this hardware, but it is a gamble on a
-fixed slot. Sequence it: **14B first (guaranteed) → download → then 32B with spare time.** Do
-not run `ultra` as your only attempt.
+**Bottom line:** spend your spare hours on §E2 (bigger/better data for the 14B, raise `--n`)
+first — that's the reliable win. Only reach for `ultra` with hours you'd otherwise waste, and
+expect it to fail more often than not. Sequence: **14B first → download → then, only if you
+have nothing better to do, try `ultra`.**
 
 ## F. Load it on your PC
 1. Copy the downloaded `.gguf` into O-AI's models folder (**app → Settings → Backup →

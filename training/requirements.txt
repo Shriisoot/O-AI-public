@@ -11,3 +11,9 @@ huggingface_hub==0.24.6
 sentencepiece==0.2.0
 protobuf==3.20.3
 requests>=2.31.0
+# trl 0.9.6 itself requires numpy<2.0 — pinned explicitly so pip's resolution is deterministic
+# instead of silently downgrading whatever numpy the notebook image shipped with.
+# IMPORTANT: if this actually changes your numpy version, RESTART THE KERNEL before Cell 1b —
+# a numpy swap doesn't take effect in an already-running Python process and causes cryptic
+# "binary incompatibility" errors.
+numpy<2.0.0
