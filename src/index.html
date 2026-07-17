@@ -5335,23 +5335,30 @@ async function executeAgentStep(step,num,total){
       }
       return{ok:true};
     } else if(step.type==='read_screen'||step.type==='watch_screen'||step.type==='see_screen'||step.type==='look_at_screen'){
-      // Capture screen AND report active window context — agent's "vision"
-      if(!OAI.screenContext&&!OAI.screenshot){ agentLog('Screen capture not available','err'); return{ok:false}; }
-      var _rs=OAI.screenContext?await OAI.screenContext({excludeSelf:true}):await OAI.screenshot({excludeSelf:true});
-      if(_rs.ok){
+      // Capture screen, OCR the actual text, AND report active window — the agent's real "vision".
+      // OCR (Windows built-in, offline) is what lets the LOCAL model reason over what's on screen,
+      // not just the window title. Falls back to title-only if OCR is unavailable.
+      if(!OAI.readScreenText&&!OAI.screenContext&&!OAI.screenshot){ agentLog('Screen capture not available','err'); return{ok:false}; }
+      var _rs=OAI.readScreenText?await OAI.readScreenText({excludeSelf:true})
+             :(OAI.screenContext?await OAI.screenContext({excludeSelf:true}):await OAI.screenshot({excludeSelf:true}));
+      // readScreenText returns ok:false if only OCR failed but still gives base64/window — treat capture as usable.
+      var _rsCap=_rs&&(_rs.base64||_rs.windowTitle||_rs.ok);
+      if(_rsCap){
         var _rsCtx='Active window: '+(_rs.windowTitle||'Unknown')+(_rs.processName?' ('+_rs.processName+')':'');
-        agentLog('Screen captured — '+_rsCtx,'ok');
+        var _rsText=(_rs.text||'').trim();
+        if(_rsText){ _rsCtx+='\n\nOn-screen text (OCR):\n'+_rsText.slice(0,4000); agentLog('Screen READ — '+(_rs.windowTitle||'')+' · '+_rsText.length+' chars of text','ok'); }
+        else { agentLog('Screen captured — '+(_rs.windowTitle||'Unknown')+(_rs.error?' (OCR: '+_rs.error+')':' (no text found)'),'ok'); }
         window._lastScreenshot=_rs.base64||null;
+        window._lastScreenText=_rsText;
         window._lastWindowCtx=_rsCtx;
         step._screenContext=_rsCtx;
         if(_rs.base64) appendAgentImage(_rs.base64);
-        // Update panel thumbnail
         var _rsp=document.getElementById('screen-preview-img');
-        if(_rsp){ _rsp.src='data:image/png;base64,'+_rs.base64; _rsp.style.display='block'; var _rsn=document.getElementById('screen-no-shot'); if(_rsn)_rsn.style.display='none'; }
+        if(_rsp&&_rs.base64){ _rsp.src='data:image/png;base64,'+_rs.base64; _rsp.style.display='block'; var _rsn=document.getElementById('screen-no-shot'); if(_rsn)_rsn.style.display='none'; }
         var _rsCtxEl=document.getElementById('screen-ctx-label');
-        if(_rsCtxEl){ _rsCtxEl.textContent='📌 '+_rsCtx; _rsCtxEl.style.display='block'; }
-        return{ok:true,windowTitle:_rs.windowTitle||'',processName:_rs.processName||'',screenContext:_rsCtx};
-      } else { agentLog('Screen capture failed: '+(_rs.error||'?'),'err'); return{ok:false}; }
+        if(_rsCtxEl){ _rsCtxEl.textContent='📌 '+(_rs.windowTitle||'Unknown'); _rsCtxEl.style.display='block'; }
+        return{ok:true,windowTitle:_rs.windowTitle||'',processName:_rs.processName||'',screenText:_rsText,screenContext:_rsCtx};
+      } else { agentLog('Screen capture failed: '+((_rs&&_rs.error)||'?'),'err'); return{ok:false}; }
     } else if(step.type==='focus_window'){
       if(OAI.focusWindow)await OAI.focusWindow(step.processName||step.app);
       await new Promise(r=>setTimeout(r,500)); return{ok:true};
@@ -6446,6 +6453,25 @@ async function runAgentTask(){
       var l=document.createElement('div'); l.style.cssText='font-size:10px;font-weight:700;color:'+(accent||'var(--bright)')+';margin-bottom:5px;'; l.textContent=label;
       var b=document.createElement('div'); b.style.whiteSpace='pre-wrap'; b.textContent=text; w.appendChild(l); w.appendChild(b);
       box.appendChild(w); box.scrollTop=box.scrollHeight;
+    }
+
+    // ── Read-my-screen fast-path — OCR the screen and report what's on it ──
+    var _scrFp=/\b(?:what(?:'s| is| am i (?:looking at|seeing))\b.*\bscreen|read (?:my |the )?screen|what(?:'s| is) on (?:my |the )?screen|what do you see|see my screen|look at (?:my |the )?screen|what am i (?:looking at|doing))\b/i.test(task);
+    if(_scrFp){
+      if(!OAI.readScreenText){ _fpBubble('Screen','Screen reading needs the desktop app (OCR is Windows-only).','var(--gold)'); agentRunning=false; agentProgress(0,''); return; }
+      agentLog('Reading your screen…','step'); agentProgress(35,'Capturing + OCR…');
+      try{
+        var _sr=await OAI.readScreenText({excludeSelf:true});
+        var _win=(_sr&&_sr.windowTitle)?_sr.windowTitle+(_sr.processName?' ('+_sr.processName+')':''):'Unknown window';
+        var _txt=(_sr&&_sr.text||'').trim();
+        if(_sr&&_sr.base64){window._lastScreenshot=_sr.base64;appendAgentImage(_sr.base64);}
+        window._lastScreenText=_txt;
+        var _body='Active window: '+_win+'\n\n'+(_txt?('What I can read on screen:\n'+_txt.slice(0,3500)):('I captured your screen but couldn\'t read any text'+((_sr&&_sr.error)?' ('+_sr.error+')':'')+'.'));
+        _fpBubble('Your screen',_body,'var(--green)');
+        agentProgress(100,'Done!'); agentLog('Screen read — '+_txt.length+' chars','ok');
+        if(typeof voiceOn!=='undefined'&&voiceOn&&typeof speak==='function'){try{speak(_txt?('You\'re in '+(_sr.windowTitle||'a window')+'. I can read the text on screen now.'):('I see '+(_sr.windowTitle||'your screen')+' but couldn\'t read any text.'));}catch(_){}}
+      }catch(e){ _fpBubble('Your screen','Error reading screen: '+e.message,'var(--gold)'); }
+      agentRunning=false; agentProgress(0,''); if(OAI)try{OAI.setTrayStatus('idle');}catch{} return;
     }
 
     // ── Search Console analytics fast-path ────────────────────────

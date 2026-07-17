@@ -4855,6 +4855,71 @@ ipcMain.handle('screen-window', async () => {
   } catch(e) { return { ok:false, error:e.message }; }
 });
 
+// ── Screen OCR: actually READ the text on screen (offline, no install, no key) ────
+// Uses Windows' built-in Windows.Media.Ocr engine via PowerShell — so a LOCAL text
+// model gets the real on-screen text (buttons, fields, messages), not just the window
+// title. This is what makes screen-aware agentic work actually work without cloud vision.
+const _OCR_PS = `param([string]$Img)
+try {
+  Add-Type -AssemblyName System.Runtime.WindowsRuntime
+  $asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation\`1' })[0]
+  function Await($op, $t) { $m = $asTask.MakeGenericMethod($t); $tk = $m.Invoke($null, @($op)); $tk.Wait(); $tk.Result }
+  [Windows.Storage.StorageFile,Windows.Storage,ContentType=WindowsRuntime] | Out-Null
+  [Windows.Graphics.Imaging.BitmapDecoder,Windows.Graphics.Imaging,ContentType=WindowsRuntime] | Out-Null
+  [Windows.Media.Ocr.OcrEngine,Windows.Media.Ocr,ContentType=WindowsRuntime] | Out-Null
+  $file = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($Img)) ([Windows.Storage.StorageFile])
+  $stream = Await ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
+  $decoder = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
+  $bitmap = Await ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+  $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
+  if ($engine -eq $null) { Write-Output 'OCR_ERR>>>no OCR language pack installed'; return }
+  $result = Await ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
+  $lines = @(); foreach ($ln in $result.Lines) { $lines += $ln.Text }
+  Write-Output ('OCR_OK>>>' + ($lines -join "\`n"))
+} catch { Write-Output ('OCR_ERR>>>' + $_.Exception.Message) }`;
+let _ocrScriptPath = null;
+function _ocrScript() {
+  if (_ocrScriptPath && fs.existsSync(_ocrScriptPath)) return _ocrScriptPath;
+  try { ensureDirs(); _ocrScriptPath = path.join(DATA_DIR, 'oai_ocr.ps1'); fs.writeFileSync(_ocrScriptPath, _OCR_PS, 'utf8'); }
+  catch (_) { _ocrScriptPath = path.join(os.tmpdir(), 'oai_ocr.ps1'); fs.writeFileSync(_ocrScriptPath, _OCR_PS, 'utf8'); }
+  return _ocrScriptPath;
+}
+function _ocrImage(imgPath) {
+  return new Promise(resolve => {
+    if (process.platform !== 'win32') { resolve({ ok: false, error: 'OCR only supported on Windows' }); return; }
+    let sp; try { sp = _ocrScript(); } catch (e) { resolve({ ok: false, error: e.message }); return; }
+    cp.execFile('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', sp, '-Img', imgPath],
+      { maxBuffer: 8 * 1024 * 1024, timeout: 30000 }, (err, stdout) => {
+        const out = (stdout || '').trim();
+        if (out.startsWith('OCR_OK>>>')) resolve({ ok: true, text: out.slice(9).replace(/\\n/g, '\n').trim() });
+        else if (out.startsWith('OCR_ERR>>>')) resolve({ ok: false, error: out.slice(10) });
+        else resolve({ ok: false, error: err ? err.message : 'OCR produced no output' });
+      });
+  });
+}
+// Capture the screen AND OCR it → returns the real on-screen text + active window.
+ipcMain.handle('read-screen-text', async (_, opts) => {
+  opts = opts || {};
+  let hidden = false;
+  try {
+    if (opts.excludeSelf && mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) { mainWindow.hide(); hidden = true; await new Promise(r => setTimeout(r, 220)); }
+    const tmpFile = path.join(os.tmpdir(), `oai_ocr_${Date.now()}.png`);
+    const psScreen = `Add-Type -AssemblyName System.Windows.Forms,System.Drawing;$s=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds;$b=New-Object System.Drawing.Bitmap($s.Width,$s.Height);$g=[System.Drawing.Graphics]::FromImage($b);$g.CopyFromScreen($s.Location,[System.Drawing.Point]::Empty,$s.Size);$b.Save('${tmpFile.replace(/\\/g,"/")}');$b.Dispose();$g.Dispose()`;
+    const psWin = `try{$fw=Get-Process -ErrorAction SilentlyContinue|Where-Object{$_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -ne ''}|Sort-Object -Property CPU -Descending|Select-Object -First 1;if($fw){Write-Output($fw.MainWindowTitle+'|||'+$fw.ProcessName)}else{Write-Output '|||'}}catch{Write-Output '|||'}`;
+    const [, winOut] = await Promise.all([
+      new Promise((res,rej) => cp.exec(`powershell -NoProfile -NonInteractive -Command "${psScreen}"`, (e) => e ? rej(e) : res())),
+      new Promise(res => cp.exec(`powershell -NoProfile -Command "${psWin}"`, (e,o) => res((o||'').trim())))
+    ]);
+    if (!fs.existsSync(tmpFile)) return { ok:false, error:'Screenshot capture failed' };
+    const ocr = await _ocrImage(tmpFile);
+    let base64 = ''; try { base64 = fs.readFileSync(tmpFile).toString('base64'); } catch(_){}
+    try { fs.unlinkSync(tmpFile); } catch {}
+    const [windowTitle='', processName=''] = winOut.split('|||').map(s => s.trim());
+    return { ok: ocr.ok, text: ocr.text || '', error: ocr.ok ? undefined : ocr.error, windowTitle, processName, base64 };
+  } catch(e) { return { ok:false, error:e.message }; }
+  finally { if (hidden && mainWindow && !mainWindow.isDestroyed()) { try { mainWindow.showInactive ? mainWindow.showInactive() : mainWindow.show(); } catch(_){} } }
+});
+
 // ── Clipboard read/write using Electron's native clipboard ───────────────────────
 ipcMain.handle('read-clipboard',  () => {
   try { const { clipboard } = require('electron'); return { ok:true, text: clipboard.readText() }; }
