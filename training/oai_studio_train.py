@@ -208,7 +208,24 @@ def _derive_dimensions(model, tok, task):
     log("synthesize: dimensions → " + "; ".join(d["name"] + "(" + str(len(d["values"])) + ")" for d in dims))
     return dims
 
-def synthesize(task, n, out_path, teacher_id, budget, do_research=True):
+def _load_seed_rows(seed_path):
+    """Load a pre-made {"messages":[...]} JSONL (e.g. build_dataset.js's O-AI identity/persona/
+    anti-jailbreak set) so it can be MERGED into the synthesized data rather than replacing it —
+    the model gets broad task coverage AND a hardened O-AI persona from dedicated examples."""
+    if not seed_path or not os.path.exists(seed_path): return []
+    rows = []
+    with open(seed_path, encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line: continue
+            try:
+                x = json.loads(line)
+                if isinstance(x, dict) and "messages" in x: rows.append(x)
+            except Exception: continue
+    if rows: log(f"synthesize: loaded {len(rows)} seed examples from {seed_path} (identity/persona — always kept in TRAIN)")
+    return rows
+
+def synthesize(task, n, out_path, teacher_id, budget, do_research=True, seed_path=None):
     log(f"synthesize: making ~{n} examples for: {task}")
     ground = web_research(task) if do_research else ""
     if ground: log(f"synthesize: grounded on ~{len(ground)} chars of web research")
@@ -253,9 +270,13 @@ def synthesize(task, n, out_path, teacher_id, budget, do_research=True):
     random.shuffle(kept)
     n_test = max(10, int(len(kept) * 0.1))
     test, train = kept[:n_test], kept[n_test:]
+
+    seed_rows = _load_seed_rows(seed_path)
+    train = seed_rows + train                          # identity/persona always in TRAIN, never held out
+    random.shuffle(train)
     _write_chat_jsonl(train, out_path)
     _write_chat_jsonl(test, out_path.replace(".jsonl", "") + ".test.jsonl")
-    log(f"synthesize: kept {len(kept)} good examples → {len(train)} train / {len(test)} test written to {out_path}")
+    log(f"synthesize: kept {len(kept)} task examples + {len(seed_rows)} seed → {len(train)} train / {len(test)} test written to {out_path}")
     return out_path
 
 def _judge_binary(model, tok, instruction, output, criterion, reference=None):
@@ -511,7 +532,7 @@ def cmd_auto(a):
     if not data:
         discover(a.task)  # surfaces existing datasets; we then synthesize a fresh, task-specific one
         data = os.path.join(a.out, "dataset.jsonl"); os.makedirs(a.out, exist_ok=True)
-        synthesize(a.task, a.n, data, a.teacher, budget, do_research=not a.no_research)
+        synthesize(a.task, a.n, data, a.teacher, budget, do_research=not a.no_research, seed_path=a.seed_file or None)
     test = data.replace(".jsonl", "") + ".test.jsonl"
     merged = train(data, a.base, a.out, a.epochs, a.lr, a.maxlen, budget, batch=a.batch, gpu_mem_gib=a.gpu_mem_gib)
     try: evaluate(merged, test, a.teacher, budget, base_id=a.base)   # includes base-vs-fine-tuned lift
@@ -557,6 +578,9 @@ def main():
         sp.add_argument("--deadline-hours", type=float, default=20.0, dest="deadline_hours")
         sp.add_argument("--no-research", action="store_true")
         sp.add_argument("--no-export", action="store_true")
+        sp.add_argument("--seed-file", default="", dest="seed_file",
+                        help="JSONL of extra {\"messages\":[...]} examples (e.g. build_dataset.js output) "
+                             "merged into TRAIN alongside the synthesized data — hardens identity/persona")
     ap = sub.add_parser("auto"); ap.add_argument("--task", required=True); ap.add_argument("--dataset", default=""); common(ap)
     dp = sub.add_parser("discover"); dp.add_argument("--task", required=True)
     syp = sub.add_parser("synthesize"); syp.add_argument("--task", required=True); syp.add_argument("--data", default="dataset.jsonl"); common(syp)
@@ -567,7 +591,7 @@ def main():
 
     if a.cmd == "auto": cmd_auto(a)
     elif a.cmd == "discover": discover(a.task)
-    elif a.cmd == "synthesize": synthesize(a.task, a.n, a.data, a.teacher, Budget(a.deadline_hours), do_research=not a.no_research)
+    elif a.cmd == "synthesize": synthesize(a.task, a.n, a.data, a.teacher, Budget(a.deadline_hours), do_research=not a.no_research, seed_path=a.seed_file or None)
     elif a.cmd == "train": train(a.data, a.base, a.out, a.epochs, a.lr, a.maxlen, Budget(a.deadline_hours), batch=a.batch, gpu_mem_gib=a.gpu_mem_gib)
     elif a.cmd == "evaluate": evaluate(a.model, a.test, a.teacher, Budget(a.deadline_hours), base_id=a.base)
     elif a.cmd == "export": export_gguf(a.model, a.gguf, a.quant)

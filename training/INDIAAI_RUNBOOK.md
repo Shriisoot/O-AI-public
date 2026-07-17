@@ -9,25 +9,34 @@ This is the exact, in-order plan. Everything is single-GPU, session-safe, and ne
 
 ## A. BEFORE the day — get these files ready (do this now)
 
-From this repo's `training/` folder, have these 3 files on hand to upload:
+From this repo's `training/` folder, have these 4 files on hand to upload:
 1. **`oai_studio_train.py`** — the whole pipeline (the "AI that builds AIs").
 2. **`requirements.txt`** — pinned libraries.
-3. *(optional)* **`oai_train.jsonl`** — a starter identity/persona/coding dataset. Build it with:
+3. **`oai_seed.jsonl`** — the O-AI identity/persona/anti-jailbreak seed set (already built —
+   22 examples). This is **merged into training via `--seed-file`**, not used as a replacement
+   dataset, so the model gets broad synthesized coverage of the task AND a hardened persona.
+   Rebuild it any time with:
    ```bash
-   node build_dataset.js --out oai_train.jsonl
-   # or include your own O-AI data:
-   node build_dataset.js --store "C:/Users/<you>/AppData/Roaming/O-AI/store.json" --out oai_train.jsonl
+   node build_dataset.js --out oai_seed.jsonl
+   # optionally include YOUR personal O-AI data (learned facts, custom AIs) for a richer seed:
+   node build_dataset.js --store "C:/Users/<you>/AppData/Roaming/O-AI/store.json" --out oai_seed.jsonl
    ```
+4. *(optional)* **`oai_train.jsonl`** — only needed if you want to fully hand-supply the
+   dataset via `--dataset` instead of synthesizing (see §D). Not the default plan.
 
-> Tip: also keep this runbook open. Decide your **task sentence** in advance, e.g.
-> *"an AI that writes, explains and debugs Python code"* or *"an AI cybersecurity assistant"*.
+**Decided task (broad O-AI assistant, per your earlier choice):**
+> *"a helpful, general-purpose local AI assistant named O-AI — it chats naturally, remembers
+> context, reasons clearly about everyday questions and requests, and writes, explains, and
+> debugs code across languages"*
+
+This is already baked into the Cell 2 command below — nothing to decide tomorrow.
 
 ---
 
 ## B. At ~08:30 IST (File Copy window) — copy artefacts in
 
-When status = **"Ready for File Copy"**, upload `oai_studio_train.py`, `requirements.txt`
-(and `oai_train.jsonl` if you built one) into the notebook's working directory.
+When status = **"Ready for File Copy"**, upload `oai_studio_train.py`, `requirements.txt`,
+and `oai_seed.jsonl` into the notebook's working directory.
 
 ---
 
@@ -52,32 +61,39 @@ safe to run again), confirm it now says "unchanged", then proceed to Cell 1b.**
 work before you commit hours. Watch the logs for **"completion-only loss ON"** and no errors.
 ```python
 !python oai_studio_train.py auto --task "an AI that writes Python code" \
-  --preset fast --n 40 --epochs 1 --no-export --out /kaggle/working/smoke --deadline-hours 1
+  --preset fast --n 40 --epochs 1 --no-export --seed-file oai_seed.jsonl \
+  --out /kaggle/working/smoke --deadline-hours 1
 ```
-If that finishes and prints a pass-rate line, you're good. If it errors, paste it to Sankalp's
-assistant (me) and I'll fix it — then run the real thing:
+(`--seed-file` is included here too, on purpose — it proves the merge path works before you
+commit hours to it.) If that finishes and prints a pass-rate line, you're good. If it errors,
+paste it to Sankalp's assistant (me) and I'll fix it — then run the real thing:
 
 **Cell 2 — build the whole model, fully automatic.** One command does it all:
-discover → (synthesize its own dataset if none) → train → evaluate (with base-vs-fine-tuned
-lift) → export GGUF. Uses dimension-based synthetic data + a binary Pass/Fail judge +
-rank-32 rsLoRA + NEFTune + completion-only loss + best-checkpoint selection.
+discover → synthesize a task-specific dataset (merged with the O-AI identity seed) → train →
+evaluate (with base-vs-fine-tuned lift) → export GGUF. Uses dimension-based synthetic data +
+a binary Pass/Fail judge + rank-32 rsLoRA + NEFTune + completion-only loss + best-checkpoint
+selection. **This is the real run — the broad O-AI assistant, 14B, the safe/guaranteed target:**
 ```python
-# balanced (7B) — the safe default:
 !python oai_studio_train.py auto \
-  --task "an AI that writes, explains and debugs Python code" \
-  --preset balanced \
-  --out /kaggle/working/oai-model --deadline-hours 20
+  --task "a helpful, general-purpose local AI assistant named O-AI — it chats naturally, remembers context, reasons clearly about everyday questions and requests, and writes, explains, and debugs code across languages" \
+  --preset max \
+  --seed-file oai_seed.jsonl \
+  --out /kaggle/working/oai-model --deadline-hours 18
 ```
 Presets set sensible model/size defaults (any flag still overrides them):
-- `--preset fast` → 3B, n=800 (quickest)
-- `--preset balanced` → 7B-Coder, n=1500 (recommended)
-- `--preset max` → **14B-Coder + 32B teacher, n=3500** (best quality — see §E2; ~6–10 h)
+- `--preset fast` → 3B, n=800 (smoke test only)
+- `--preset balanced` → 7B-Coder, n=1500 (fallback if `max` OOMs — see below)
+- `--preset max` → **14B-Coder + 32B teacher, n=3500 — this is Cell 2's actual plan**
+  (best quality that safely fits 20 GB — see §E2; ~6–10 h)
 - `--preset ultra` → **32B-Coder via CPU offload** (LONG-SHOT, may crash outright — see §E3;
-  only try this *after* a 14B is safely downloaded, with hours you'd otherwise waste)
-- `--deadline-hours 20` leaves a ~2 h safety margin inside your 22 h slot: it will **stop
+  only try this *after* the 14B is safely downloaded, with hours you'd otherwise waste)
+- `--deadline-hours 18` leaves a healthy safety margin inside your 22 h slot: it will **stop
   training early and still export** rather than get killed with nothing.
-- Watch the timestamped logs. You'll see: discover → synthesize (generate + critic filter)
-  → train → evaluate → export. Total for 1500 examples / 3 epochs on an A100: ~**3–6 h**.
+- Watch the timestamped logs. You'll see: discover → synthesize (generate + critic filter,
+  merged with `oai_seed.jsonl`) → train → evaluate → export. Total for 3500 examples / 14B /
+  3 epochs on an A100: ~**6–10 h** — well inside the slot, leaving spare hours for §E2/§E3.
+- **If Cell 2 OOMs on the 14B:** re-run with `--preset balanced` (7B) instead — still a strong,
+  fully-working O-AI, just smaller.
 
 **Cell 3 — DOWNLOAD your model the moment it's ready (don't wait!).**
 ```python
@@ -90,6 +106,9 @@ Then download `OAI-Q4_K_M.gguf` (or `OAI.f16.gguf`) from the Files/Output panel.
 ---
 
 ## D. If you want to give it YOUR pre-made dataset instead of synthesizing
+Note: `--dataset` **replaces** synthesis entirely (used as-is) — `--seed-file` is ignored in
+this mode, since there's no synthesis step to merge it into. If you want your own dataset
+AND the identity seed together, just `cat` them into one file beforehand.
 ```python
 !python oai_studio_train.py auto --task "..." --dataset oai_train.jsonl \
   --base Qwen/Qwen2.5-Coder-7B-Instruct --out /kaggle/working/oai-model --deadline-hours 20
@@ -100,8 +119,8 @@ Then download `OAI-Q4_K_M.gguf` (or `OAI.f16.gguf`) from the Files/Output panel.
 # just see what public datasets exist:
 !python oai_studio_train.py discover --task "medical question answering"
 
-# make a dataset only (research + generate + critic filter):
-!python oai_studio_train.py synthesize --task "..." --data data.jsonl --n 1500 --teacher Qwen/Qwen2.5-7B-Instruct
+# make a dataset only (research + generate + critic filter + seed merge):
+!python oai_studio_train.py synthesize --task "..." --data data.jsonl --n 1500 --teacher Qwen/Qwen2.5-7B-Instruct --seed-file oai_seed.jsonl
 
 # train only:
 !python oai_studio_train.py train --data data.jsonl --base Qwen/Qwen2.5-Coder-7B-Instruct --out /kaggle/working/oai-model --epochs 3
@@ -112,34 +131,36 @@ Then download `OAI-Q4_K_M.gguf` (or `OAI.f16.gguf`) from the Files/Output panel.
 
 ---
 
-## E2. Push it to the max on 20 GB (best quality — 14B)
+## E2. Have spare hours after Cell 2 finishes? Make the SAME 14B better, don't gamble
 
-The limit on 20 GB is **model size**, not time. **14B is the safe maximum** for QLoRA on
-20 GB (32B sits right on the edge of out-of-memory — don't risk it on a fixed slot). Use
-the extra hours for a **bigger, more diverse dataset** and a **smarter teacher**:
+Cell 2 above already runs the safe maximum for 20 GB: 14B student + 32B teacher, n=3500. The
+limit on 20 GB is **model size**, not time — so once that finishes and is downloaded, the best
+use of leftover hours is a **bigger, more diverse dataset for another 14B pass**, not chasing
+a bigger model (see the honest §E3 risk writeup for why 32B is a long-shot, not a sure win).
 
 ```python
 !python oai_studio_train.py auto \
-  --task "an AI that writes, explains and debugs Python code" \
-  --base Qwen/Qwen2.5-Coder-14B-Instruct \
-  --teacher Qwen/Qwen2.5-32B-Instruct \
-  --n 3500 --epochs 3 --maxlen 2048 \
-  --out /kaggle/working/oai-model \
-  --deadline-hours 18
+  --task "a helpful, general-purpose local AI assistant named O-AI — it chats naturally, remembers context, reasons clearly about everyday questions and requests, and writes, explains, and debugs code across languages" \
+  --preset max \
+  --n 6000 \
+  --seed-file oai_seed.jsonl \
+  --out /kaggle/working/oai-model-v2 \
+  --deadline-hours 10
 ```
+- Just `--n` raised from 3500 → 6000 (more, more-diverse examples — the single biggest lever)
+  — everything else stays the same 14B/32B-teacher setup that already worked.
 - The **32B teacher** loads in 4-bit (~18 GB) only during synthesis, then is freed before
   the 14B student trains — so the two never need to fit at once. If synthesis OOMs, drop
   the teacher to `Qwen/Qwen2.5-14B-Instruct` (safe) or add `--no-research`.
-- Rough time: ~**6–10 h** (bigger data + bigger model), still well inside 20 h.
 - **RAM check:** merging a 14B to fp16 needs ~**28–30 GB system RAM** (not VRAM). A100
   boxes usually have plenty; if the merge fails with an OOM on RAM, use a **7B base**
   instead, or tell me and I'll switch the merge to a low-RAM path.
-- If GPU VRAM OOMs during training: `--maxlen 1536` (and the script already uses gradient
-  checkpointing + batch size 2). Still tight? Step down to `Qwen/Qwen2.5-7B-Instruct`.
+- If GPU VRAM OOMs during training: `--maxlen 1536` (the script already uses gradient
+  checkpointing + batch size 2). Still tight? Step down to `--preset balanced` (7B).
 
 **Honest take:** a 14B trained on a big, diverse, critic-filtered dataset is the strongest
-result you can **safely** get from this slot. If you still have hours to spare after it, you
-can *gamble* them on a 32B — see §E3. But bank the 14B first.
+result you can **safely** get from this slot. Only after this is downloaded too should you
+consider *gambling* remaining hours on a 32B — see §E3.
 
 ## E3. LONG-SHOT ONLY — a 32B with spare hours (`--preset ultra`)
 
@@ -165,8 +186,9 @@ will show up as a near-0% pass rate rather than something you deploy unknowingly
 ```python
 # ONLY after the 14B is downloaded. Give it a hard deadline so it self-exports in time.
 !python oai_studio_train.py auto \
-  --task "an AI that writes, explains and debugs Python code" \
+  --task "a helpful, general-purpose local AI assistant named O-AI — it chats naturally, remembers context, reasons clearly about everyday questions and requests, and writes, explains, and debugs code across languages" \
   --preset ultra \
+  --seed-file oai_seed.jsonl \
   --out /kaggle/working/oai-32b \
   --deadline-hours 8        # <-- however many spare hours you actually have
 ```
