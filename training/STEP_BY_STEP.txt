@@ -1,0 +1,193 @@
+O-AI A100 TRAINING — SIMPLE STEP BY STEP
+Slot: 2026-07-18, 10:00 IST to 08:00 IST next day (~22 hours)
+=========================================================
+
+BEFORE YOU START
+-----------------
+Have these 3 files ready to upload (from the training/ folder):
+  1. oai_studio_train.py
+  2. requirements.txt
+  3. oai_seed.jsonl
+
+Upload them into the notebook's working directory when the status
+says "Ready for File Copy" (about 08:30 IST).
+
+Then at 10:00 IST, go cell by cell, IN THIS ORDER. Do not skip any step.
+Each step below = one thing to paste into ONE cell, then run it
+(Shift+Enter, or the Run/Play button), then wait for it to finish
+before doing the next step.
+
+
+===========================================================
+STEP 1 — INSTALL
+===========================================================
+PASTE THIS AND RUN:
+
+import numpy as _np_before
+_np_before_ver = _np_before.__version__
+!pip install -q -r requirements.txt
+import torch; print("GPU:", torch.cuda.get_device_name(0), "| VRAM GB:", round(torch.cuda.get_device_properties(0).total_memory/1e9,1))
+import numpy
+if numpy.__version__ != _np_before_ver:
+    print(f"WARNING: numpy changed {_np_before_ver} -> {numpy.__version__} - RESTART KERNEL NOW")
+else:
+    print("numpy unchanged - safe to continue.")
+
+WAIT: about 2-4 minutes.
+
+WHAT YOU SHOULD SEE (GOOD):
+  GPU: A100 ... | VRAM GB: 20 (or close to it)
+  numpy unchanged - safe to continue.
+  --> SAFE TO CONTINUE to Step 2.
+
+IF YOU SEE THIS INSTEAD (numpy warning):
+  WARNING: numpy changed ...
+  --> DO THIS: Restart the kernel (menu: Kernel/Runtime -> Restart),
+      then run THIS SAME STEP 1 CELL AGAIN. Once it says
+      "numpy unchanged" instead of the warning, continue to Step 2.
+
+IF YOU SEE AN ERROR / RED TEXT instead of GPU info:
+  --> STOP. Copy the full error text and send it to me. Don't continue.
+
+
+===========================================================
+STEP 2 — SMOKE TEST (do NOT skip this)
+===========================================================
+PASTE THIS AND RUN:
+
+!python oai_studio_train.py auto --task "an AI that writes Python code" \
+  --preset fast --n 40 --epochs 1 --no-export --seed-file oai_seed.jsonl \
+  --out /kaggle/working/smoke --deadline-hours 1
+
+WAIT: about 10 minutes.
+
+WHAT YOU SHOULD SEE (GOOD):
+  Lines starting with [00:0...] logging progress, including:
+    "completion-only loss ON"
+    "synthesize: ..."
+    "train: ..."
+    a line ending in something like "pass rate = X/Y = NN%"
+  --> If you see a pass-rate line and no red error text,
+      SAFE TO CONTINUE to Step 3 (the real run).
+
+IF IT ERRORS (red text / "Traceback" / the cell stops with an error):
+  --> STOP. Copy the last 20-30 lines of the error and send them to me.
+      Do NOT run Step 3 yet — get this fixed first, it's only a 10 min
+      test so nothing is lost by pausing here.
+
+
+===========================================================
+STEP 3 — THE REAL RUN (this is the big one, ~6-10 hours)
+===========================================================
+PASTE THIS AND RUN:
+
+!python oai_studio_train.py auto \
+  --task "a helpful, general-purpose local AI assistant named O-AI - it chats naturally, remembers context, reasons clearly about everyday questions and requests, and writes, explains, and debugs code across languages" \
+  --preset max \
+  --seed-file oai_seed.jsonl \
+  --out /kaggle/working/oai-model --deadline-hours 18
+
+WAIT: 6-10 hours. You do NOT need to sit and watch it. Check back
+every hour or two.
+
+WHAT YOU SHOULD SEE WHILE IT RUNS (GOOD — just keep waiting):
+  Timestamped log lines like:
+    "discover: ..."
+    "synthesize: ..."  (this part takes the longest, 2-4 hrs)
+    "train: ..."
+    "evaluate: ..."
+    "export: ..."
+  This is all normal. No action needed while these are printing.
+
+WHAT YOU SHOULD SEE WHEN IT'S DONE (GOOD):
+  A line that says:
+    "AUTO DONE.  Model: ... "
+    "AUTO DONE.  Quality: XX/YY = NN% pass rate ..."
+  --> SAFE TO CONTINUE to Step 4 (download).
+  A pass rate above 40-50% is a healthy result. Lower than that
+  still gives you a usable model, just not as sharp.
+
+IF THE CELL ERRORS OR STOPS PARTWAY (crash, disconnect, etc.):
+  --> Don't panic. Just run THIS SAME STEP 3 CELL AGAIN, unchanged.
+      It will reuse the dataset it already made and resume training
+      from its last save point — so you only lose minutes, not hours.
+
+IF IT SAYS SOMETHING ABOUT "OUT OF MEMORY" OR "OOM":
+  --> Change --preset max to --preset balanced in the command above,
+      and run it again. This uses a smaller (7B) model instead of 14B —
+      still a real, working O-AI, just not as large.
+
+
+===========================================================
+STEP 4 — DOWNLOAD (do this the MOMENT Step 3 finishes)
+===========================================================
+PASTE THIS AND RUN:
+
+import glob, os
+ggufs = sorted(glob.glob('/kaggle/working/oai-model/*.gguf'), key=os.path.getsize, reverse=True)
+for g in ggufs: print(g, "-", round(os.path.getsize(g)/1e9,2), "GB")
+print("MODEL_CARD:", glob.glob('/kaggle/working/oai-model/MODEL_CARD.md'))
+
+WHAT YOU SHOULD SEE (GOOD):
+  A file path ending in "...Q4_K_M.gguf" with a size roughly
+  4-9 GB printed next to it, plus a MODEL_CARD.md path.
+  --> SAFE TO CONTINUE: now actually download both files using
+      the platform's file/output download panel (or, if it's a
+      Colab-style notebook: from google.colab import files;
+      files.download(ggufs[0])  ).
+
+IF THE .gguf FILE SIZE LOOKS TINY (under ~100 MB, like a few KB or MB):
+  --> Something went wrong in the export step. The trained model
+      itself is still safe in /kaggle/working/oai-model/merged —
+      download that whole folder if you can, and tell me. Don't
+      throw away the session yet.
+
+REMEMBER: the notebook session is TEMPORARY. Anything you don't
+download before the session ends is gone for good. Download as
+soon as Step 3 says "AUTO DONE" — don't wait.
+
+
+===========================================================
+STEP 5 — LOAD IT IN O-AI (on your own PC, after downloading)
+===========================================================
+1. Copy the downloaded .gguf file into O-AI's models folder:
+   Open the O-AI app -> Settings -> Backup -> "Open Folder" ->
+   go into the "oai-models" folder -> paste the .gguf there.
+2. In O-AI: Model Manager -> select your new model -> Load.
+3. Chat with it. It's your own model, running fully offline.
+
+
+===========================================================
+IF YOU HAVE SPARE HOURS LEFT AFTER STEP 3 FINISHES
+===========================================================
+Don't try to jump to a bigger model. Instead, run Step 3's exact
+command again but change:
+  --out /kaggle/working/oai-model
+to:
+  --out /kaggle/working/oai-model-v2
+and add:
+  --n 6000
+This makes the SAME safe 14B model, just with more training
+examples (smarter), using the hours you have left. This is the
+best use of spare time.
+
+Only if you truly have nothing else to do with leftover hours,
+and ONLY after the above is downloaded too, you can experiment
+with --preset ultra (a 32B model). This is a genuine long shot —
+it may crash or fail outright. That is expected and fine; you
+already have your real model saved by this point. See the full
+INDIAAI_RUNBOOK.md file, section E3, for that command if you want
+to try it.
+
+
+===========================================================
+QUICK REFERENCE — WHAT "SAFE TO CONTINUE" LOOKS LIKE OVERALL
+===========================================================
+Step 1: "numpy unchanged - safe to continue."      -> go to Step 2
+Step 2: a "pass rate = X/Y = NN%" line, no errors  -> go to Step 3
+Step 3: "AUTO DONE.  Model: ..." line              -> go to Step 4
+Step 4: a .gguf file a few GB in size is listed    -> download it
+Step 5: model loads and chats in the O-AI app      -> done!
+
+Any red error text / "Traceback" at any step = STOP, copy the
+error, send it to me before continuing.
