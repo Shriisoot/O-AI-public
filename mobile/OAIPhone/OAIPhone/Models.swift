@@ -31,6 +31,37 @@ struct DeviceInfo: Identifiable, Equatable {
     }
 
     var isDesktop: Bool { type == "desktop" }
+
+    /// A device counts as online only if it *claims* to be online AND its heartbeat is
+    /// fresh. Both the PC and phone heartbeat every ~20s, so anything older than this
+    /// window means the app was closed / crashed / lost network — even though the last
+    /// `online:true` it wrote is still sitting in Firestore. This is what makes the phone
+    /// stop saying "connected" the moment the PC app is actually gone.
+    static let freshnessWindow: TimeInterval = 50
+
+    func isOnline(asOf now: Date = Date()) -> Bool {
+        online && now.timeIntervalSince(lastSeen) < DeviceInfo.freshnessWindow
+    }
+
+    /// Human "last seen 2m ago" for offline devices.
+    func lastSeenText(asOf now: Date = Date()) -> String {
+        let secs = max(0, now.timeIntervalSince(lastSeen))
+        if secs < 60 { return "just now" }
+        if secs < 3600 { return "\(Int(secs / 60))m ago" }
+        if secs < 86400 { return "\(Int(secs / 3600))h ago" }
+        return "\(Int(secs / 86400))d ago"
+    }
+
+    /// Platform → friendly OS label for the Devices list.
+    var platformLabel: String {
+        switch platform {
+        case "darwin": return "macOS"
+        case "win32":  return "Windows"
+        case "linux":  return "Linux"
+        case "ios":    return "iOS"
+        default:       return platform
+        }
+    }
 }
 
 // MARK: - Message  (users/{uid}/messages/{msgId})
@@ -186,6 +217,7 @@ struct PhoneCommand: Identifiable, Equatable {
     let payload: String
     let label: String
     let status: String
+    let toDevice: String     // "" = any phone; otherwise the specific ios-… device id
     let ts: Date
 
     init(id: String, data: [String: Any]) {
@@ -194,8 +226,12 @@ struct PhoneCommand: Identifiable, Equatable {
         self.payload = data["payload"] as? String ?? ""
         self.label = data["label"] as? String ?? ""
         self.status = data["status"] as? String ?? "pending"
+        self.toDevice = data["toDevice"] as? String ?? ""
         self.ts = Date(millis: data["ts"])
     }
+
+    /// Is this command meant for the given device? Empty target = broadcast to any phone.
+    func targets(_ deviceId: String) -> Bool { toDevice.isEmpty || toDevice == deviceId }
 
     var asAction: DeviceAction {
         switch type {

@@ -20,6 +20,9 @@ struct VoiceChatView: View {
     @State private var aiText = ""
     @State private var continuous = false
     @State private var wired = false
+    @State private var turnTask: Task<Void, Never>?     // the in-flight converse() turn
+    @State private var emptyStreak = 0                  // consecutive silent turns (continuous mode)
+    private let maxEmptyStreak = 3                       // give up hands-free after this many silences
 
     var body: some View {
         ZStack {
@@ -42,7 +45,13 @@ struct VoiceChatView: View {
             wire()
             Task { await speech.requestAuthorization() }
         }
-        .onDisappear { speech.stopListening(); speech.stopSpeaking() }
+        .onDisappear {
+            turnTask?.cancel()                 // don't let a reply arrive & speak after we leave
+            turnTask = nil
+            speech.stopListening()
+            speech.stopSpeaking()
+            phase = .idle
+        }
         .onChange(of: speech.isSpeaking) { speaking in
             if !speaking, phase == .speaking {
                 phase = .idle
@@ -50,7 +59,17 @@ struct VoiceChatView: View {
             }
         }
         .onChange(of: speech.isListening) { listening in
-            if !listening, phase == .listening { phase = .idle }
+            // A listening turn ended. If a real transcript came in, handle() already moved
+            // us to .thinking (guard below is false). If it ended empty and we're hands-free,
+            // re-arm — up to a few silences — so a thinking pause doesn't kill the conversation.
+            if !listening, phase == .listening {
+                if continuous && emptyStreak < maxEmptyStreak {
+                    emptyStreak += 1
+                    startTurn(resetStreak: false)
+                } else {
+                    phase = .idle
+                }
+            }
         }
     }
 
@@ -59,7 +78,7 @@ struct VoiceChatView: View {
     private var header: some View {
         VStack(spacing: 4) {
             Text("Voice").font(.largeTitle.bold())
-            Text(pcOnline ? "Connected to your PC" : "PC offline — replies will wait")
+            Text(pcOnline ? "Using your PC's model" : "Offline — answering on-device")
                 .font(.footnote)
                 .foregroundStyle(pcOnline ? OAITheme.cyan : .secondary)
         }
@@ -141,23 +160,33 @@ struct VoiceChatView: View {
         }
     }
 
-    private func startTurn() {
+    private func startTurn(resetStreak: Bool = true) {
         guard speech.authorized else { return }
+        if resetStreak { emptyStreak = 0 }       // a fresh, user-initiated turn
         aiText = ""
         userText = ""
         phase = .listening
-        speech.startListening()
+        // If the mic/session can't start (call/Siri active, permission revoked…), don't
+        // strand the UI on "Listening…" — drop straight back to idle.
+        if !speech.startListening() { phase = .idle }
     }
 
     private func handle(_ text: String) {
+        emptyStreak = 0                          // got real speech → reset the silence counter
         userText = text
         aiText = ""
         phase = .thinking
-        Task {
-            let reply = await service.sendAndAwaitReply(text)
+        turnTask?.cancel()
+        turnTask = Task {
+            // Always comes back with something to say: the PC's model when it's online,
+            // otherwise the phone's own on-device brain — so voice never dead-ends.
+            let (reply, _) = await service.converse(text)
+            // The user may have left the screen (or started another turn) during the await.
+            guard !Task.isCancelled, phase == .thinking else { return }
             aiText = reply
             if reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 phase = .idle                    // nothing to speak → don't get stuck on "speaking"
+                if continuous { startTurn(resetStreak: false) }
             } else {
                 phase = .speaking
                 speech.speak(reply)
@@ -182,7 +211,7 @@ struct VoiceChatView: View {
         }
     }
 
-    private var pcOnline: Bool { service.devices.contains { $0.isDesktop && $0.online } }
+    private var pcOnline: Bool { service.pcOnline }
 }
 
 // MARK: - Animated orb

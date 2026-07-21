@@ -810,6 +810,13 @@ button, .ni, .ibtn, .sbtn, .btn, .pi, .tb-dot,
           <div><span style="color:var(--text2);">🪶 Only 4&#8209;8 GB RAM</span> → <strong style="color:var(--text);">O&#8209;AI Lite 1.5B</strong></div>
         </div>
       </div>
+      <div style="display:flex;gap:8px;margin-bottom:10px;align-items:center;">
+        <button id="browse-gguf-btn" style="padding:8px 16px;border-radius:8px;border:1px solid var(--accent);background:var(--accent);color:#fff;font-size:13px;font-weight:600;cursor:pointer;display:flex;align-items:center;gap:6px;" title="Load a .gguf file from anywhere on your PC">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          Browse &amp; Load GGUF
+        </button>
+        <span style="font-size:11px;color:var(--text3);">Load a .gguf model from any drive or folder</span>
+      </div>
       <div id="model-list" style="display:flex;flex-direction:column;gap:10px;"></div>
       <div style="background:var(--s1);border:1px solid var(--border);border-radius:9px;padding:12px 16px;font-size:12px;color:var(--text2);line-height:1.6;">
         <strong style="color:var(--text);">100% Built-in</strong> — O&#8209;AI downloads and runs models directly. No Ollama. No terminal. Just click Download then Load. One model loads at a time — switch anytime.
@@ -3335,6 +3342,19 @@ function renderModels(){
     else btn=`<button class="mdl-btn" data-dlid="${m.id}" data-dlurl="${m.url}" data-dlfn="${m.fn}">Download</button>`;
     return`<div class="model-row">${badge}<div class="minfo"><div class="mname">${esc(m.name)}${rec}${agentRec}${codeRec}${lowSpec}${flagship}</div><div class="mmeta">${esc(m.fam)} \u00b7 ${m.sz} \u00b7 ${m.ram} GB RAM</div></div><div class="mstats"><div class="mstat"><div class="mstat-v">${m.spd}</div><div class="mstat-l">Speed</div></div><div class="mstat"><div class="mstat-v">${m.q}</div><div class="mstat-l">Quality</div></div><div class="mstat"><div class="mstat-v">${m.sz.replace(' GB','G')}</div><div class="mstat-l">Size</div></div></div>${btn}</div>`;
   }).join('');
+  const extModels=instFiles.filter(m=>m.external&&!MODELS.some(c=>c.fn===m.filename));
+  if(extModels.length){
+    list.innerHTML+='<div style="margin-top:12px;font-size:11px;font-weight:600;color:var(--text2);text-transform:uppercase;letter-spacing:.5px;">External Models</div>';
+    list.innerHTML+=extModels.map(m=>{
+      const isLoaded=cur===m.path;const sz=m.sizeBytes?(m.sizeBytes/(1024*1024*1024)).toFixed(1)+' GB':'?';
+      const badge=isLoaded?'<div class="mbadge on">LOADED</div>':'<div class="mbadge rdy">READY</div>';
+      const dir=m.path.replace(/[/\\][^/\\]+$/,'');
+      let btn;
+      if(isLoaded)btn='<button class="mdl-btn inst" disabled>Loaded ✓</button><button class="mdl-btn" data-unloadfn="'+esc(m.filename)+'" style="margin-left:4px;color:var(--red-c);border-color:var(--red-border);">Unload</button>';
+      else btn=`<button class="mdl-btn load" data-extload="${esc(m.path)}">Load</button><button class="mdl-btn" data-extrem="${esc(m.path)}" style="margin-left:4px;color:var(--red-c);border-color:var(--red-border);">Remove</button>`;
+      return`<div class="model-row">${badge}<div class="minfo"><div class="mname">${esc(m.filename.replace('.gguf',''))}<span style="font-size:9px;margin-left:5px;padding:1px 6px;background:rgba(139,92,246,.12);border:1px solid rgba(139,92,246,.4);border-radius:10px;color:#8b5cf6;">External</span></div><div class="mmeta">${sz} · ${esc(dir)}</div></div>${btn}</div>`;
+    }).join('');
+  }
   list.querySelectorAll('[data-dlid]').forEach(b=>b.addEventListener('click',async()=>{const{dlid,dlurl,dlfn}=b.dataset;dlMap[dlid]={pct:0};renderModels();if(!OAI){notify('OAI not available');return;}try{const r=await OAI.downloadModel({modelId:dlid,url:dlurl,filename:dlfn});if(r?.ok){delete dlMap[dlid];const l=await OAI.getInstalledModels();instFiles=l||[];renderModels();notify(dlfn.replace('.gguf','')+' downloaded! Click Load.','var(--green)');}else if(r?.error!=='cancelled'){delete dlMap[dlid];renderModels();notify('Download failed: '+(r?.error||'unknown'));}}catch(e){delete dlMap[dlid];renderModels();notify('Error: '+e.message);}}));
   list.querySelectorAll('[data-cancelid]').forEach(b=>b.addEventListener('click',()=>{if(OAI)try{OAI.cancelDownload({modelId:b.dataset.cancelid});}catch{}delete dlMap[b.dataset.cancelid];renderModels();notify('Cancelled');}));
   list.querySelectorAll('.load[data-lid]').forEach(b=>b.addEventListener('click',async()=>{
@@ -3370,7 +3390,37 @@ function renderModels(){
     if(OAI)try{await OAI.writeStore(DATA);}catch{}
     updateModelStat();renderModels();notify('Model unloaded — memory freed.','var(--gold)');
   }));
+  list.querySelectorAll('[data-extload]').forEach(b=>b.addEventListener('click',async()=>{
+    const mp=b.dataset.extload;const fn=mp.split(/[/\\]/).pop();
+    b.textContent='Loading…';b.disabled=true;notify('Loading '+fn.replace('.gguf','')+'… may take up to 60 seconds.');
+    if(!OAI){notify('OAI bridge unavailable');b.textContent='Load';b.disabled=false;return;}
+    let store=DATA;try{store=await OAI.readStore();}catch{}
+    try{const r=await OAI.loadModel({modelPath:mp,opts:{threads:store.resourceLimits?.cpuThreads||4,gpuLayers:store.resourceLimits?.gpuEnabled!==false?32:0,contextSize:6144}});
+      if(r?.ok){modelLoaded=true;DATA.loadedModelPath=mp;try{await OAI.writeStore(DATA);}catch{}updateModelStat();notify(fn.replace('.gguf','')+' ready!','var(--green)');}
+      else notify('Load failed: '+(r?.error||'unknown'));
+    }catch(e){notify('Error: '+e.message);}
+    renderModels();
+  }));
+  list.querySelectorAll('[data-extrem]').forEach(b=>b.addEventListener('click',async()=>{
+    const mp=b.dataset.extrem;
+    if(OAI)try{await OAI.removeExternalModel({modelPath:mp});}catch{}
+    instFiles=instFiles.filter(m=>m.path!==mp);
+    if(DATA.loadedModelPath===mp){DATA.loadedModelPath='';modelLoaded=false;if(OAI)try{await OAI.writeStore(DATA);}catch{}updateModelStat();}
+    renderModels();notify('Removed from list (file not deleted)','var(--gold)');
+  }));
 }
+// Browse & Load GGUF from any location
+document.addEventListener('DOMContentLoaded',()=>{
+  const bb=document.getElementById('browse-gguf-btn');
+  if(bb)bb.addEventListener('click',async()=>{
+    if(!OAI){notify('OAI bridge unavailable');return;}
+    const r=await OAI.browseGguf();
+    if(!r?.ok)return;
+    instFiles=await OAI.getInstalledModels()||[];
+    renderModels();
+    notify(r.filename.replace('.gguf','')+' added! Click Load to start.','var(--green)');
+  });
+});
 
 // ── Train LLM (real web crawling) ─────────────────────────────────
 let currentTrainId=null;

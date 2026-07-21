@@ -47,7 +47,7 @@ struct ChatView: View {
                         emptyState.padding(.top, 60)
                     }
                     ForEach(service.messages) { msg in
-                        MessageRow(message: msg).id(msg.id)
+                        MessageRow(message: msg, pcOnline: pcOnline).id(msg.id)
                     }
                     Color.clear.frame(height: 1).id(bottomAnchor)
                 }
@@ -119,9 +119,7 @@ struct ChatView: View {
         }
     }
 
-    private var pcOnline: Bool {
-        service.devices.contains { $0.isDesktop && $0.online }
-    }
+    private var pcOnline: Bool { service.pcOnline }
 
     private var pcStatusText: String {
         pcOnline ? "online" : "offline — replies wait until it's back"
@@ -132,6 +130,7 @@ struct ChatView: View {
 
 private struct MessageRow: View {
     let message: ChatMessage
+    var pcOnline: Bool = true
 
     var body: some View {
         VStack(spacing: 8) {
@@ -173,10 +172,17 @@ private struct MessageRow: View {
 
     private var pendingIndicator: some View {
         HStack(spacing: 8) {
-            ProgressView().scaleEffect(0.8)
-            Text("Waiting for the PC to answer…")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            if pcOnline {
+                ProgressView().scaleEffect(0.8)
+                Text("Waiting for the PC to answer…")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                Image(systemName: "wifi.slash").font(.caption)
+                Text("Your PC is offline. It'll answer when it's back — check the PC app is open with Phone link ON.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             Spacer(minLength: 40)
         }
         .padding(.leading, 4)

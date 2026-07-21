@@ -11,18 +11,35 @@ Built against the already-shipped PC backend (`core/integrations/firebase-sync.j
 
 ## Features
 
-- **Chat** — message the model on your PC (the `messages/` relay).
+- **Chat** — message the model on your PC (the `messages/` relay). While the PC is
+  offline the chat says so plainly instead of spinning forever.
 - **Action commands** — say/type "open google", "search cat videos", "open notepad"
   and the PC opens it (via the desktop's `shell`/app-launch). Add "on my phone"
-  ("open instagram on my phone") and the PC bounces the command back to the phone.
-- **Voice** — a premium hands-free mode: you speak (on-device speech), it sends to
-  the PC, and speaks the reply back, with an animated orb that reacts to your voice.
-- **Assistant** — the phone's own on-device brain (Apple's on-device model on iOS 26
-  where available, else a built-in parser) that runs actions on *this* phone.
+  ("open instagram on my phone and message mom") and the PC hands the whole natural-
+  language task to the phone's **background brain**, which carries out what iOS allows
+  (Siri Shortcuts / app URL schemes / web).
+- **Voice** — a premium hands-free mode: you speak (on-device speech with punctuation),
+  it answers out loud in the most natural voice your device has, with an animated orb
+  that reacts to your voice. **It always replies:** the PC's model when it's online,
+  otherwise the phone's own on-device brain — so a conversation never dead-ends.
 - **PC Chats** — read-only browse of the PC's real chat history (`projects/`).
 - **Models** — see the models installed on the PC and switch which one is loaded
   (writes a `pcCommands` doc; the PC loads it and re-publishes state).
+- **Background brain (no tab)** — Apple's on-device model on iOS 26 where available,
+  else a built-in parser. It has no screen of its own; it runs behind the scenes to
+  carry out PC→phone commands and to answer voice when the PC is unreachable.
 - **Premium loading screen** + a cohesive themed UI (`Theme.swift`).
+
+### Most realistic voice
+The app auto-selects the highest-quality English voice **installed** on the device. For
+the truly natural neural voices, download a *Premium* (or *Enhanced*) voice once, in
+**Settings → Accessibility → Spoken Content → Voices → English** — the app will use it
+automatically the next time it speaks.
+
+### "Is the PC online?" is heartbeat-based
+A desktop counts as online only if its `lastSeen` heartbeat is fresh (< ~50 s). So when
+the PC app is closed, crashes, or drops off Wi-Fi, the phone flips it to *offline* on its
+own within ~15 s — it no longer trusts a stale `online:true` left behind in Firestore.
 
 ### iOS sandbox reality (important)
 An iOS app can open URLs, web/Maps searches, `tel:`/`sms:`, known apps via their URL
@@ -47,12 +64,11 @@ OAIPhone/
   OnDeviceLLM.swift         FoundationModels (iOS 26) + rule-based fallback → DeviceAction
   DeviceActionExecutor.swift Runs a DeviceAction within iOS limits (open URL/app/maps/…)
   Views/
-    RootView.swift          Tabs: Chat · Voice · Assistant · PC Chats · Devices
+    RootView.swift          Tabs: Chat · Voice · PC Chats · Devices
     LoadingView.swift       Animated premium splash
     LoginView.swift         Email/password sign in / create account
     ChatView.swift          The messages/ flow as a chat
     VoiceChatView.swift     Premium hands-free voice conversation (animated orb)
-    AssistantView.swift     On-device agent that controls this phone
     PCChatsView.swift       Read-only browser for the PC's projects/ (real chat history)
     ModelsView.swift        List PC models + switch the loaded one
     DevicesView.swift       devices/ registry + Models link + rename + sign out

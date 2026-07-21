@@ -35,6 +35,13 @@ desktop.ini
 dist/
 out/
 build/
+# ...but keep the packaging resources electron-builder needs (icon, entitlements).
+!build/
+build/*
+!build/icon.png
+!build/*.icns
+!build/*.ico
+!build/entitlements*.plist
 
 # Environment / secrets
 .env

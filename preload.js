@@ -88,6 +88,8 @@ contextBridge.exposeInMainWorld('oai', {
   loadModel:      o=>ipcRenderer.invoke('load-model',o),
   unloadModel:    ()=>ipcRenderer.invoke('unload-model'),
   deleteModel:    o=>ipcRenderer.invoke('delete-model',o),
+  browseGguf:     ()=>ipcRenderer.invoke('browse-gguf'),
+  removeExternalModel: o=>ipcRenderer.invoke('remove-external-model',o),
   // Training
   installEngine:  ()=>ipcRenderer.invoke('install-engine'),
   checkEngine:    ()=>ipcRenderer.invoke('check-engine'),

@@ -50,12 +50,57 @@ final class OnDeviceLLM {
         if #available(iOS 26.0, *), backend == .appleOnDevice {
             do {
                 let session = LanguageModelSession()
-                let r = try await session.respond(to: text)
-                return r.content
+                let prompt = """
+                You are O-AI, a warm, concise voice assistant on the user's phone. Answer in \
+                1–3 natural spoken sentences. Never mention being an AI model. \
+                User said: \(text)
+                """
+                let r = try await session.respond(to: prompt)
+                let c = r.content.trimmingCharacters(in: .whitespacesAndNewlines)
+                return c.isEmpty ? nil : c
             } catch { return nil }
         }
         #endif
         return nil
+    }
+
+    /// A last-resort conversational reply that always returns something natural to say —
+    /// used when neither the PC nor an Apple on-device model is available, so a voice
+    /// chat never dead-ends. Deliberately human and brief (this is spoken aloud).
+    static func smallTalk(_ raw: String) -> String {
+        let t = raw.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        func has(_ words: [String]) -> Bool { words.contains { t.contains($0) } }
+
+        if t.isEmpty { return "I'm listening — what would you like to do?" }
+        if has(["how are you", "how's it going", "how are u", "how you doing"]) {
+            return "I'm doing great, thanks for asking! How are you?"
+        }
+        if has(["hello", "hey", "hi ", "yo ", "what's up", "whats up"]) || t == "hi" || t == "hey" {
+            return "Hey! Good to hear you. What can I help you with?"
+        }
+        if has(["your name", "who are you", "what are you"]) {
+            return "I'm O-AI, your assistant. I can chat, and when your PC is online I can use its bigger model too."
+        }
+        if has(["thank", "thanks", "thx"]) { return "Anytime! Happy to help." }
+        if has(["bye", "goodbye", "see you", "good night", "goodnight"]) {
+            return "Talk soon! I'm here whenever you need me."
+        }
+        if has(["joke", "make me laugh"]) {
+            return "Why did the phone go to therapy? It lost its sense of a-drone. I'm here all week."
+        }
+        if has(["time"]) {
+            let f = DateFormatter(); f.timeStyle = .short
+            return "It's \(f.string(from: Date())) right now."
+        }
+        if has(["date", "today"]) {
+            let f = DateFormatter(); f.dateStyle = .full
+            return "Today is \(f.string(from: Date()))."
+        }
+        if has(["love you"]) { return "That's sweet — I'm glad I can help you out." }
+        if t.hasSuffix("?") {
+            return "Good question. For a detailed answer I'd lean on your PC's model — make sure it's online with Phone link on, and I'll get you a full response. Anything I can open or search in the meantime?"
+        }
+        return "Got it. I can open apps, search the web, or hand a bigger question to your PC's model when it's online. What would you like to do?"
     }
 
     // MARK: FoundationModels
@@ -104,7 +149,7 @@ final class OnDeviceLLM {
         let line = s.split(separator: "\n").first.map(String.init) ?? s
         let parts = line.split(separator: "|", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
         guard parts.count == 2, let kind = DeviceActionKind(rawValue: normalizeKind(parts[0])) else { return nil }
-        if kind == .none { return .none }
+        if kind == .none { return DeviceAction.none }
         return DeviceAction(kind: kind, target: parts[1])
     }
 

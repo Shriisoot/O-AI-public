@@ -3,7 +3,9 @@
 //  O-AI Phone
 //
 //  Switches between the login screen and the signed-in tabs.
-//  Tabs: Chat · Voice · Assistant · PC Chats · Devices.
+//  Tabs: Chat · Voice · PC Chats · Devices.
+//  (The on-device model has no tab — it runs in the background to carry out
+//   PC→phone commands and to answer voice when the PC is offline.)
 //
 
 import SwiftUI
@@ -19,8 +21,6 @@ struct RootView: View {
                         .tabItem { Label("Chat", systemImage: "bubble.left.and.bubble.right.fill") }
                     VoiceChatView()
                         .tabItem { Label("Voice", systemImage: "waveform") }
-                    AssistantView()
-                        .tabItem { Label("Assistant", systemImage: "wand.and.stars") }
                     PCChatsView()
                         .tabItem { Label("PC Chats", systemImage: "laptopcomputer.and.iphone") }
                     DevicesView()

@@ -950,8 +950,16 @@ async function getEngine() {
 }
 function getInstalledModels() {
   ensureDirs();
-  try { return fs.readdirSync(MODELS_DIR).filter(f => f.endsWith('.gguf')).map(f => ({ filename: f, path: path.join(MODELS_DIR, f), sizeBytes: fs.statSync(path.join(MODELS_DIR, f)).size })); }
-  catch { return []; }
+  const results = [];
+  try { fs.readdirSync(MODELS_DIR).filter(f => f.endsWith('.gguf')).forEach(f => {
+    results.push({ filename: f, path: path.join(MODELS_DIR, f), sizeBytes: fs.statSync(path.join(MODELS_DIR, f)).size });
+  }); } catch {}
+  const ext = readStore().externalModels || [];
+  for (const p of ext) {
+    try { if (fs.existsSync(p)) { const st = fs.statSync(p); results.push({ filename: path.basename(p), path: p, sizeBytes: st.size, external: true }); } }
+    catch {}
+  }
+  return results;
 }
 
 // ── Downloads ─────────────────────────────────────────────────────
@@ -1031,6 +1039,8 @@ function createWindow() {
     width:1300, height:840, minWidth:960, minHeight:640,
     backgroundColor:'#080808',
     icon: getOaiIcon(64),
+    show: false,                       // reveal only once painted → no white/half-rendered flash
+    paintWhenInitiallyHidden: true,
     titleBarStyle: PLT==='darwin' ? 'hiddenInset' : 'hidden', frame: false,
     webPreferences: {
       preload: path.join(__dirname,'preload.js'),
@@ -1039,8 +1049,15 @@ function createWindow() {
       sandbox: false,
       webSecurity: false,
       allowRunningInsecureContent: true,
+      backgroundThrottling: false,     // keep the UI smooth (no timer/animation throttling when unfocused)
     }
   });
+  // Show the finished frame in one go — smoother launch than watching it draw.
+  mainWindow.once('ready-to-show', () => { try { mainWindow.show(); mainWindow.focus(); } catch {} });
+  // On macOS, closing to background hides the Dock icon (app.dock.hide below). Restore it on
+  // every reshow so the icon doesn't vanish for the rest of the session and the window comes
+  // back to the foreground properly. (No-op on Windows/Linux.)
+  if (PLT === 'darwin') mainWindow.on('show', () => { try { app.dock?.show(); } catch {} });
   startLocalServer(function(port) {
     mainWindow.loadURL('http://localhost:' + port + '/');
     log('App served from http://localhost:' + port);
@@ -2597,7 +2614,7 @@ app.whenReady().then(() => {
   mainWindow.on('focus',    startResPolling);
   mainWindow.on('blur',     () => { /* keep polling on blur but it self-skips if hidden */ });
 });
-app.on('before-quit', async () => { isQuitting=true; try { flushStoreSync(); } catch {} try { const e=await getEngine(); if(e)await e.unloadModel(); } catch {} });
+app.on('before-quit', async () => { isQuitting=true; try { flushStoreSync(); } catch {} try { if (_fbRelayTimer) { clearInterval(_fbRelayTimer); _fbRelayTimer = null; } } catch {} try { await _fbMarkOfflineBestEffort(); } catch {} try { const e=await getEngine(); if(e)await e.unloadModel(); } catch {} });
 app.on('window-all-closed', () => { if (PLT!=='darwin') app.quit(); });
 app.on('activate', () => { if (BrowserWindow.getAllWindows().length===0) createWindow(); });
 app.on('child-process-gone', (_e, details) => { log('[child-process-gone] ' + JSON.stringify(details)); });
@@ -4247,6 +4264,12 @@ function _parseAssistantIntent(raw) {
   if (phoneRe.test(text))     { scope = 'phone'; body = text.replace(phoneRe, '').replace(/^\s*[:,-]\s*/, '').trim(); }
   else if (pcRe.test(text))   { scope = 'pc';    body = text.replace(pcRe, '').replace(/^\s*[:,-]\s*/, '').trim(); }
   const explicit = scope != null;
+  if (scope === 'phone') {
+    // Hand the phone the whole natural-language task ("open insta and message X").
+    // Its background brain (Siri/Shortcuts first, else the small on-device model)
+    // decides how to carry it out — the PC doesn't try to pre-parse complex tasks.
+    return { scope: 'phone', type: 'assist', payload: body || text };
+  }
   if (!scope) scope = 'pc';                       // a bare "open X" from the phone acts on the PC
   const act = _parseAction(body);
   if (!act) return { scope:'chat' };
@@ -4262,10 +4285,16 @@ async function _executePcAction(act) {
     return { ok:false, msg:'That one only works on your phone — add "on my phone".' };
   } catch (e) { return { ok:false, msg:'PC action failed: ' + e.message }; }
 }
-async function _sendPhoneCommand(c, t, act) {
-  const id = 'cmd-' + Date.now().toString(36) + '-' + Math.floor(Math.random() * 1e6).toString(36);
+async function _sendPhoneCommand(c, t, act, srcId, target) {
+  // Deterministic id derived from the source message id: if answering the message fails and
+  // the relay re-processes it next tick, setDoc overwrites the SAME phoneCommands doc instead
+  // of minting a new one — so the phone's id-based de-dup holds and the action never runs
+  // twice. `target` addresses the specific phone that asked (its fromDevice), so a second
+  // signed-in phone won't also execute it.
+  const id = 'cmd-' + (srcId || (Date.now().toString(36) + '-' + Math.floor(Math.random() * 1e6).toString(36)));
   await firebaseSync.setDoc(c.projectId, t.idToken, 'users/' + c.uid + '/phoneCommands/' + id, {
-    type: act.type, payload: act.payload || '', label: act.label || '', status: 'pending', ts: Date.now(), toDevice: '', origin: 'pc',
+    type: act.type, payload: act.payload || '', label: act.label || '', status: 'pending', ts: Date.now(),
+    toDevice: target || '', origin: 'pc',
   });
   return id;
 }
@@ -4339,7 +4368,7 @@ async function _firebaseRelayTick() {
       try {
         const intent = _parseAssistantIntent(String(m.text || ''));
         if (intent.scope === 'phone') {                          // "... on my phone" → bounce a command back to the phone
-          await _sendPhoneCommand(c, t, intent);
+          await _sendPhoneCommand(c, t, intent, m.id, m.fromDevice);   // deterministic id + target the asking phone
           await firebaseSync.answerMessage(c.projectId, t.idToken, c.uid, m.id, '📱 Sent to your phone: ' + (intent.label || intent.payload || intent.type) + '.', 'answered');
           continue;
         }
@@ -4364,6 +4393,18 @@ function _startFirebaseRelay() {
   if (_fbRelayTimer) return;
   _fbRelayTimer = setInterval(() => { _firebaseRelayTick().catch(() => {}); }, 5000);
   log('[firebase] phone relay loop started (5s poll)');
+}
+// Best-effort "this PC is going away" so the phone flips us to offline promptly on a
+// clean quit. (The phone ALSO treats a stale heartbeat as offline, so a crash/kill is
+// still handled — this just makes the common case instant.) Races a 1.5s timeout so we
+// never hold up app shutdown.
+async function _fbMarkOfflineBestEffort() {
+  try {
+    const c = _fbCfg();
+    if (!c.refreshTokenEnc || !c.projectId || !c.uid || !_networkAllowed()) return;
+    const work = (async () => { const t = await _fbAccessToken(); await firebaseSync.markOffline(c.projectId, t.idToken, c.uid, _fbDeviceId()); })();
+    await Promise.race([work, new Promise(r => setTimeout(r, 1500))]);
+  } catch (_) {}
 }
 ipcMain.handle('engine-status', async () => {
   // Report whether a model is ACTUALLY loaded in this process's engine right now — not just
@@ -4503,6 +4544,17 @@ ipcMain.handle('get-model-status',    ()       => { const e=engineModule; return
 ipcMain.handle('download-model',      (_,o)    => downloadModel(o.modelId,o.url,o.filename,mainWindow));
 ipcMain.handle('cancel-download',     (_,{modelId}) => { const dl=activeDls.get(modelId); if(dl){dl.cancel();activeDls.delete(modelId);} return{ok:true}; });
 ipcMain.handle('delete-model',        (_,{filename}) => { const fp=path.join(MODELS_DIR,filename); try{if(fs.existsSync(fp))fs.unlinkSync(fp);return{ok:true};}catch(e){return{ok:false,error:e.message};} });
+ipcMain.handle('browse-gguf', async () => {
+  const { filePaths } = await dialog.showOpenDialog(mainWindow, { title: 'Select a GGUF model file', filters: [{ name: 'GGUF Models', extensions: ['gguf'] }], properties: ['openFile'] });
+  if (!filePaths?.[0]) return { ok: false };
+  const fp = filePaths[0];
+  const s = readStore(); s.externalModels = s.externalModels || [];
+  if (!s.externalModels.includes(fp)) { s.externalModels.push(fp); writeStore(s); }
+  return { ok: true, path: fp, filename: path.basename(fp), sizeBytes: fs.statSync(fp).size };
+});
+ipcMain.handle('remove-external-model', (_, { modelPath }) => {
+  const s = readStore(); s.externalModels = (s.externalModels || []).filter(p => p !== modelPath); writeStore(s); return { ok: true };
+});
 ipcMain.handle('start-training', async(_,{trainId,description,tier,fileContents}) => { runRealTraining(trainId,description,tier,mainWindow,fileContents||[]).catch(console.error); return{ok:true}; });
 ipcMain.handle('read-train-file', async(_,filePath) => {
   try {

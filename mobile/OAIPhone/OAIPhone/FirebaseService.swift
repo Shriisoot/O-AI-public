@@ -34,6 +34,23 @@ final class FirebaseService: ObservableObject {
     @Published var lastCommandToast: String?
     @Published private(set) var sending = false
 
+    /// Ticks every ~15s so freshness-based online status re-evaluates even when no
+    /// Firestore change fires (e.g. the PC silently went away and stopped heartbeating).
+    @Published private(set) var clock = Date()
+    private var clockTimer: Timer?
+
+    /// The on-device brain — used in the background to carry out PC→phone commands
+    /// ("open insta on my phone and message X") via Siri/Shortcuts or the small model.
+    private let brain = OnDeviceLLM()
+
+    /// Is at least one desktop truly reachable right now (fresh heartbeat)?
+    var pcOnline: Bool { devices.contains { $0.isDesktop && $0.isOnline(asOf: clock) } }
+
+    /// The primary desktop (if any), preferring an online one.
+    var primaryDesktop: DeviceInfo? {
+        devices.filter { $0.isDesktop }.sorted { $0.isOnline(asOf: clock) && !$1.isOnline(asOf: clock) }.first
+    }
+
     // Lazy so simply constructing this object (which SwiftUI does even on the
     // pre-configure Setup screen) never touches Firebase before FirebaseApp.configure().
     private lazy var db = Firestore.firestore()
@@ -262,12 +279,51 @@ final class FirebaseService: ObservableObject {
     private func runPhoneCommands(_ cmds: [PhoneCommand]) async {
         guard let uid = uid else { return }
         for cmd in cmds where !handledCommands.contains(cmd.id) {
+            // Only run commands addressed to this device (or broadcast). Prevents a second
+            // signed-in phone (e.g. an iPad) from also executing an "on my phone" action.
+            guard cmd.targets(thisDeviceId) else { continue }
             handledCommands.insert(cmd.id)
-            let (ok, detail) = await DeviceActionExecutor.execute(cmd.asAction)
+
+            // "assist" carries a raw natural-language task ("open insta and message X").
+            // The background brain (Apple on-device model, else the rule parser) turns it
+            // into a concrete action; the executor prefers a Siri Shortcut when one fits,
+            // else opens the app/URL — everything iOS actually permits.
+            let action: DeviceAction
+            if cmd.type == "assist" {
+                action = await brain.interpret(cmd.payload)
+            } else {
+                action = cmd.asAction
+            }
+
+            let (ok, detail): (Bool, String)
+            if action.isNone {
+                (ok, detail) = (false, "Couldn't work out how to do that on the phone.")
+            } else {
+                (ok, detail) = await DeviceActionExecutor.execute(action)
+            }
             lastCommandToast = ok ? detail : "PC command failed: \(detail)"
             try? await db.collection("users").document(uid).collection("phoneCommands").document(cmd.id)
                 .updateData(["status": ok ? "done" : "error", "result": detail, "doneTs": Date.nowMillis])
         }
+    }
+
+    // MARK: On-device conversation (voice fallback when the PC is unreachable)
+
+    /// Always returns something to say. Tries the PC's model first when it's online;
+    /// otherwise (or on timeout/empty) answers with the on-device brain so a voice
+    /// conversation never dead-ends on "your PC didn't answer".
+    func converse(_ text: String) async -> (reply: String, source: String) {
+        if pcOnline {
+            let pc = await sendAndAwaitReply(text, timeout: 25)
+            let trimmed = pc.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty && !pc.hasPrefix("Your PC didn't answer") {
+                return (pc, "PC")
+            }
+        }
+        if let local = await brain.chat(text), !local.isEmpty {
+            return (local, "on-device")
+        }
+        return (OnDeviceLLM.smallTalk(text), "on-device")
     }
 
     // MARK: Model switching  (phone → PC, users/{uid}/pcCommands)
@@ -283,7 +339,7 @@ final class FirebaseService: ObservableObject {
 
     // MARK: Voice — send one message and await the PC's reply on that doc
 
-    func sendAndAwaitReply(_ raw: String) async -> String {
+    func sendAndAwaitReply(_ raw: String, timeout: TimeInterval = 90) async -> String {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let uid = uid, !text.isEmpty else { return "" }
         let ref = messagesRef(uid).document()
@@ -305,7 +361,7 @@ final class FirebaseService: ObservableObject {
                     cont.resume(returning: (d["reply"] as? String) ?? "")
                 }
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 90) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + timeout) {
                 if !finished {
                     finished = true
                     reg?.remove()
@@ -319,21 +375,33 @@ final class FirebaseService: ObservableObject {
 
     private func startHeartbeat() {
         stopHeartbeat()
+        // Re-evaluate freshness against the real current time NOW — Timer's first fire is
+        // 15s away, and without this a stale `clock` (frozen while backgrounded) would show
+        // a since-departed PC as "online" for up to 15s after returning to the foreground.
+        clock = Date()
         // ~20s cadence, matching the PC.
         heartbeatTimer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in
             Task { @MainActor in await self?.heartbeat() }
+        }
+        // A separate, faster clock so "PC online?" re-evaluates from lastSeen freshness
+        // even when nothing changes in Firestore (the PC just vanished).
+        clockTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.clock = Date() }
         }
     }
 
     private func stopHeartbeat() {
         heartbeatTimer?.invalidate()
         heartbeatTimer = nil
+        clockTimer?.invalidate()
+        clockTimer = nil
     }
 
     // MARK: Scene phase (from the App)
 
     func onForeground() {
         guard isSignedIn else { return }
+        clock = Date()                 // recompute "PC online?" against real time immediately
         Task { await heartbeat() }
         startHeartbeat()
     }

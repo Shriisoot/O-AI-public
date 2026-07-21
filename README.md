@@ -68,6 +68,21 @@ npm install
 npm start
 ```
 
+### Build a native app (macOS / Windows)
+
+O-AI is the same Electron app on every OS — `npm start` already runs it natively on a
+Mac. To build a distributable **macOS app** (or a Windows installer):
+
+```bash
+npm install
+npm run dist:mac     # → dist/O-AI-*.dmg  and  dist/O-AI-*-mac.zip  (arm64 + x64)
+npm run dist:win     # → dist/O-AI Setup *.exe   (run on Windows)
+```
+
+The Mac and Windows builds share the same UI and the same account. **Sign in to the same
+O-AI account on both and each machine registers itself as its own device** — your phone's
+**Devices** tab picks up the new Mac (or PC) automatically, live, within a few seconds.
+
 ### Download a Model
 
 1. Launch O-AI

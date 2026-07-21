@@ -1,14 +1,55 @@
 {
   "name": "o-ai",
   "version": "1.0.0",
+  "description": "O-AI — a fully local AI desktop app, with a phone companion linked over Firebase.",
+  "author": "O-AI",
   "main": "main.js",
   "type": "commonjs",
   "scripts": {
     "start": "electron .",
-    "test": "node test/run-all.js"
+    "test": "node test/run-all.js",
+    "dist": "electron-builder",
+    "dist:mac": "electron-builder --mac",
+    "dist:win": "electron-builder --win",
+    "pack": "electron-builder --dir"
+  },
+  "build": {
+    "appId": "com.oai.desktop",
+    "productName": "O-AI",
+    "files": [
+      "**/*",
+      "!TrailFULL/**",
+      "!o-code-demo/**",
+      "!test/**",
+      "!**/*.md",
+      "!dist/**"
+    ],
+    "directories": { "output": "dist", "buildResources": "build" },
+    "mac": {
+      "target": [
+        { "target": "dmg", "arch": ["arm64", "x64"] },
+        { "target": "zip", "arch": ["arm64", "x64"] }
+      ],
+      "category": "public.app-category.productivity",
+      "icon": "build/icon.png",
+      "darkModeSupport": true,
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false
+    },
+    "win": {
+      "target": [{ "target": "nsis", "arch": ["x64"] }],
+      "icon": "build/icon.png"
+    },
+    "linux": {
+      "target": ["AppImage"],
+      "icon": "build/icon.png",
+      "category": "Utility"
+    },
+    "nsis": { "oneClick": false, "allowToChangeInstallationDirectory": true }
   },
   "devDependencies": {
-    "electron": "^31.0.0"
+    "electron": "^31.0.0",
+    "electron-builder": "^24.13.3"
   },
   "optionalDependencies": {
     "node-llama-cpp": "3.18.1"
