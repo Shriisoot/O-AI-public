@@ -124,21 +124,38 @@ async function listDocs(projectId, idToken, collPath) {
   if (r.status !== 200) throw new Error('Firestore list failed (HTTP ' + r.status + '): ' + _authErr(r));
   return ((r.json && r.json.documents) || []).map(d => Object.assign({ id: _docId(d.name) }, _fromFields(d.fields)));
 }
-// Structured query: pending messages for a given target device.
-async function queryPending(projectId, idToken, uid, toDevice, limit = 10) {
+// Fetch all pending docs in a sub-collection, oldest-first.
+//
+// IMPORTANT: this uses a SINGLE equality filter (status == 'pending') and NO
+// server-side orderBy on purpose. The old query combined two equality filters
+// (toDevice + status) AND an orderBy on a third field (ts) — Firestore requires a
+// hand-created COMPOSITE INDEX for that, and without it runQuery returns HTTP 400.
+// The relay swallowed that error, so every phone message sat on "pending" forever
+// ("waiting for your desktop to reply"). A lone equality filter is served by the
+// automatic single-field index, so this always works with zero setup. We do the
+// remaining filtering (toDevice) and ordering (ts) in JS, which is trivial at this
+// scale (≤100 pending docs).
+async function _queryPendingRaw(projectId, idToken, uid, collectionId) {
   const body = { structuredQuery: {
-    from: [{ collectionId: 'messages' }],
-    where: { compositeFilter: { op: 'AND', filters: [
-      { fieldFilter: { field: { fieldPath: 'toDevice' }, op: 'EQUAL', value: { stringValue: toDevice } } },
-      { fieldFilter: { field: { fieldPath: 'status' }, op: 'EQUAL', value: { stringValue: 'pending' } } },
-    ] } },
-    orderBy: [{ field: { fieldPath: 'ts' }, direction: 'ASCENDING' }],
-    limit,
+    from: [{ collectionId }],
+    where: { fieldFilter: { field: { fieldPath: 'status' }, op: 'EQUAL', value: { stringValue: 'pending' } } },
+    limit: 100,
   } };
   const r = await _req('POST', FS_HOST, _base(projectId) + '/users/' + uid + ':runQuery', _bearer(idToken), body);
   if (r.status !== 200) throw new Error('Firestore query failed (HTTP ' + r.status + '): ' + _authErr(r));
   return ((r.json) || []).filter(row => row.document).map(row =>
-    Object.assign({ id: _docId(row.document.name) }, _fromFields(row.document.fields)));
+    Object.assign({ id: _docId(row.document.name) }, _fromFields(row.document.fields)))
+    .sort((a, b) => (a.ts || 0) - (b.ts || 0));
+}
+// Pending messages for a target device (JS-filtered by toDevice — no composite index).
+async function queryPending(projectId, idToken, uid, toDevice, limit = 10) {
+  const rows = await _queryPendingRaw(projectId, idToken, uid, 'messages');
+  return rows.filter(m => m.toDevice === toDevice).slice(0, limit);
+}
+// Pending docs in an arbitrary command sub-collection (e.g. 'pcCommands').
+async function fetchPendingDocs(projectId, idToken, uid, collectionId, limit = 10) {
+  const rows = await _queryPendingRaw(projectId, idToken, uid, collectionId);
+  return rows.slice(0, limit);
 }
 
 // ── High-level helpers ────────────────────────────────────────────
@@ -177,7 +194,7 @@ service cloud.firestore {
 
 module.exports = {
   signInWithPassword, signUp, refreshIdToken,
-  setDoc, updateDoc, listDocs, queryPending,
+  setDoc, updateDoc, listDocs, queryPending, fetchPendingDocs,
   registerDevice, heartbeat, markOffline, listDevices, fetchPendingForDesktop, answerMessage,
   _toFields, _fromFields, _toValue, _fromValue, SECURITY_RULES,
 };

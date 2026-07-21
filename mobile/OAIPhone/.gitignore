@@ -1,0 +1,14 @@
+# Xcode / SwiftPM build artifacts
+build/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+.DS_Store
+
+# Xcode's resolved SPM cache (safe to regenerate; keep Package.resolved if you
+# want pinned versions, remove the next line to commit it)
+# OAIPhone.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+
+# Do NOT commit real Firebase credentials. The placeholder GoogleService-Info.plist
+# IS committed on purpose; if you drop in your real one, keep it out of git:
+# GoogleService-Info.plist

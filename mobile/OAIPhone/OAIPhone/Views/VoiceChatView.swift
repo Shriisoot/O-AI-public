@@ -1,0 +1,263 @@
+//
+//  VoiceChatView.swift
+//  O-AI Phone
+//
+//  Hands-free voice conversation with the O-AI on your PC. You speak, it listens
+//  (on-device speech), sends the text to the PC, then speaks the reply back — with
+//  an animated orb that reacts to your voice and the current phase.
+//
+
+import SwiftUI
+
+struct VoiceChatView: View {
+    @EnvironmentObject private var service: FirebaseService
+    @StateObject private var speech = SpeechManager()
+    @Environment(\.colorScheme) private var scheme
+
+    enum Phase { case idle, listening, thinking, speaking }
+    @State private var phase: Phase = .idle
+    @State private var userText = ""
+    @State private var aiText = ""
+    @State private var continuous = false
+    @State private var wired = false
+
+    var body: some View {
+        ZStack {
+            OAITheme.backdrop(scheme)
+
+            VStack(spacing: 22) {
+                header
+                Spacer()
+                VoiceOrb(level: speech.audioLevel, phase: phase)
+                    .frame(height: 260)
+                    .onTapGesture { toggle() }
+                statusLine
+                captions
+                Spacer()
+                controls
+            }
+            .padding(24)
+        }
+        .onAppear {
+            wire()
+            Task { await speech.requestAuthorization() }
+        }
+        .onDisappear { speech.stopListening(); speech.stopSpeaking() }
+        .onChange(of: speech.isSpeaking) { speaking in
+            if !speaking, phase == .speaking {
+                phase = .idle
+                if continuous { startTurn() }
+            }
+        }
+        .onChange(of: speech.isListening) { listening in
+            if !listening, phase == .listening { phase = .idle }
+        }
+    }
+
+    // MARK: pieces
+
+    private var header: some View {
+        VStack(spacing: 4) {
+            Text("Voice").font(.largeTitle.bold())
+            Text(pcOnline ? "Connected to your PC" : "PC offline — replies will wait")
+                .font(.footnote)
+                .foregroundStyle(pcOnline ? OAITheme.cyan : .secondary)
+        }
+    }
+
+    private var statusLine: some View {
+        Text(statusText)
+            .font(.headline)
+            .foregroundStyle(.secondary)
+            .animation(.default, value: phase)
+    }
+
+    private var captions: some View {
+        VStack(spacing: 12) {
+            if !userText.isEmpty {
+                caption(userText, tint: .primary, align: .trailing, tag: "You")
+            }
+            if !aiText.isEmpty {
+                caption(aiText, tint: OAITheme.violet, align: .leading, tag: "O-AI")
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 90, alignment: .top)
+        .animation(.easeInOut, value: aiText)
+        .animation(.easeInOut, value: userText)
+    }
+
+    private func caption(_ text: String, tint: Color, align: HorizontalAlignment, tag: String) -> some View {
+        VStack(alignment: align, spacing: 3) {
+            Text(tag.uppercased()).font(.caption2.weight(.bold)).foregroundStyle(tint.opacity(0.8))
+            Text(text).font(.callout).foregroundStyle(.primary)
+                .multilineTextAlignment(align == .leading ? .leading : .trailing)
+                .lineLimit(4)
+        }
+        .frame(maxWidth: .infinity, alignment: align == .leading ? .leading : .trailing)
+        .padding(14)
+        .glassCard(cornerRadius: 18)
+    }
+
+    private var controls: some View {
+        VStack(spacing: 16) {
+            Button(action: toggle) {
+                Image(systemName: micIcon)
+                    .font(.system(size: 30, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 78, height: 78)
+                    .background(phase == .listening ? OAITheme.pink : OAITheme.indigo, in: Circle())
+                    .shadow(color: OAITheme.violet.opacity(0.5), radius: 16, y: 6)
+            }
+            .disabled(!speech.authorized && !speech.authDenied)
+
+            Toggle(isOn: $continuous) {
+                Label("Continuous conversation", systemImage: "arrow.triangle.2.circlepath")
+                    .font(.footnote)
+            }
+            .tint(OAITheme.violet)
+            .padding(.horizontal, 40)
+
+            if speech.authDenied {
+                Text("Enable Microphone & Speech Recognition in Settings to use voice.")
+                    .font(.caption).foregroundStyle(.orange).multilineTextAlignment(.center)
+            }
+        }
+    }
+
+    // MARK: logic
+
+    private func wire() {
+        guard !wired else { return }
+        wired = true
+        speech.onFinalTranscript = { text in handle(text) }
+    }
+
+    private func toggle() {
+        switch phase {
+        case .idle:      startTurn()
+        case .listening: speech.stopListening()      // finalize now
+        case .speaking:  speech.stopSpeaking(); phase = .idle
+        case .thinking:  break
+        }
+    }
+
+    private func startTurn() {
+        guard speech.authorized else { return }
+        aiText = ""
+        userText = ""
+        phase = .listening
+        speech.startListening()
+    }
+
+    private func handle(_ text: String) {
+        userText = text
+        aiText = ""
+        phase = .thinking
+        Task {
+            let reply = await service.sendAndAwaitReply(text)
+            aiText = reply
+            if reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                phase = .idle                    // nothing to speak → don't get stuck on "speaking"
+            } else {
+                phase = .speaking
+                speech.speak(reply)
+            }
+        }
+    }
+
+    private var micIcon: String {
+        switch phase {
+        case .listening: return "stop.fill"
+        case .speaking:  return "speaker.slash.fill"
+        default:         return "mic.fill"
+        }
+    }
+
+    private var statusText: String {
+        switch phase {
+        case .idle:      return speech.authDenied ? "Microphone off" : "Tap to speak"
+        case .listening: return "Listening…"
+        case .thinking:  return "Thinking…"
+        case .speaking:  return "Speaking…"
+        }
+    }
+
+    private var pcOnline: Bool { service.devices.contains { $0.isDesktop && $0.online } }
+}
+
+// MARK: - Animated orb
+
+private struct VoiceOrb: View {
+    let level: Double
+    let phase: VoiceChatView.Phase
+
+    @State private var breathe = false
+    @State private var spin = false
+
+    var body: some View {
+        ZStack {
+            Circle().fill(OAITheme.brand)
+                .frame(width: 230, height: 230)
+                .blur(radius: 55)
+                .opacity(glow)
+
+            ForEach(0..<3) { i in
+                Circle()
+                    .stroke(OAITheme.violet.opacity(0.4), lineWidth: 2)
+                    .frame(width: 150 + CGFloat(i) * 44, height: 150 + CGFloat(i) * 44)
+                    .scaleEffect(phase == .listening ? 1 + CGFloat(level) * 0.5 : 1)
+                    .opacity(phase == .listening ? 0.7 - Double(i) * 0.2 : 0.08)
+            }
+
+            Circle()
+                .fill(OAITheme.brand)
+                .frame(width: 150, height: 150)
+                .overlay(Circle().strokeBorder(.white.opacity(0.28), lineWidth: 1))
+                .scaleEffect(coreScale)
+                .shadow(color: OAITheme.violet.opacity(0.6), radius: 28)
+
+            if phase == .thinking {
+                Circle()
+                    .trim(from: 0, to: 0.28)
+                    .stroke(.white, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                    .frame(width: 178, height: 178)
+                    .rotationEffect(.degrees(spin ? 360 : 0))
+            }
+
+            Image(systemName: coreIcon)
+                .font(.system(size: 46, weight: .semibold))
+                .foregroundStyle(.white)
+        }
+        .animation(.spring(response: 0.25, dampingFraction: 0.6), value: level)
+        .animation(.easeInOut, value: phase)
+        .onAppear {
+            withAnimation(.easeInOut(duration: 2.2).repeatForever(autoreverses: true)) { breathe = true }
+            withAnimation(.linear(duration: 0.9).repeatForever(autoreverses: false)) { spin = true }
+        }
+    }
+
+    private var coreScale: CGFloat {
+        switch phase {
+        case .listening: return 1 + CGFloat(min(level, 1)) * 0.45
+        case .speaking:  return breathe ? 1.09 : 0.95
+        case .thinking:  return breathe ? 1.05 : 0.97
+        case .idle:      return breathe ? 1.03 : 0.99
+        }
+    }
+    private var glow: Double {
+        switch phase {
+        case .listening: return 0.55 + level * 0.4
+        case .speaking:  return 0.6
+        case .thinking:  return 0.45
+        case .idle:      return 0.35
+        }
+    }
+    private var coreIcon: String {
+        switch phase {
+        case .listening: return "waveform"
+        case .thinking:  return "ellipsis"
+        case .speaking:  return "speaker.wave.2.fill"
+        case .idle:      return "mic.fill"
+        }
+    }
+}

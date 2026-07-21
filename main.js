@@ -4186,6 +4186,139 @@ ipcMain.handle('firebase-link-set', (_, { on } = {}) => {
 });
 ipcMain.handle('firebase-rules', () => ({ ok: true, rules: firebaseSync.SECURITY_RULES }));
 
+// Mirror this PC's chat projects (store.projects[], the actual chat history behind
+// the UI — see src/index.html's proj.messages.push calls) into Firestore so the phone
+// app can browse the same conversations. One-way (PC -> cloud); a project is only
+// re-pushed when its content actually changed, tracked by a cheap content hash so we
+// don't hammer Firestore every 5s poll for conversations that haven't moved.
+async function _syncProjectsToFirebase(c, t) {
+  const s = readStore() || {};
+  const projects = Array.isArray(s.projects) ? s.projects : [];
+  if (!projects.length) return;
+  const hashes = Object.assign({}, c.projSync || {});
+  let changed = false;
+  for (const p of projects) {
+    if (!p || !p.id) continue;
+    const sig = String(_hashStr(JSON.stringify(p)));
+    if (hashes[p.id] === sig) continue;
+    try {
+      await firebaseSync.setDoc(c.projectId, t.idToken, 'users/' + t.uid + '/projects/' + p.id, {
+        name: p.name || 'Untitled', module: p.module || '', messages: p.messages || [], updatedAt: Date.now(),
+      });
+      hashes[p.id] = sig; changed = true;
+    } catch (e) { log('[firebase] project sync: ' + e.message); }
+  }
+  if (changed) _fbSaveCfg({ projSync: hashes });
+}
+
+// ── Assistant intent: turn a phone message into a device action ──────────────
+// Lets you type/say things like "open google", "search cats", "open notepad",
+// or "open instagram on my phone". We keep this deliberately conservative: only
+// short, action-shaped messages become actions; anything else is normal chat.
+const _ASSIST_SITES = {
+  google:'https://www.google.com', youtube:'https://www.youtube.com', gmail:'https://mail.google.com',
+  maps:'https://maps.google.com', github:'https://github.com', twitter:'https://twitter.com', x:'https://x.com',
+  facebook:'https://www.facebook.com', instagram:'https://www.instagram.com', reddit:'https://www.reddit.com',
+  wikipedia:'https://www.wikipedia.org', amazon:'https://www.amazon.com', netflix:'https://www.netflix.com',
+  chatgpt:'https://chat.openai.com', whatsapp:'https://web.whatsapp.com', linkedin:'https://www.linkedin.com',
+  spotify:'https://open.spotify.com', outlook:'https://outlook.live.com', yahoo:'https://www.yahoo.com',
+};
+function _parseAction(body) {
+  body = String(body || '').trim(); let m;
+  if ((m = body.match(/^(?:search|google|look up|find|search for)\s+(?:for\s+)?(.+)/i))) return { type:'search', payload:m[1].trim() };
+  if ((m = body.match(/^(?:navigate to|directions to|take me to)\s+(.+)/i)))            return { type:'maps',   payload:m[1].trim() };
+  if ((m = body.match(/^(?:call|dial)\s+(.+)/i)))                                       return { type:'call',   payload:m[1].trim() };
+  if ((m = body.match(/^(?:text|message|sms)\s+(.+)/i)))                                return { type:'message',payload:m[1].trim() };
+  if ((m = body.match(/^(?:play)\s+(.+)/i)))                                            return { type:'search', payload:m[1].trim() };
+  if ((m = body.match(/^(?:open|launch|start|go to|visit)\s+(.+)/i))) {
+    const target = m[1].trim();
+    const key = target.toLowerCase().replace(/^the\s+/, '').replace(/\s+(website|app)$/, '').replace(/\.(com|org|net|io|app)$/, '').trim();
+    if (_ASSIST_SITES[key]) return { type:'open_url', payload:_ASSIST_SITES[key], label:key };
+    if (/\.[a-z]{2,}(\/|$)/i.test(target)) return { type:'open_url', payload:/^https?:\/\//i.test(target)?target:('https://'+target) };
+    return { type:'open_app', payload:target };
+  }
+  return null;
+}
+function _parseAssistantIntent(raw) {
+  const text = String(raw || '').trim(); if (!text) return { scope:'chat' };
+  const phoneRe = /\b(?:on|to)\s+(?:my|the)\s+phone\b|^phone\s*[:,-]/i;
+  const pcRe    = /\bon\s+(?:my|the)\s+(?:pc|computer|desktop|laptop)\b|^(?:pc|computer|desktop)\s*[:,-]/i;
+  let scope = null, body = text;
+  if (phoneRe.test(text))     { scope = 'phone'; body = text.replace(phoneRe, '').replace(/^\s*[:,-]\s*/, '').trim(); }
+  else if (pcRe.test(text))   { scope = 'pc';    body = text.replace(pcRe, '').replace(/^\s*[:,-]\s*/, '').trim(); }
+  const explicit = scope != null;
+  if (!scope) scope = 'pc';                       // a bare "open X" from the phone acts on the PC
+  const act = _parseAction(body);
+  if (!act) return { scope:'chat' };
+  if (!explicit && body.split(/\s+/).length > 6) return { scope:'chat' };  // long sentence → treat as chat
+  return Object.assign({ scope }, act);
+}
+async function _executePcAction(act) {
+  try {
+    if (act.type === 'open_url') { shell.openExternal(act.payload); return { ok:true, msg:'Opened ' + (act.label || act.payload) + ' on your PC.' }; }
+    if (act.type === 'search')   { shell.openExternal('https://www.google.com/search?q=' + encodeURIComponent(act.payload)); return { ok:true, msg:'Searched Google for "' + act.payload + '" on your PC.' }; }
+    if (act.type === 'maps')     { shell.openExternal('https://www.google.com/maps/search/' + encodeURIComponent(act.payload)); return { ok:true, msg:'Opened a map for ' + act.payload + ' on your PC.' }; }
+    if (act.type === 'open_app') { const r = await launchDirectInternal(act.payload); return (r && r.ok) ? { ok:true, msg:'Opened ' + act.payload + ' on your PC.' } : { ok:false, msg:(r && r.error) || ('Could not open ' + act.payload + ' on your PC.') }; }
+    return { ok:false, msg:'That one only works on your phone — add "on my phone".' };
+  } catch (e) { return { ok:false, msg:'PC action failed: ' + e.message }; }
+}
+async function _sendPhoneCommand(c, t, act) {
+  const id = 'cmd-' + Date.now().toString(36) + '-' + Math.floor(Math.random() * 1e6).toString(36);
+  await firebaseSync.setDoc(c.projectId, t.idToken, 'users/' + c.uid + '/phoneCommands/' + id, {
+    type: act.type, payload: act.payload || '', label: act.label || '', status: 'pending', ts: Date.now(), toDevice: '', origin: 'pc',
+  });
+  return id;
+}
+
+// Publish this PC's installed + currently-loaded models so the phone can list them
+// and switch between them. Throttled + change-gated so we don't rewrite every tick.
+let _fbLastModelPublish = 0, _fbModelsSig = '';
+async function _publishModelsToFirebase(c, t) {
+  if (Date.now() - _fbLastModelPublish < 15000) return;
+  const installed = getInstalledModels().map(x => ({ filename: x.filename, path: x.path, sizeBytes: x.sizeBytes }));
+  let loadedPath = '', loadedName = '';
+  try { const e = await getEngine(); const st = e && e.getStatus ? e.getStatus() : null; if (st && st.loaded) { loadedPath = st.modelPath || ''; loadedName = loadedPath ? path.basename(loadedPath) : ''; } } catch (_) {}
+  const sig = String(_hashStr(JSON.stringify({ installed, loadedPath })));
+  _fbLastModelPublish = Date.now();
+  if (sig === _fbModelsSig) return;
+  await firebaseSync.setDoc(c.projectId, t.idToken, 'users/' + c.uid + '/models/state', {
+    installed, loadedPath, loadedName, count: installed.length, updatedAt: Date.now(),
+  });
+  _fbModelsSig = sig;
+}
+
+// Handle phone-issued control commands (model switch, open on PC).
+async function _processPcCommands(c, t) {
+  let cmds = [];
+  try { cmds = await firebaseSync.fetchPendingDocs(c.projectId, t.idToken, c.uid, 'pcCommands', 5); } catch (_) { return; }
+  for (const cmd of cmds) {
+    let result = '', ok = false;
+    try {
+      if (cmd.type === 'load_model' && cmd.payload) {
+        const e = await getEngine();
+        if (!e) result = 'Engine not available.';
+        else if (!fs.existsSync(cmd.payload)) result = 'That model file is no longer on the PC.';
+        else {
+          const need = fs.statSync(cmd.payload).size * 1.3;
+          if (os.freemem() < need) result = 'Not enough free RAM to load that model right now.';
+          else {
+            const cores = (() => { try { return os.cpus().length || 4; } catch { return 4; } })();
+            mainWindow?.webContents.send('model-loading', { status:'loading', path: cmd.payload });
+            await e.loadModel(cmd.payload, { threads: Math.max(2, cores - 1), gpuLayers: 0, contextSize: 4096, flashAttn: true, useMmap: true });
+            ok = true; result = 'Loaded ' + path.basename(cmd.payload);
+            try { const s = readStore(); s.loadedModelPath = cmd.payload; s.selectedModel = path.basename(cmd.payload); writeStore(s); } catch (_) {}
+            mainWindow?.webContents.send('model-loading', { status:'loaded', path: cmd.payload });
+            _fbModelsSig = ''; _fbLastModelPublish = 0;         // force re-publish so the phone sees the new loaded model
+          }
+        }
+      } else if (cmd.type === 'open_url' && cmd.payload)  { shell.openExternal(cmd.payload); ok = true; result = 'Opened ' + cmd.payload; }
+      else if (cmd.type === 'open_app' && cmd.payload)    { const r = await launchDirectInternal(cmd.payload); ok = !!(r && r.ok); result = ok ? ('Opened ' + cmd.payload) : ((r && r.error) || 'failed'); }
+      else result = 'Unknown command.';
+    } catch (e) { result = e.message; ok = false; }
+    try { await firebaseSync.updateDoc(c.projectId, t.idToken, 'users/' + c.uid + '/pcCommands/' + cmd.id, { status: ok ? 'done' : 'error', result, doneTs: Date.now() }); } catch (_) {}
+  }
+}
+
 // The relay poll loop: heartbeat this PC + answer pending phone messages with O-AI.
 let _fbRelayTimer = null, _fbRelayBusy = false, _fbLastHeartbeat = 0;
 async function _firebaseRelayTick() {
@@ -4198,10 +4331,24 @@ async function _firebaseRelayTick() {
     const t = await _fbAccessToken();
     const did = _fbDeviceId();
     if (Date.now() - _fbLastHeartbeat > 20000) { try { await firebaseSync.heartbeat(c.projectId, t.idToken, c.uid, did); _fbLastHeartbeat = Date.now(); } catch (_) {} }
+    try { await _syncProjectsToFirebase(c, t); } catch (_) {}
+    try { await _publishModelsToFirebase(c, t); } catch (_) {}
+    try { await _processPcCommands(c, t); } catch (_) {}
     const pending = await firebaseSync.fetchPendingForDesktop(c.projectId, t.idToken, c.uid, 5);
     for (const m of pending) {
       try {
-        const reply = await llmChat([{ role: 'user', content: String(m.text || '') }], 800);
+        const intent = _parseAssistantIntent(String(m.text || ''));
+        if (intent.scope === 'phone') {                          // "... on my phone" → bounce a command back to the phone
+          await _sendPhoneCommand(c, t, intent);
+          await firebaseSync.answerMessage(c.projectId, t.idToken, c.uid, m.id, '📱 Sent to your phone: ' + (intent.label || intent.payload || intent.type) + '.', 'answered');
+          continue;
+        }
+        if (intent.scope === 'pc') {                             // "open google" / "search …" → do it on the PC
+          const r = await _executePcAction(intent);
+          await firebaseSync.answerMessage(c.projectId, t.idToken, c.uid, m.id, r.msg, r.ok ? 'answered' : 'error');
+          continue;
+        }
+        const reply = await llmChat([{ role: 'user', content: String(m.text || '') }], 800);   // normal chat
         const text = (reply && reply.ok && reply.content) ? reply.content : ('O-AI on the PC couldn\'t answer: ' + ((reply && reply.error) || 'no model available'));
         await firebaseSync.answerMessage(c.projectId, t.idToken, c.uid, m.id, text, reply && reply.ok ? 'answered' : 'error');
       } catch (e) {
