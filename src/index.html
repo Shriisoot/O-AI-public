@@ -1432,6 +1432,33 @@ button, .ni, .ibtn, .sbtn, .btn, .pi, .tb-dot,
           <div class="srow" id="gsc-site-row" style="display:none"><div class="sinfo"><div class="sname">Your property</div></div><select class="sselect" id="gsc-site"></select></div>
           <div id="gsc-report" style="display:none;font-size:12px;background:var(--s2);border:1px solid var(--border);border-radius:6px;padding:10px;margin-top:6px;white-space:pre-wrap;line-height:1.5"></div>
         </div>
+        <div class="sgroup">
+          <div class="sgroup-title">O-AI Phone (connect your iPhone)</div>
+          <div class="sdesc" style="margin-bottom:8px">Sign in with one O-AI account on this PC and on the O-AI mobile app, and your phone can chat with this PC's O-AI from anywhere. Requires <b>internet access</b> (above) to be ON. Your password is never stored — only a refresh token, encrypted on this machine.
+            <a href="#" id="fb-help-toggle" style="color:var(--accent)">Setup steps ▾</a></div>
+          <div id="fb-help" style="display:none;font-size:12px;color:var(--muted);background:var(--s2);border:1px solid var(--border);border-radius:6px;padding:10px;margin-bottom:8px;line-height:1.5">
+            1. <b>console.firebase.google.com</b> → Add project.<br>
+            2. Build → <b>Authentication</b> → Get started → enable <b>Email/Password</b>.<br>
+            3. Build → <b>Firestore Database</b> → Create database (production mode).<br>
+            4. Firestore → <b>Rules</b> tab → paste the rules below → Publish.<br>
+            5. Project settings (gear) → <b>Your apps</b> → add a Web app → copy the <b>apiKey</b> and <b>projectId</b> into the fields below → Save.<br>
+            6. Sign in below with an email + password (use "Create account" the first time) — use the SAME account on the phone app.
+            <div style="margin-top:6px"><button class="btn" id="fb-copy-rules" style="font-size:11px">Copy security rules</button></div>
+          </div>
+          <div class="srow"><div class="sinfo"><div class="sname">Web API Key</div></div><input type="text" id="fb-api-key" placeholder="AIza..." style="flex:1;min-width:0;background:var(--s2);border:1px solid var(--border);border-radius:5px;color:var(--fg);padding:6px 8px;font-size:12px"/></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Project ID</div></div><input type="text" id="fb-project-id" placeholder="my-oai-project" style="flex:1;min-width:0;background:var(--s2);border:1px solid var(--border);border-radius:5px;color:var(--fg);padding:6px 8px;font-size:12px"/></div>
+          <div class="srow"><button class="btn" id="fb-config-save">Save project config</button></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Account email</div></div><input type="email" id="fb-email" placeholder="you@email.com" style="flex:1;min-width:0;background:var(--s2);border:1px solid var(--border);border-radius:5px;color:var(--fg);padding:6px 8px;font-size:12px"/></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Password</div></div><input type="password" id="fb-password" placeholder="your password" style="flex:1;min-width:0;background:var(--s2);border:1px solid var(--border);border-radius:5px;color:var(--fg);padding:6px 8px;font-size:12px"/></div>
+          <div class="srow" style="gap:8px">
+            <button class="btn" id="fb-signin">Sign in</button>
+            <button class="btn" id="fb-signup">Create account</button>
+            <button class="btn" id="fb-signout" style="display:none">Sign out</button>
+            <span id="fb-status" style="font-size:12px;color:var(--muted);align-self:center"></span>
+          </div>
+          <div class="srow" id="fb-link-row" style="display:none"><div class="sinfo"><div class="sname">Allow my phone to reach this PC's O-AI</div><div class="sdesc">When on, the O-AI app on your phone can send messages that this PC answers with its loaded model.</div></div><div class="tog" id="tog-fb-link"></div></div>
+          <div id="fb-devices" style="display:none;font-size:12px;background:var(--s2);border:1px solid var(--border);border-radius:6px;padding:8px 10px;margin-top:6px;line-height:1.6"></div>
+        </div>
       </div>
       <div class="spane" id="st-appear">
         <div class="sgroup">
@@ -3803,6 +3830,38 @@ function initSettings(){
     var save=$('gsc-save');if(save)save.addEventListener('click',async function(){var id=($('gsc-client-id')||{}).value||'';var sec=($('gsc-client-secret')||{}).value||'';try{var r=await OAI.gscConfigSet({clientId:id,clientSecret:sec});if(r&&r.ok){var se=$('gsc-client-secret');if(se)se.value='';notify('Search Console credentials saved.','var(--green)');refreshGsc();}else notify('Save failed: '+((r&&r.error)||''),'var(--red-c)');}catch(e){notify('Save failed: '+e.message,'var(--red-c)');}});
     var conn=$('gsc-connect');if(conn)conn.addEventListener('click',async function(){gscStatus('Opening Google sign-in…');try{var r=await OAI.gscAuthStart();if(r&&r.ok){notify('Google Search Console connected ✓','var(--green)');gscStatus('Connected ✓','var(--green)');loadSites();}else{gscStatus('Not connected: '+((r&&r.error)||''),'var(--gold)');notify('Connect failed: '+((r&&r.error)||''),'var(--red-c)');}}catch(e){gscStatus('Connect failed: '+e.message,'var(--red-c)');}});
     refreshGsc();
+  })();
+  // O-AI Phone (Firebase) — project config, account sign-in, device list, phone-link toggle
+  (function(){
+    if(!OAI||!OAI.fbConfigGet)return;
+    var help=$('fb-help-toggle'); if(help)help.addEventListener('click',function(e){e.preventDefault();var h=$('fb-help');if(h)h.style.display=h.style.display==='none'?'block':'none';});
+    var cr=$('fb-copy-rules'); if(cr)cr.addEventListener('click',async function(){try{var r=await OAI.fbRules();if(r&&r.ok){await navigator.clipboard.writeText(r.rules);notify('Security rules copied — paste into Firestore → Rules → Publish.','var(--green)');}}catch(e){notify('Copy failed: '+e.message,'var(--red-c)');}});
+    function fbStatus(m,c){var s=$('fb-status');if(s){s.textContent=m||'';s.style.color=c||'var(--muted)';}}
+    function fmtDevices(list,thisId){
+      if(!list||!list.length)return 'No devices linked yet.';
+      return list.map(function(d){var me=d.id===thisId?' (this PC)':'';var on=d.online?'🟢':'⚪';var t=d.type==='ios'?'📱':'💻';return on+' '+t+' '+(d.name||d.id)+me;}).join('\n');
+    }
+    async function refreshFb(){
+      try{var c=await OAI.fbConfigGet();if(!c||!c.ok)return;
+        var idEl=$('fb-api-key');if(idEl&&c.hasConfig&&!idEl.value)idEl.placeholder='(saved) AIza…';
+        var signedIn=!!c.signedIn;
+        $('fb-signout').style.display=signedIn?'inline-block':'none';
+        $('fb-signin').style.display=signedIn?'none':'inline-block';
+        $('fb-signup').style.display=signedIn?'none':'inline-block';
+        $('fb-link-row').style.display=signedIn?'flex':'none';
+        var tog=$('tog-fb-link');if(tog)tog.classList.toggle('on',!!c.phoneLink);
+        fbStatus(signedIn?('Signed in as '+(c.email||'')):(c.hasConfig?'Project saved — sign in below.':'Not configured yet.'),signedIn?'var(--green)':'var(--muted)');
+        if(signedIn)loadDevices();
+      }catch(_){}
+    }
+    async function loadDevices(){try{var r=await OAI.fbDevices();var box=$('fb-devices');if(!box)return;if(r&&r.ok){box.style.display='block';box.textContent=fmtDevices(r.devices,r.thisDevice);}else{box.style.display='block';box.textContent=(r&&r.error)||'Could not load devices.';}}catch(e){}}
+    var save=$('fb-config-save');if(save)save.addEventListener('click',async function(){var k=($('fb-api-key')||{}).value||'';var p=($('fb-project-id')||{}).value||'';try{var r=await OAI.fbConfigSet({apiKey:k,projectId:p});if(r&&r.ok){notify('Firebase project config saved.','var(--green)');refreshFb();}else notify('Save failed: '+((r&&r.error)||''),'var(--red-c)');}catch(e){notify('Save failed: '+e.message,'var(--red-c)');}});
+    async function doLogin(signup){var em=($('fb-email')||{}).value||'';var pw=($('fb-password')||{}).value||'';fbStatus(signup?'Creating account…':'Signing in…');try{var r=await OAI.fbLogin({email:em,password:pw,signup:signup});if(r&&r.ok){var pe=$('fb-password');if(pe)pe.value='';notify('Signed in as '+r.email,'var(--green)');refreshFb();}else{fbStatus((r&&r.error)||'failed','var(--gold)');notify('Sign-in failed: '+((r&&r.error)||''),'var(--red-c)');}}catch(e){fbStatus(e.message,'var(--red-c)');}}
+    var si=$('fb-signin');if(si)si.addEventListener('click',function(){doLogin(false);});
+    var su=$('fb-signup');if(su)su.addEventListener('click',function(){doLogin(true);});
+    var so=$('fb-signout');if(so)so.addEventListener('click',async function(){try{await OAI.fbLogout();notify('Signed out.');refreshFb();var b=$('fb-devices');if(b)b.style.display='none';}catch(e){}});
+    var tog=$('tog-fb-link');if(tog)tog.addEventListener('click',async function(){var want=!tog.classList.contains('on');try{var r=await OAI.fbLinkSet(want);tog.classList.toggle('on',!!(r&&r.phoneLink));notify(want?'Phone link ON — your phone can now reach this PC (internet access must stay on).':'Phone link off.',want?'var(--green)':'var(--gold)');}catch(e){notify('Could not change phone link: '+e.message,'var(--red-c)');}});
+    refreshFb();
   })();
   const tmap={'tog-gpu':'gpuEnabled','tog-bg':'backgroundMode','tog-speak':'autoSpeak','tog-enc':'encryptData','tog-upd':'autoUpdate','tog-learn':'learnFromUsage'};
   Object.entries(tmap).forEach(([id,key])=>{const el=$(id);if(!el)return;if(DATA[key]!==false)el.classList.add('on');else el.classList.remove('on');el.addEventListener('click',async()=>{el.classList.toggle('on');DATA[key]=el.classList.contains('on');if(OAI)try{await OAI.writeStore(DATA);}catch{};});});

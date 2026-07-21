@@ -40,6 +40,7 @@ const SUITES = [
   { id: 'desktop', file: 'agent_routing_test.js', area: 'Desktop agent routing + _planSane' },
   { id: 'features', file: 'feature_tasks_test.js', area: 'Feature tasks: routing/sanity/URL/path/verdict (live-extracted)' },
   { id: 'backend_fetch', file: 'backend_fetch_test.js', area: 'Backend fetchUrl: bounded redirects (live-extracted)' },
+  { id: 'integrations', file: 'integrations_test.js', area: 'Integrations: Firebase sync typed-values/rules + Search Console date math' },
 ];
 
 // Quality gates — release is blocked unless every one holds.

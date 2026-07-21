@@ -73,6 +73,13 @@ contextBridge.exposeInMainWorld('oai', {
   gscAuthStart:       ()=>ipcRenderer.invoke('gsc-auth-start'),      // open Google consent, capture token
   gscSites:           ()=>ipcRenderer.invoke('gsc-sites'),           // list verified Search Console sites
   gscQuery:           o=>ipcRenderer.invoke('gsc-query',o||{}),      // pull clicks/impressions/queries
+  fbConfigSet:        o=>ipcRenderer.invoke('firebase-config-set',o||{}), // save Firebase Web API key + project id
+  fbConfigGet:        ()=>ipcRenderer.invoke('firebase-config-get'),      // config/sign-in/phone-link status
+  fbLogin:            o=>ipcRenderer.invoke('firebase-login',o||{}),      // sign in (or sign up) the O-AI account
+  fbLogout:           ()=>ipcRenderer.invoke('firebase-logout'),          // sign out + mark this device offline
+  fbDevices:          ()=>ipcRenderer.invoke('firebase-devices'),         // list devices on the account
+  fbLinkSet:          on=>ipcRenderer.invoke('firebase-link-set',{on}),   // allow phone to reach this PC's O-AI
+  fbRules:            ()=>ipcRenderer.invoke('firebase-rules'),           // the Firestore security rules to paste
   engineStatus:       ()=>ipcRenderer.invoke('engine-status'),
   getModelStatus:     ()=>ipcRenderer.invoke('get-model-status'),
   getInstalledModels: ()=>ipcRenderer.invoke('get-installed-models'),

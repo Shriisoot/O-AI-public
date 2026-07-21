@@ -78,6 +78,7 @@ const { PolicyEngine } = require('./core/governance/policy-engine');
 const { ApprovalWorkflow } = require('./core/governance/approvals');
 const { ConsentManager } = require('./core/governance/consent');
 const searchConsole = require('./core/integrations/searchconsole');
+const firebaseSync = require('./core/integrations/firebase-sync');
 const { IncidentManager } = require('./core/governance/incidents');
 const { ComplianceReporter } = require('./core/governance/compliance');
 const { GovernanceMonitor, promptInjectionRule, exfiltrationRule, repeatedDenialRule } = require('./core/governance/monitor');
@@ -2542,6 +2543,7 @@ app.whenReady().then(() => {
   createTray();
   getEngine().catch(console.error);
   startOaiBridge(); // expose local model to the O-AI Chrome extension
+  try { if (_fbCfg().phoneLink && _fbCfg().refreshTokenEnc) _startFirebaseRelay(); } catch (_) {} // resume phone link if it was on
 
   // Grant ALL permissions (mic, camera etc.)
   // Speech Recognition Electron flags (must run after app.whenReady)
@@ -4101,6 +4103,121 @@ ipcMain.handle('gsc-query', async (_, { siteUrl, range = 'month', startDate, end
     return { ok: true, site, summary };
   } catch (e) { return { ok: false, error: e.message }; }
 });
+
+// ── O-AI Phone link (Firebase) ─────────────────────────────────────
+// Shared account across devices + a Firestore relay so the phone talks to THIS PC's
+// O-AI. Only the refresh token is stored (never the password). The relay poll loop
+// runs ONLY when: phoneLink is on, the network toggle is on, and we're signed in.
+function _fbCfg() { const s = readStore() || {}; return (s.integrations && s.integrations.firebase) || {}; }
+function _fbSaveCfg(patch) {
+  const s = readStore() || {}; s.integrations = s.integrations || {};
+  s.integrations.firebase = Object.assign({}, s.integrations.firebase || {}, patch);
+  writeStore(s); flushStoreSync(); return s.integrations.firebase;
+}
+function _fbDeviceId() {
+  const c = _fbCfg();
+  if (c.deviceId) return c.deviceId;
+  const id = 'pc-' + Math.abs(_hashStr(os.hostname() + '|' + DATA_DIR)).toString(36);
+  _fbSaveCfg({ deviceId: id });
+  return id;
+}
+function _hashStr(s) { let h = 0; for (let i = 0; i < s.length; i++) { h = (h * 31 + s.charCodeAt(i)) | 0; } return h; }
+async function _fbAccessToken() {
+  const c = _fbCfg();
+  const apiKey = c.apiKey, refresh = _decSecret(c.refreshTokenEnc);
+  if (!apiKey) throw new Error('Firebase isn\'t configured — add your Web API Key + Project ID in Settings.');
+  if (!refresh || !c.uid) throw new Error('Not signed in — sign in with your O-AI account first.');
+  const t = await firebaseSync.refreshIdToken(apiKey, refresh);
+  if (t.refreshToken && t.refreshToken !== refresh) _fbSaveCfg({ refreshTokenEnc: _encSecret(t.refreshToken) });
+  return { idToken: t.idToken, uid: c.uid, projectId: c.projectId };
+}
+
+ipcMain.handle('firebase-config-set', (_, { apiKey, projectId } = {}) => {
+  try {
+    const patch = {};
+    if (typeof apiKey === 'string') patch.apiKey = apiKey.trim();
+    if (typeof projectId === 'string') patch.projectId = projectId.trim();
+    _fbSaveCfg(patch);
+    return { ok: true };
+  } catch (e) { return { ok: false, error: e.message }; }
+});
+ipcMain.handle('firebase-config-get', () => {
+  const c = _fbCfg();
+  return { ok: true, hasConfig: !!(c.apiKey && c.projectId), signedIn: !!c.refreshTokenEnc, email: c.email || '',
+           phoneLink: !!c.phoneLink, deviceId: _fbDeviceId(), deviceName: c.deviceName || os.hostname() };
+});
+ipcMain.handle('firebase-login', async (_, { email, password, signup } = {}) => {
+  try {
+    if (!_networkAllowed()) return { ok: false, error: NETWORK_OFF_ERR };
+    const c = _fbCfg();
+    if (!c.apiKey) return { ok: false, error: 'Add your Firebase Web API Key + Project ID first (Settings → Phone).' };
+    if (!email || !password) return { ok: false, error: 'Enter your email and password.' };
+    const res = signup ? await firebaseSync.signUp(c.apiKey, email, password) : await firebaseSync.signInWithPassword(c.apiKey, email, password);
+    // Store ONLY the refresh token + uid + email — never the password.
+    _fbSaveCfg({ refreshTokenEnc: _encSecret(res.refreshToken), uid: res.uid, email: res.email, deviceName: os.hostname() });
+    // Register this PC as a device right away.
+    try {
+      const did = _fbDeviceId();
+      await firebaseSync.registerDevice(c.projectId, res.idToken, res.uid, did,
+        { name: os.hostname(), type: 'desktop', platform: process.platform, appVersion: app.getVersion() });
+    } catch (e) { log('[firebase] device register: ' + e.message); }
+    return { ok: true, email: res.email };
+  } catch (e) { return { ok: false, error: e.message }; }
+});
+ipcMain.handle('firebase-logout', async () => {
+  try {
+    const c = _fbCfg();
+    try { if (c.refreshTokenEnc && c.projectId && c.uid) { const t = await _fbAccessToken(); await firebaseSync.markOffline(c.projectId, t.idToken, c.uid, _fbDeviceId()); } } catch (_) {}
+    _fbSaveCfg({ refreshTokenEnc: null, uid: '', email: '', phoneLink: false });
+    return { ok: true };
+  } catch (e) { return { ok: false, error: e.message }; }
+});
+ipcMain.handle('firebase-devices', async () => {
+  try {
+    if (!_networkAllowed()) return { ok: false, error: NETWORK_OFF_ERR };
+    const t = await _fbAccessToken();
+    const devices = await firebaseSync.listDevices(t.projectId, t.idToken, t.uid);
+    return { ok: true, devices, thisDevice: _fbDeviceId() };
+  } catch (e) { return { ok: false, error: e.message }; }
+});
+ipcMain.handle('firebase-link-set', (_, { on } = {}) => {
+  try { _fbSaveCfg({ phoneLink: !!on }); if (on) _startFirebaseRelay(); return { ok: true, phoneLink: !!on }; }
+  catch (e) { return { ok: false, error: e.message }; }
+});
+ipcMain.handle('firebase-rules', () => ({ ok: true, rules: firebaseSync.SECURITY_RULES }));
+
+// The relay poll loop: heartbeat this PC + answer pending phone messages with O-AI.
+let _fbRelayTimer = null, _fbRelayBusy = false, _fbLastHeartbeat = 0;
+async function _firebaseRelayTick() {
+  if (_fbRelayBusy) return;
+  const c = _fbCfg();
+  if (!c.phoneLink || !c.refreshTokenEnc || !c.apiKey || !c.projectId) return;
+  if (!_networkAllowed()) return;                       // respect the master network switch
+  _fbRelayBusy = true;
+  try {
+    const t = await _fbAccessToken();
+    const did = _fbDeviceId();
+    if (Date.now() - _fbLastHeartbeat > 20000) { try { await firebaseSync.heartbeat(c.projectId, t.idToken, c.uid, did); _fbLastHeartbeat = Date.now(); } catch (_) {} }
+    const pending = await firebaseSync.fetchPendingForDesktop(c.projectId, t.idToken, c.uid, 5);
+    for (const m of pending) {
+      try {
+        const reply = await llmChat([{ role: 'user', content: String(m.text || '') }], 800);
+        const text = (reply && reply.ok && reply.content) ? reply.content : ('O-AI on the PC couldn\'t answer: ' + ((reply && reply.error) || 'no model available'));
+        await firebaseSync.answerMessage(c.projectId, t.idToken, c.uid, m.id, text, reply && reply.ok ? 'answered' : 'error');
+      } catch (e) {
+        try { await firebaseSync.answerMessage(c.projectId, t.idToken, c.uid, m.id, 'Error: ' + e.message, 'error'); } catch (_) {}
+      }
+    }
+  } catch (e) {
+    // token/network hiccup — stay quiet, next tick retries
+    if (/sign in again|Not signed in/i.test(e.message)) log('[firebase] relay: ' + e.message);
+  } finally { _fbRelayBusy = false; }
+}
+function _startFirebaseRelay() {
+  if (_fbRelayTimer) return;
+  _fbRelayTimer = setInterval(() => { _firebaseRelayTick().catch(() => {}); }, 5000);
+  log('[firebase] phone relay loop started (5s poll)');
+}
 ipcMain.handle('engine-status', async () => {
   // Report whether a model is ACTUALLY loaded in this process's engine right now — not just
   // whether one was loaded in some previous session. After every app restart the in-memory
@@ -4634,7 +4751,7 @@ function _sendInput(line) {
 // key name → Windows virtual-key code (games read these, unlike SendKeys)
 const VK = { w:0x57, a:0x41, s:0x53, d:0x44, e:0x45, q:0x51, r:0x52, f:0x46, g:0x47, c:0x43, v:0x56, x:0x58, z:0x5A, space:0x20, ' ':0x20, shift:0x10, ctrl:0x11, alt:0x12, enter:0x0D, esc:0x1B, escape:0x1B, tab:0x09, up:0x26, down:0x28, left:0x25, right:0x27, '1':0x31, '2':0x32, '3':0x33, '4':0x34, '5':0x35 };
 function _vk(key) { if (typeof key === 'number') return key; const k = String(key).toLowerCase(); if (VK[k] != null) return VK[k]; if (k.length === 1) return k.toUpperCase().charCodeAt(0); return 0; }
-app.on('will-quit', () => { try { if (_inputDaemon) { _inputDaemon.stdin && _inputDaemon.stdin.end(); _inputDaemon.kill(); } } catch (_) {} });
+app.on('will-quit', () => { try { if (_inputDaemon) { _inputDaemon.stdin && _inputDaemon.stdin.end(); _inputDaemon.kill(); } } catch (_) {} try { if (_fbRelayTimer) clearInterval(_fbRelayTimer); } catch (_) {} });
 
 ipcMain.handle('desktop-move', async (_, { x, y }) => {
   if (!_pcControlAllowed()) return { ok:false, error: PC_CONSENT_ERR, needConsent:true };
