@@ -124,6 +124,13 @@ async function listDocs(projectId, idToken, collPath) {
   if (r.status !== 200) throw new Error('Firestore list failed (HTTP ' + r.status + '): ' + _authErr(r));
   return ((r.json && r.json.documents) || []).map(d => Object.assign({ id: _docId(d.name) }, _fromFields(d.fields)));
 }
+// Read a single document. Returns its plain-JS fields, or null if it doesn't exist yet.
+async function getDoc(projectId, idToken, docPath) {
+  const r = await _req('GET', FS_HOST, _base(projectId) + '/' + docPath, _bearer(idToken), null);
+  if (r.status === 404) return null;
+  if (r.status !== 200) throw new Error('Firestore get failed (HTTP ' + r.status + '): ' + _authErr(r));
+  return (r.json && r.json.fields) ? _fromFields(r.json.fields) : null;
+}
 // Fetch all pending docs in a sub-collection, oldest-first.
 //
 // IMPORTANT: this uses a SINGLE equality filter (status == 'pending') and NO
@@ -194,7 +201,7 @@ service cloud.firestore {
 
 module.exports = {
   signInWithPassword, signUp, refreshIdToken,
-  setDoc, updateDoc, listDocs, queryPending, fetchPendingDocs,
+  setDoc, updateDoc, listDocs, getDoc, queryPending, fetchPendingDocs,
   registerDevice, heartbeat, markOffline, listDevices, fetchPendingForDesktop, answerMessage,
   _toFields, _fromFields, _toValue, _fromValue, SECURITY_RULES,
 };

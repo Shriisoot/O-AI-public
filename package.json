@@ -24,11 +24,26 @@
       "!**/*.md",
       "!dist/**"
     ],
-    "directories": { "output": "dist", "buildResources": "build" },
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
     "mac": {
       "target": [
-        { "target": "dmg", "arch": ["arm64", "x64"] },
-        { "target": "zip", "arch": ["arm64", "x64"] }
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
       ],
       "category": "public.app-category.productivity",
       "icon": "build/icon.png",
@@ -37,15 +52,27 @@
       "gatekeeperAssess": false
     },
     "win": {
-      "target": [{ "target": "nsis", "arch": ["x64"] }],
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
       "icon": "build/icon.png"
     },
     "linux": {
-      "target": ["AppImage"],
+      "target": [
+        "AppImage"
+      ],
       "icon": "build/icon.png",
       "category": "Utility"
     },
-    "nsis": { "oneClick": false, "allowToChangeInstallationDirectory": true }
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    }
   },
   "devDependencies": {
     "electron": "^31.0.0",
@@ -61,5 +88,15 @@
     "nodemailer": "^9.0.0",
     "pdf-parse": "^2.4.5",
     "sql.js": "^1.14.1"
+  },
+  "allowScripts": {
+    "onnxruntime-node@1.21.0": true,
+    "onnxruntime-node@1.14.0": true,
+    "protobufjs@7.6.5": true,
+    "protobufjs@6.11.6": true,
+    "sharp@0.34.5": true,
+    "sharp@0.32.6": true,
+    "electron@31.7.7": true,
+    "node-llama-cpp@3.18.1": true
   }
 }

@@ -80,6 +80,7 @@ contextBridge.exposeInMainWorld('oai', {
   fbDevices:          ()=>ipcRenderer.invoke('firebase-devices'),         // list devices on the account
   fbLinkSet:          on=>ipcRenderer.invoke('firebase-link-set',{on}),   // allow phone to reach this PC's O-AI
   fbRules:            ()=>ipcRenderer.invoke('firebase-rules'),           // the Firestore security rules to paste
+  getSyncedUserData:  ()=>ipcRenderer.invoke('get-synced-user-data'),     // name/memories as last written by cross-device sync
   engineStatus:       ()=>ipcRenderer.invoke('engine-status'),
   getModelStatus:     ()=>ipcRenderer.invoke('get-model-status'),
   getInstalledModels: ()=>ipcRenderer.invoke('get-installed-models'),

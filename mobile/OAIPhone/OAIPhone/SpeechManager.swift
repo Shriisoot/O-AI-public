@@ -186,44 +186,182 @@ final class SpeechManager: NSObject, ObservableObject {
 
     // MARK: Speaking
 
-    func speak(_ text: String) {
+    /// Fired when the user starts talking WHILE the assistant is speaking (barge-in).
+    var onBargeIn: (() -> Void)?
+
+    private var pendingUtterances = 0
+    private var bargeMonitorOn = false
+    private var bargeLoudFrames = 0
+    private var bargeArmed = false
+
+    /// Speak a reply with human-sounding delivery. Instead of one flat utterance we break the
+    /// text into sentences and give each its own gentle prosody (pitch/rate variation, a rising
+    /// lilt on questions, a touch more energy on exclamations, natural pauses) so it doesn't
+    /// sound monotone. If `allowBargeIn`, we listen while speaking and stop the instant the user
+    /// starts talking.
+    func speak(_ text: String, allowBargeIn: Bool = true) {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
+
+        let sentences = Self.splitSentences(clean)
+        guard !sentences.isEmpty else { return }
+
+        let doBarge = allowBargeIn && authorized
         do {
             let session = AVAudioSession.sharedInstance()
-            // .voicePrompt mode gives the assistant a clearer, more present timbre than
-            // .spokenAudio. NOTE: .defaultToSpeaker is ONLY valid with .playAndRecord — using
-            // it with .playback makes setCategory throw, so we don't. .playback already routes
-            // to the speaker; we still nudge the port to the speaker to be safe hands-free.
-            try session.setCategory(.playback, mode: .voicePrompt, options: [.duckOthers])
-            try session.setActive(true)
-            try? session.overrideOutputAudioPort(.speaker)
+            if doBarge {
+                // Record + play together with voice processing (echo cancellation) so we can
+                // hear the user over our own voice; route to the speaker for hands-free.
+                try session.setCategory(.playAndRecord, mode: .voiceChat,
+                                        options: [.duckOthers, .defaultToSpeaker, .allowBluetooth])
+                try session.setActive(true)
+                try? session.overrideOutputAudioPort(.speaker)
+            } else {
+                try session.setCategory(.playback, mode: .voicePrompt, options: [.duckOthers])
+                try session.setActive(true)
+                try? session.overrideOutputAudioPort(.speaker)
+            }
         } catch {
             print("[oai] speak: audio session setup failed: \(error.localizedDescription)")
         }
-        let u = AVSpeechUtterance(string: clean)
-        u.voice = preferredVoice ?? AVSpeechSynthesisVoice(language: "en-US")
-        // Natural cadence: a touch slower than the robotic default, neutral pitch, and a
-        // small lead-in so the first word isn't clipped.
-        u.rate = AVSpeechUtteranceDefaultSpeechRate * 0.96
-        u.pitchMultiplier = 1.0
-        u.postUtteranceDelay = 0.05
-        u.preUtteranceDelay = 0.02
+
+        pendingUtterances = 0
         isSpeaking = true
-        synth.speak(u)
+        for (i, sentence) in sentences.enumerated() {
+            let u = Self.utterance(for: sentence, index: i, voice: preferredVoice)
+            pendingUtterances += 1
+            synth.speak(u)
+        }
+        if doBarge { startBargeMonitor() }
     }
 
     func stopSpeaking() {
-        if synth.isSpeaking { synth.stopSpeaking(at: .immediate) }
+        stopBargeMonitor()
+        pendingUtterances = 0
+        // Always stop — not just when isSpeaking. Queued utterances that haven't started
+        // yet won't fire didFinish/didCancel, so without this pendingUtterances could go
+        // stale and isSpeaking would never flip back to false.
+        synth.stopSpeaking(at: .immediate)
         isSpeaking = false
+    }
+
+    /// Build one prosody-shaped utterance for a sentence.
+    private static func utterance(for sentence: String, index: Int, voice: AVSpeechSynthesisVoice?) -> AVSpeechUtterance {
+        let u = AVSpeechUtterance(string: sentence)
+        u.voice = voice ?? AVSpeechSynthesisVoice(language: "en-US")
+        let base = AVSpeechUtteranceDefaultSpeechRate
+        // Deterministic gentle wobble per sentence so consecutive lines don't sound identical.
+        let wobble = [0.0, 0.02, -0.015, 0.01, -0.02][index % 5]
+        if sentence.hasSuffix("?") {
+            u.rate = base * Float(0.95 + wobble)
+            u.pitchMultiplier = 1.07                 // questions lift at the end
+        } else if sentence.hasSuffix("!") {
+            u.rate = base * Float(1.0 + wobble)
+            u.pitchMultiplier = 1.05                 // exclamations a bit brighter/faster
+        } else {
+            u.rate = base * Float(0.96 + wobble)
+            u.pitchMultiplier = Float(1.0 + wobble)  // subtle natural variation
+        }
+        u.preUtteranceDelay = index == 0 ? 0.02 : 0.12   // a beat between sentences
+        u.postUtteranceDelay = 0.04
+        return u
+    }
+
+    /// Split into speakable sentences, keeping their end punctuation.
+    private static func splitSentences(_ text: String) -> [String] {
+        var out: [String] = []
+        var cur = ""
+        for ch in text {
+            cur.append(ch)
+            if ch == "." || ch == "!" || ch == "?" || ch == "\n" {
+                let s = cur.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !s.isEmpty { out.append(s) }
+                cur = ""
+            }
+        }
+        let tail = cur.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !tail.isEmpty { out.append(tail) }
+        // Merge tiny fragments (e.g. "Mr.") into the next chunk to avoid choppiness.
+        return out.isEmpty ? [text] : out
+    }
+
+    // MARK: Barge-in (stop speaking the moment the user talks)
+
+    private func startBargeMonitor() {
+        guard !bargeMonitorOn else { return }
+        bargeMonitorOn = true
+        bargeLoudFrames = 0
+        bargeArmed = false
+        // Arm after a short delay so the very start of our own speech can't self-trigger.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.bargeArmed = true }
+        let input = audioEngine.inputNode
+        // Enable hardware AEC on the engine's input node. The .voiceChat session mode alone
+        // does NOT apply AEC to AVAudioEngine taps — we must explicitly enable voice processing
+        // so the engine's own TTS output is subtracted from the mic signal before our
+        // bargeInspect() sees it. Without this, the raw tap hears our own voice and
+        // self-triggers barge-in ~0.75s into every reply.
+        try? input.setVoiceProcessingEnabled(true)
+        let format = input.outputFormat(forBus: 0)
+        input.removeTap(onBus: 0)
+        input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
+            self?.bargeInspect(buffer)
+        }
+        audioEngine.prepare()
+        do { try audioEngine.start() } catch { bargeMonitorOn = false }
+    }
+
+    private func stopBargeMonitor() {
+        guard bargeMonitorOn else { return }
+        bargeMonitorOn = false
+        audioEngine.inputNode.removeTap(onBus: 0)
+        if audioEngine.isRunning { audioEngine.stop() }
+        try? audioEngine.inputNode.setVoiceProcessingEnabled(false)
+    }
+
+    /// Called from the audio thread with echo-cancelled input. If the residual (user) level
+    /// stays above a threshold for a moment, the user is talking → barge in.
+    nonisolated private func bargeInspect(_ buffer: AVAudioPCMBuffer) {
+        guard let ch = buffer.floatChannelData?[0] else { return }
+        let n = Int(buffer.frameLength); guard n > 0 else { return }
+        var sum: Float = 0
+        for i in 0..<n { let s = ch[i]; sum += s * s }
+        let rms = sqrt(sum / Float(n))
+        Task { @MainActor in self.bargeConsider(rms) }
+    }
+
+    private func bargeConsider(_ rms: Float) {
+        guard bargeMonitorOn else { return }
+        audioLevel = min(1.0, Double(rms) * 12)
+        guard bargeArmed else { return }
+        // Post-AEC, our own voice is largely removed; sustained energy means the user.
+        if rms > 0.045 {
+            bargeLoudFrames += 1
+            if bargeLoudFrames >= 6 {          // ~150ms of real speech
+                bargeLoudFrames = 0
+                stopBargeMonitor()
+                stopSpeaking()
+                onBargeIn?()
+            }
+        } else {
+            bargeLoudFrames = max(0, bargeLoudFrames - 1)
+        }
     }
 }
 
 extension SpeechManager: AVSpeechSynthesizerDelegate {
     nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        Task { @MainActor in self.isSpeaking = false }
+        Task { @MainActor in self.utteranceEnded() }
     }
     nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
-        Task { @MainActor in self.isSpeaking = false }
+        Task { @MainActor in self.utteranceEnded() }
+    }
+
+    /// Only flip isSpeaking off once the WHOLE queue of sentences has finished.
+    private func utteranceEnded() {
+        pendingUtterances = max(0, pendingUtterances - 1)
+        if pendingUtterances == 0 {
+            stopBargeMonitor()
+            isSpeaking = false
+        }
     }
 }

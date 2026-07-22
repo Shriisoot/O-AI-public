@@ -149,6 +149,10 @@ struct VoiceChatView: View {
         guard !wired else { return }
         wired = true
         speech.onFinalTranscript = { text in handle(text) }
+        // The user started talking over the assistant: it has already stopped speaking —
+        // immediately take their turn. (This also pre-empts the isSpeaking→false handler,
+        // since phase is no longer .speaking by the time that fires, so we don't double-start.)
+        speech.onBargeIn = { startTurn() }
     }
 
     private func toggle() {

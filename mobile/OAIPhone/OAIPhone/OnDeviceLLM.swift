@@ -45,14 +45,16 @@ final class OnDeviceLLM {
     }
 
     /// Optional free-form on-device answer (Apple model only; nil if unavailable).
-    func chat(_ text: String) async -> String? {
+    /// `userName` (if known, synced from the PC) lets it address the user personally.
+    func chat(_ text: String, userName: String = "") async -> String? {
         #if canImport(FoundationModels)
         if #available(iOS 26.0, *), backend == .appleOnDevice {
             do {
                 let session = LanguageModelSession()
+                let who = userName.isEmpty ? "" : "The user's name is \(userName); use it naturally. "
                 let prompt = """
-                You are O-AI, a warm, concise voice assistant on the user's phone. Answer in \
-                1–3 natural spoken sentences. Never mention being an AI model. \
+                You are O-AI, a warm, concise voice assistant on the user's phone, connected to their PC. \
+                Answer in 1–3 natural spoken sentences. Never mention being an AI model. \(who)\
                 User said: \(text)
                 """
                 let r = try await session.respond(to: prompt)
@@ -67,19 +69,31 @@ final class OnDeviceLLM {
     /// A last-resort conversational reply that always returns something natural to say —
     /// used when neither the PC nor an Apple on-device model is available, so a voice
     /// chat never dead-ends. Deliberately human and brief (this is spoken aloud).
-    static func smallTalk(_ raw: String) -> String {
+    static func smallTalk(_ raw: String, userName: String = "") -> String {
         let t = raw.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         func has(_ words: [String]) -> Bool { words.contains { t.contains($0) } }
+        let comma = userName.isEmpty ? "" : ", \(userName)"
 
-        if t.isEmpty { return "I'm listening — what would you like to do?" }
+        if t.isEmpty { return "I'm listening\(comma) — what would you like to do?" }
+        if has(["my name", "what's my name", "whats my name", "who am i"]) {
+            return userName.isEmpty
+                ? "I don't have your name yet — set it in O-AI on your PC and it'll sync over to me."
+                : "You're \(userName), of course!"
+        }
         if has(["how are you", "how's it going", "how are u", "how you doing"]) {
-            return "I'm doing great, thanks for asking! How are you?"
+            return "I'm doing great, thanks for asking\(comma)! How are you?"
         }
         if has(["hello", "hey", "hi ", "yo ", "what's up", "whats up"]) || t == "hi" || t == "hey" {
-            return "Hey! Good to hear you. What can I help you with?"
+            return "Hey\(comma)! Good to hear you. What can I help you with?"
         }
         if has(["your name", "who are you", "what are you"]) {
             return "I'm O-AI, your assistant. I can chat, and when your PC is online I can use its bigger model too."
+        }
+        if has(["connected to my phone", "connected to phone", "are you connected", "on my phone"]) {
+            return "Yes — I'm running right here on your phone and linked to your PC through O-AI."
+        }
+        if has(["control my pc", "control my computer", "control the pc"]) {
+            return "Yes — with your PC online I can open apps and search the web on it. Try 'open google' or 'open notepad'."
         }
         if has(["thank", "thanks", "thx"]) { return "Anytime! Happy to help." }
         if has(["bye", "goodbye", "see you", "good night", "goodnight"]) {

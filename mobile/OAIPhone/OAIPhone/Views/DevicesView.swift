@@ -91,7 +91,7 @@ struct DevicesView: View {
                     .foregroundStyle(.secondary)
             } else {
                 ForEach(others) { device in
-                    DeviceRow(device: device)
+                    DeviceRow(device: device, online: service.isDeviceOnline(device))
                 }
             }
         }
@@ -122,11 +122,12 @@ struct DevicesView: View {
 
 private struct DeviceRow: View {
     let device: DeviceInfo
+    let online: Bool
 
     var body: some View {
         HStack(spacing: 12) {
             Circle()
-                .fill(device.online ? Color.green : Color.gray.opacity(0.5))
+                .fill(online ? Color.green : Color.gray.opacity(0.5))
                 .frame(width: 10, height: 10)
             Image(systemName: device.isDesktop ? "desktopcomputer" : "iphone")
                 .foregroundStyle(.secondary)
@@ -138,18 +139,18 @@ private struct DeviceRow: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            Text(device.online ? "online" : "offline")
+            Text(online ? "online" : "offline")
                 .font(.caption2.weight(.semibold))
-                .foregroundStyle(device.online ? .green : .secondary)
+                .foregroundStyle(online ? .green : .secondary)
         }
         .padding(.vertical, 2)
     }
 
     private var subtitle: String {
-        var parts = ["\(device.type) · \(device.platform)"]
+        var parts = ["\(device.platformLabel)"]
         if !device.appVersion.isEmpty { parts.append("v\(device.appVersion)") }
-        if !device.online {
-            parts.append("seen \(device.lastSeen.formatted(.relative(presentation: .named)))")
+        if !online {
+            parts.append("seen \(device.lastSeenText())")
         }
         return parts.joined(separator: "  ·  ")
     }

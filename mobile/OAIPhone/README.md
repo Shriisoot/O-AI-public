@@ -31,15 +31,44 @@ Built against the already-shipped PC backend (`core/integrations/firebase-sync.j
 - **Premium loading screen** + a cohesive themed UI (`Theme.swift`).
 
 ### Most realistic voice
-The app auto-selects the highest-quality English voice **installed** on the device. For
-the truly natural neural voices, download a *Premium* (or *Enhanced*) voice once, in
-**Settings → Accessibility → Spoken Content → Voices → English** — the app will use it
-automatically the next time it speaks.
+The app auto-selects the highest-quality English voice **installed** on the device, then
+speaks **sentence by sentence with real prosody** — pitch/rate vary per sentence, questions
+lift at the end, exclamations get more energy, and there are natural pauses between
+sentences instead of one flat monotone block.
 
-### "Is the PC online?" is heartbeat-based
-A desktop counts as online only if its `lastSeen` heartbeat is fresh (< ~50 s). So when
-the PC app is closed, crashes, or drops off Wi-Fi, the phone flips it to *offline* on its
-own within ~15 s — it no longer trusts a stale `online:true` left behind in Firestore.
+For the truly natural neural voices, download a *Premium* (or *Enhanced*) voice once, in
+**Settings → Accessibility → Spoken Content → Voices → English** — the app uses it
+automatically the next time it speaks. This is the single biggest upgrade to how human it
+sounds; iOS ships only a compact voice by default.
+
+### Barge-in — it stops talking when you start
+While the assistant is speaking, the mic stays live with **echo cancellation** (the audio
+session runs `.playAndRecord` in `.voiceChat` mode, so its own voice is cancelled out of the
+input). When it hears *you* start talking, it stops mid-sentence and immediately starts
+listening — just interrupt it like a person.
+
+### "Is the PC online?" — heartbeat-observed, not clock-compared
+Presence deliberately does **not** compare the PC's self-reported `lastSeen` against the
+phone's clock: if the two machines' clocks differ by even a minute, every fresh heartbeat
+would look "stale" and the PC would read as offline forever *while still replying* — the
+exact bug this replaced. Instead the phone records the **phone-local time it last watched a
+device's heartbeat value change**. A device is online iff it claims online *and* its
+heartbeat has moved in the last 60 s. That is immune to clock skew, and a closed PC/Mac ages
+out within about a minute.
+
+Each machine registers under its own device id, so a Windows PC and a MacBook are separate
+rows — only the one that is actually running shows as online.
+
+### Shared memory across PC · Mac · phone
+The desktop publishes the essentials — your **name** and your **saved memories** — to
+`users/{uid}/userData/profile`, and every signed-in machine merges that back into its own
+local store. So a name set on the Windows PC shows up on the Mac and on the phone, and the
+model greets you by name and answers "what's my name?" on any of them. Memories are merged
+as a union (never clobbered), and the name is last-writer-wins.
+
+The relay also gives the PC model a proper system prompt, so when you message it from the
+phone it knows it's O-AI, knows it is *currently connected to your phone*, and knows it can
+really open apps/websites on the PC — instead of replying that it's "just a chatbot".
 
 ### iOS sandbox reality (important)
 An iOS app can open URLs, web/Maps searches, `tel:`/`sms:`, known apps via their URL
@@ -84,6 +113,7 @@ OAIPhone/
 | `devices/` | both | device registry + online/lastSeen heartbeat |
 | `projects/` | PC → phone (read-only) | PC's real chat history |
 | `models/state` | PC → phone (read-only) | installed + loaded models |
+| `userData/profile` | PC ↔ PC, → phone | shared name + memories (merged on every device) |
 | `pcCommands/` | phone → PC | control the PC (switch model) |
 | `phoneCommands/` | PC → phone | control the phone (open app/search/…) |
 

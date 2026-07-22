@@ -2614,7 +2614,7 @@ app.whenReady().then(() => {
   mainWindow.on('focus',    startResPolling);
   mainWindow.on('blur',     () => { /* keep polling on blur but it self-skips if hidden */ });
 });
-app.on('before-quit', async () => { isQuitting=true; try { flushStoreSync(); } catch {} try { if (_fbRelayTimer) { clearInterval(_fbRelayTimer); _fbRelayTimer = null; } } catch {} try { await _fbMarkOfflineBestEffort(); } catch {} try { const e=await getEngine(); if(e)await e.unloadModel(); } catch {} });
+app.on('before-quit', async () => { isQuitting=true; try { flushStoreSync(); } catch {} try { if (_fbRelayTimer) { clearInterval(_fbRelayTimer); _fbRelayTimer = null; } if (_fbHeartbeatTimer) { clearInterval(_fbHeartbeatTimer); _fbHeartbeatTimer = null; } } catch {} try { await _fbMarkOfflineBestEffort(); } catch {} try { const e=await getEngine(); if(e)await e.unloadModel(); } catch {} });
 app.on('window-all-closed', () => { if (PLT!=='darwin') app.quit(); });
 app.on('activate', () => { if (BrowserWindow.getAllWindows().length===0) createWindow(); });
 app.on('child-process-gone', (_e, details) => { log('[child-process-gone] ' + JSON.stringify(details)); });
@@ -4202,6 +4202,13 @@ ipcMain.handle('firebase-link-set', (_, { on } = {}) => {
   catch (e) { return { ok: false, error: e.message }; }
 });
 ipcMain.handle('firebase-rules', () => ({ ok: true, rules: firebaseSync.SECURITY_RULES }));
+// Cross-device sync (_pullUserDataFromFirebase) writes name/memories straight to the store
+// file — the renderer's in-memory DATA object doesn't see that until it re-reads. Exposed so
+// the renderer can poll it and merge in a name/memory that arrived from another machine.
+ipcMain.handle('get-synced-user-data', () => {
+  const s = readStore() || {};
+  return { userName: s.userName || '', memories: s.memories || [], deletedMemoryTexts: s._deletedMemoryTexts || [] };
+});
 
 // Mirror this PC's chat projects (store.projects[], the actual chat history behind
 // the UI — see src/index.html's proj.messages.push calls) into Firestore so the phone
@@ -4316,6 +4323,104 @@ async function _publishModelsToFirebase(c, t) {
   _fbModelsSig = sig;
 }
 
+// The system prompt for phone-relayed chat. Without this the model has no identity or
+// context and (correctly, from its point of view) says it's "just a chatbot" that can't
+// do anything. This gives it O-AI's identity, its REAL capabilities, the fact that it's
+// talking to the user THROUGH their phone right now, and the user's synced name + memories.
+function _relayMemoryTexts() {
+  const s = readStore() || {};
+  return (s.memories || []).map(m => (m && typeof m === 'object') ? (m.text || '') : String(m))
+    .map(x => String(x).trim()).filter(Boolean);
+}
+function _relaySystemPrompt() {
+  const s = readStore() || {};
+  const name = String(s.userName || '').trim();
+  const mems = _relayMemoryTexts().slice(0, 25);
+  let sys = 'You are O-AI — a personal AI assistant created by Sankalp Kulkarni and the O-AI team, '
+    + 'running locally on the user\'s own computer. You are NOT a generic chatbot and NOT Claude/ChatGPT/Gemini; '
+    + 'if asked which model you are, say only that you are O-AI.\n\n'
+    + 'RIGHT NOW you are CONNECTED to the user\'s phone through the O-AI app — the message you are answering was '
+    + 'sent from their phone over the O-AI link. If the user asks whether you are connected to their phone, the '
+    + 'answer is YES; confirm it warmly.\n\n'
+    + 'YOUR REAL CAPABILITIES (never deny these): you are not passive. Through O-AI you genuinely CAN act on this '
+    + 'computer — open apps and websites and search the web. The user can also control their phone from here by '
+    + 'adding "on my phone" (e.g. "open Instagram on my phone"). When the user asks you to open or do something on '
+    + 'the PC or phone, treat it as something you CAN do — the O-AI relay runs "open …"/"search …" commands '
+    + 'directly. NEVER say you are "just a chatbot" or that you can\'t access their computer or phone. Only decline '
+    + 'for genuine safety reasons (passwords, payments, destructive actions).\n\n'
+    + 'Keep replies concise and natural — they are often read aloud on the phone.';
+  if (name) sys += '\n\nThe user\'s name is ' + name + '. Address them by name occasionally, naturally.';
+  if (mems.length) sys += '\n\nThings you remember about the user:\n- ' + mems.join('\n- ');
+  return sys;
+}
+
+// Publish the essential user data (name + memories) so every signed-in device — the other
+// PC, the Mac, and the phone — shares the same understanding of who the user is. Change-gated.
+let _fbLastUserPublish = 0, _fbUserSig = '';
+async function _publishUserDataToFirebase(c, t) {
+  if (Date.now() - _fbLastUserPublish < 15000) return;
+  const s = readStore() || {};
+  const userName = String(s.userName || '').trim();
+  const memories = _relayMemoryTexts().slice(0, 100);
+  if (!userName && !memories.length) return;               // nothing worth publishing yet
+  const sig = String(_hashStr(JSON.stringify({ userName, memories: memories.slice().sort() })));
+  _fbLastUserPublish = Date.now();
+  if (sig === _fbUserSig) return;
+  await firebaseSync.setDoc(c.projectId, t.idToken, 'users/' + c.uid + '/userData/profile', {
+    userName, email: s.email || (c.email || ''), memories: memories.map(text => ({ text })), updatedAt: Date.now(),
+  });
+  _fbUserSig = sig;
+}
+
+// Pull the shared user data and merge it into THIS machine's local store, so a name/memory
+// set on one device shows up on the others. Union memories by text; name is last-writer-wins.
+// _fbLastKnownName tracks the userName we last saw on THIS machine's store — if it differs
+// from that on a new tick without us having just written it ourselves, the user edited it
+// locally, and we record when that happened so a stale cloud copy can't clobber it.
+let _fbLastUserPull = 0, _fbLastKnownName = null, _fbLocalNameEditedAt = 0;
+async function _pullUserDataFromFirebase(c, t) {
+  if (Date.now() - _fbLastUserPull < 30000) return;
+  _fbLastUserPull = Date.now();
+  let doc;
+  try { doc = await firebaseSync.getDoc(c.projectId, t.idToken, 'users/' + c.uid + '/userData/profile'); }
+  catch (_) { return; }
+  const s = readStore() || {};
+  const localName = String(s.userName || '').trim();
+  if (_fbLastKnownName !== null && localName !== _fbLastKnownName) {
+    _fbLocalNameEditedAt = Date.now();   // detected a local edit since the last pull tick
+  }
+  _fbLastKnownName = localName;
+  if (!doc) return;
+  let changed = false;
+  const cloudName = String(doc.userName || '').trim();
+  if (cloudName && cloudName !== localName) {
+    // Adopt the cloud name only if ours is empty, or the cloud copy is newer than our
+    // last-known local edit (never clobber a name the user just typed here).
+    if (!localName || (doc.updatedAt || 0) > _fbLocalNameEditedAt) {
+      s.userName = cloudName; _fbLastKnownName = cloudName; changed = true;
+    }
+  }
+  const cloudMems = (doc.memories || []).map(m => (m && typeof m === 'object') ? (m.text || '') : String(m))
+    .map(x => String(x).trim()).filter(Boolean);
+  // Tombstones: memories deleted locally must not be resurrected by the next pull. We only
+  // ever ADD memories that are new from the cloud AND not present in our locally-tracked
+  // "deleted" set.
+  const deleted = new Set((s._deletedMemoryTexts || []).map(x => String(x).toLowerCase()));
+  if (cloudMems.length) {
+    const have = new Set((s.memories || []).map(m => String((m && m.text) || m || '').trim().toLowerCase()));
+    let added = 0;
+    for (const text of cloudMems) {
+      const key = text.toLowerCase();
+      if (!have.has(key) && !deleted.has(key)) {
+        s.memories = s.memories || [];
+        s.memories.push({ id: 'm-' + Date.now().toString(36) + '-' + (added++), text, scope: 'Global', date: new Date().toLocaleDateString() });
+        have.add(key); changed = true;
+      }
+    }
+  }
+  if (changed) { writeStore(s); _fbUserSig = ''; }
+}
+
 // Handle phone-issued control commands (model switch, open on PC).
 async function _processPcCommands(c, t) {
   let cmds = [];
@@ -4349,7 +4454,17 @@ async function _processPcCommands(c, t) {
 }
 
 // The relay poll loop: heartbeat this PC + answer pending phone messages with O-AI.
-let _fbRelayTimer = null, _fbRelayBusy = false, _fbLastHeartbeat = 0;
+// Heartbeat runs on its OWN independent timer (_fbHeartbeatTimer) so it fires even
+// while _fbRelayBusy is true (i.e. while LLM is generating a reply). Without this,
+// a slow model response holds _fbRelayBusy for 30-60s and the phone sees a stale
+// heartbeat → shows "offline" while the PC is very much alive and replying.
+let _fbRelayTimer = null, _fbHeartbeatTimer = null, _fbRelayBusy = false;
+async function _firebaseHeartbeatTick() {
+  const c = _fbCfg();
+  if (!c.phoneLink || !c.refreshTokenEnc || !c.apiKey || !c.projectId) return;
+  if (!_networkAllowed()) return;
+  try { const t = await _fbAccessToken(); await firebaseSync.heartbeat(c.projectId, t.idToken, c.uid, _fbDeviceId()); } catch (_) {}
+}
 async function _firebaseRelayTick() {
   if (_fbRelayBusy) return;
   const c = _fbCfg();
@@ -4358,10 +4473,10 @@ async function _firebaseRelayTick() {
   _fbRelayBusy = true;
   try {
     const t = await _fbAccessToken();
-    const did = _fbDeviceId();
-    if (Date.now() - _fbLastHeartbeat > 20000) { try { await firebaseSync.heartbeat(c.projectId, t.idToken, c.uid, did); _fbLastHeartbeat = Date.now(); } catch (_) {} }
     try { await _syncProjectsToFirebase(c, t); } catch (_) {}
     try { await _publishModelsToFirebase(c, t); } catch (_) {}
+    try { await _pullUserDataFromFirebase(c, t); } catch (_) {}   // absorb name/memories from other devices…
+    try { await _publishUserDataToFirebase(c, t); } catch (_) {}  // …then publish our (merged) copy
     try { await _processPcCommands(c, t); } catch (_) {}
     const pending = await firebaseSync.fetchPendingForDesktop(c.projectId, t.idToken, c.uid, 5);
     for (const m of pending) {
@@ -4377,7 +4492,7 @@ async function _firebaseRelayTick() {
           await firebaseSync.answerMessage(c.projectId, t.idToken, c.uid, m.id, r.msg, r.ok ? 'answered' : 'error');
           continue;
         }
-        const reply = await llmChat([{ role: 'user', content: String(m.text || '') }], 800);   // normal chat
+        const reply = await llmChat([{ role: 'system', content: _relaySystemPrompt() }, { role: 'user', content: String(m.text || '') }], 800);   // normal chat, with O-AI identity + user memory
         const text = (reply && reply.ok && reply.content) ? reply.content : ('O-AI on the PC couldn\'t answer: ' + ((reply && reply.error) || 'no model available'));
         await firebaseSync.answerMessage(c.projectId, t.idToken, c.uid, m.id, text, reply && reply.ok ? 'answered' : 'error');
       } catch (e) {
@@ -4392,6 +4507,9 @@ async function _firebaseRelayTick() {
 function _startFirebaseRelay() {
   if (_fbRelayTimer) return;
   _fbRelayTimer = setInterval(() => { _firebaseRelayTick().catch(() => {}); }, 5000);
+  // Independent 20s heartbeat — not gated on _fbRelayBusy so it fires even during LLM work.
+  _fbHeartbeatTimer = setInterval(() => { _firebaseHeartbeatTick().catch(() => {}); }, 20000);
+  _firebaseHeartbeatTick().catch(() => {});   // heartbeat immediately on start
   log('[firebase] phone relay loop started (5s poll)');
 }
 // Best-effort "this PC is going away" so the phone flips us to offline promptly on a
@@ -4950,7 +5068,7 @@ function _sendInput(line) {
 // key name → Windows virtual-key code (games read these, unlike SendKeys)
 const VK = { w:0x57, a:0x41, s:0x53, d:0x44, e:0x45, q:0x51, r:0x52, f:0x46, g:0x47, c:0x43, v:0x56, x:0x58, z:0x5A, space:0x20, ' ':0x20, shift:0x10, ctrl:0x11, alt:0x12, enter:0x0D, esc:0x1B, escape:0x1B, tab:0x09, up:0x26, down:0x28, left:0x25, right:0x27, '1':0x31, '2':0x32, '3':0x33, '4':0x34, '5':0x35 };
 function _vk(key) { if (typeof key === 'number') return key; const k = String(key).toLowerCase(); if (VK[k] != null) return VK[k]; if (k.length === 1) return k.toUpperCase().charCodeAt(0); return 0; }
-app.on('will-quit', () => { try { if (_inputDaemon) { _inputDaemon.stdin && _inputDaemon.stdin.end(); _inputDaemon.kill(); } } catch (_) {} try { if (_fbRelayTimer) clearInterval(_fbRelayTimer); } catch (_) {} });
+app.on('will-quit', () => { try { if (_inputDaemon) { _inputDaemon.stdin && _inputDaemon.stdin.end(); _inputDaemon.kill(); } } catch (_) {} try { if (_fbRelayTimer) clearInterval(_fbRelayTimer); if (_fbHeartbeatTimer) clearInterval(_fbHeartbeatTimer); } catch (_) {} });
 
 ipcMain.handle('desktop-move', async (_, { x, y }) => {
   if (!_pcControlAllowed()) return { ok:false, error: PC_CONSENT_ERR, needConsent:true };

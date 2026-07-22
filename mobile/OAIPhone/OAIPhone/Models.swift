@@ -248,6 +248,40 @@ struct PhoneCommand: Identifiable, Equatable {
     }
 }
 
+// MARK: - User profile  (users/{uid}/userData/profile — published by the PC)
+// The "essential data of the user" the PC shares so the phone knows who it's talking to
+// (name + a few remembered facts). Kept small and non-sensitive.
+
+struct UserProfile: Equatable {
+    let name: String
+    let memories: [String]
+    let email: String
+    let updatedAt: Date
+
+    static let empty = UserProfile(name: "", memories: [], email: "", updatedAt: .distantPast)
+
+    private init(name: String, memories: [String], email: String, updatedAt: Date) {
+        self.name = name; self.memories = memories; self.email = email; self.updatedAt = updatedAt
+    }
+
+    init(data: [String: Any]) {
+        self.name = (data["userName"] as? String ?? data["name"] as? String ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let raw = data["memories"] as? [Any] ?? []
+        self.memories = raw.compactMap { item in
+            if let s = item as? String { return s }
+            if let m = item as? [String: Any] { return m["text"] as? String }
+            return nil
+        }.filter { !$0.isEmpty }
+        self.email = data["email"] as? String ?? ""
+        self.updatedAt = Date(millis: data["updatedAt"])
+    }
+
+    var hasName: Bool { !name.isEmpty }
+    /// A compact greeting-friendly first name.
+    var firstName: String { name.split(separator: " ").first.map(String.init) ?? name }
+}
+
 // MARK: - Helpers
 
 extension Date {

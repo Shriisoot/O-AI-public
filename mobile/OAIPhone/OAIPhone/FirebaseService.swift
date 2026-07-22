@@ -34,21 +34,80 @@ final class FirebaseService: ObservableObject {
     @Published var lastCommandToast: String?
     @Published private(set) var sending = false
 
-    /// Ticks every ~15s so freshness-based online status re-evaluates even when no
-    /// Firestore change fires (e.g. the PC silently went away and stopped heartbeating).
+    /// Ticks every ~15s so online status re-evaluates even when no Firestore change fires
+    /// (e.g. the PC silently went away and stopped heartbeating).
     @Published private(set) var clock = Date()
     private var clockTimer: Timer?
+
+    /// Essential user data (name, memories) synced from the PC — so the phone knows the user.
+    @Published private(set) var userProfile = UserProfile.empty
 
     /// The on-device brain — used in the background to carry out PC→phone commands
     /// ("open insta on my phone and message X") via Siri/Shortcuts or the small model.
     private let brain = OnDeviceLLM()
 
-    /// Is at least one desktop truly reachable right now (fresh heartbeat)?
-    var pcOnline: Bool { devices.contains { $0.isDesktop && $0.isOnline(asOf: clock) } }
+    // ── Clock-skew-immune presence ───────────────────────────────────────────────
+    // We do NOT compare another device's self-reported `lastSeen` against THIS phone's
+    // clock (if the PC's clock runs even a bit behind, every fresh heartbeat would look
+    // stale → "always offline" while it still replies). Instead we record the phone-LOCAL
+    // time at which we last saw each device's heartbeat value advance. A device is online
+    // iff it claims online AND we've watched its heartbeat move recently — no cross-device
+    // clock comparison at all.
+    private var lastSeenMillis: [String: Double] = [:]      // device id → last lastSeen we saw
+    private var heartbeatObservedAt: [String: Date] = [:]   // device id → phone-local time it last changed
+    private static let onlineWindow: TimeInterval = 60       // no heartbeat move in 60s → offline
+    private static let initialGrace: TimeInterval = 90       // first sighting: trust lastSeen if within 1.5× window
+
+    /// True presence for a device, skew-immune (see above).
+    func isDeviceOnline(_ d: DeviceInfo) -> Bool {
+        guard d.online, let observed = heartbeatObservedAt[d.id] else { return false }
+        return clock.timeIntervalSince(observed) < Self.onlineWindow
+    }
+
+    /// Is at least one desktop truly reachable right now?
+    var pcOnline: Bool { devices.contains { $0.isDesktop && isDeviceOnline($0) } }
 
     /// The primary desktop (if any), preferring an online one.
     var primaryDesktop: DeviceInfo? {
-        devices.filter { $0.isDesktop }.sorted { $0.isOnline(asOf: clock) && !$1.isOnline(asOf: clock) }.first
+        devices.filter { $0.isDesktop }.sorted { isDeviceOnline($0) && !isDeviceOnline($1) }.first
+    }
+
+    /// Fold a fresh devices snapshot into the skew-immune presence tracking.
+    private func trackPresence(_ list: [DeviceInfo]) {
+        let now = Date()
+        let liveIds = Set(list.map { $0.id })
+        for d in list {
+            let cur = d.lastSeen.timeIntervalSince1970 * 1000
+            if let prev = lastSeenMillis[d.id] {
+                if cur != prev { heartbeatObservedAt[d.id] = now }   // heartbeat advanced → alive
+            } else {
+                // First sighting: seed from absolute age (used ONCE, generously) so a long-dead
+                // device with a stale online:true shows offline promptly, while a live one — even
+                // with a skewed clock within the grace window — shows online right away.
+                // Not abs(age): a future-dated lastSeen (clock skew, clock set wrong) must NOT
+                // read as fresh — only a genuinely recent-past heartbeat earns the grace period.
+                let age = now.timeIntervalSince(d.lastSeen)
+                heartbeatObservedAt[d.id] = (age >= 0 && age < Self.initialGrace) ? now : Date.distantPast
+            }
+            lastSeenMillis[d.id] = cur
+        }
+        // Forget devices that dropped out of the account entirely.
+        lastSeenMillis = lastSeenMillis.filter { liveIds.contains($0.key) }
+        heartbeatObservedAt = heartbeatObservedAt.filter { liveIds.contains($0.key) }
+    }
+
+    /// On returning to the foreground, give currently-fresh devices the benefit of the doubt
+    /// so a live PC shows online immediately instead of waiting for its next heartbeat snapshot.
+    /// Only re-seeds a device whose lastSeen is genuinely recent (within the onlineWindow) —
+    /// never resurrects a stale device with no new evidence.
+    private func reseedPresence() {
+        let now = Date()
+        for d in devices {
+            let age = now.timeIntervalSince(d.lastSeen)
+            if age >= 0 && age < Self.onlineWindow {
+                heartbeatObservedAt[d.id] = now
+            }
+        }
     }
 
     // Lazy so simply constructing this object (which SwiftUI does even on the
@@ -59,6 +118,7 @@ final class FirebaseService: ObservableObject {
     private var devicesListener: ListenerRegistration?
     private var projectsListener: ListenerRegistration?
     private var modelsListener: ListenerRegistration?
+    private var userDataListener: ListenerRegistration?
     private var phoneCommandsListener: ListenerRegistration?
     private var handledCommands = Set<String>()
     private var heartbeatTimer: Timer?
@@ -221,6 +281,7 @@ final class FirebaseService: ObservableObject {
                 guard let docs = snapshot?.documents else { return }
                 let list = docs.map { DeviceInfo(id: $0.documentID, data: $0.data()) }
                 Task { @MainActor in
+                    self?.trackPresence(list)          // update skew-immune presence first
                     // Desktops first, then by name.
                     self?.devices = list.sorted {
                         if $0.isDesktop != $1.isDesktop { return $0.isDesktop }
@@ -246,6 +307,14 @@ final class FirebaseService: ObservableObject {
                 Task { @MainActor in self?.models = state }
             }
 
+        // Essential user data the PC shares (name + remembered facts) so the phone knows the user.
+        userDataListener = db.collection("users").document(uid).collection("userData").document("profile")
+            .addSnapshotListener { [weak self] snapshot, _ in
+                guard let data = snapshot?.data() else { return }
+                let profile = UserProfile(data: data)
+                Task { @MainActor in self?.userProfile = profile }
+            }
+
         // Commands the PC sends to control this phone. Single equality filter → no index.
         phoneCommandsListener = db.collection("users").document(uid).collection("phoneCommands")
             .whereField("status", isEqualTo: "pending")
@@ -261,6 +330,7 @@ final class FirebaseService: ObservableObject {
         devicesListener?.remove(); devicesListener = nil
         projectsListener?.remove(); projectsListener = nil
         modelsListener?.remove(); modelsListener = nil
+        userDataListener?.remove(); userDataListener = nil
         phoneCommandsListener?.remove(); phoneCommandsListener = nil
     }
 
@@ -271,6 +341,9 @@ final class FirebaseService: ObservableObject {
         devices = []
         projects = []
         models = .empty
+        userProfile = .empty
+        lastSeenMillis.removeAll()
+        heartbeatObservedAt.removeAll()
         handledCommands.removeAll()
     }
 
@@ -320,10 +393,10 @@ final class FirebaseService: ObservableObject {
                 return (pc, "PC")
             }
         }
-        if let local = await brain.chat(text), !local.isEmpty {
+        if let local = await brain.chat(text, userName: userProfile.firstName), !local.isEmpty {
             return (local, "on-device")
         }
-        return (OnDeviceLLM.smallTalk(text), "on-device")
+        return (OnDeviceLLM.smallTalk(text, userName: userProfile.firstName), "on-device")
     }
 
     // MARK: Model switching  (phone → PC, users/{uid}/pcCommands)
@@ -402,6 +475,7 @@ final class FirebaseService: ObservableObject {
     func onForeground() {
         guard isSignedIn else { return }
         clock = Date()                 // recompute "PC online?" against real time immediately
+        reseedPresence()               // let a currently-fresh PC show online right away
         Task { await heartbeat() }
         startHeartbeat()
     }
