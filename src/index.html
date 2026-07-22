@@ -3902,15 +3902,41 @@ function initSettings(){
     var help=$('fb-help-toggle'); if(help)help.addEventListener('click',function(e){e.preventDefault();var h=$('fb-help');if(h)h.style.display=h.style.display==='none'?'block':'none';});
     var cr=$('fb-copy-rules'); if(cr)cr.addEventListener('click',async function(){try{var r=await OAI.fbRules();if(r&&r.ok){await navigator.clipboard.writeText(r.rules);notify('Security rules copied — paste into Firestore → Rules → Publish.','var(--green)');}}catch(e){notify('Copy failed: '+e.message,'var(--red-c)');}});
     function fbStatus(m,c){var s=$('fb-status');if(s){s.textContent=m||'';s.style.color=c||'var(--muted)';}}
+    // ── Clock-skew-immune presence (mirrors the phone's FirebaseService.trackPresence) ──
+    // NEVER compare another machine's self-reported lastSeen against THIS machine's clock:
+    // if the phone's clock is a minute behind, every fresh heartbeat reads as stale and the
+    // phone shows offline forever while it is actively talking to us; if it runs ahead, a
+    // shut-down device reads as online. Instead we record the LOCAL time at which we watched
+    // each device's lastSeen VALUE change. Online = claims online AND we saw it move recently.
+    // The window is wider than the phone's because we sample by 15s poll, not a push listener,
+    // so an observation can legitimately be up to ~2 poll intervals + 1 heartbeat apart.
+    var _devSeen={};                 // id -> { val: <lastSeen we last saw>, at: <local ms> }
+    var DEV_ONLINE_WINDOW=90000, DEV_INITIAL_GRACE=90000;
+    function trackDevicePresence(list){
+      var now=Date.now(), live={};
+      (list||[]).forEach(function(d){
+        live[d.id]=1;
+        var val=Number(d.lastSeen)||0, prev=_devSeen[d.id];
+        if(prev){ if(val!==prev.val){ prev.val=val; prev.at=now; } }
+        else{
+          // First sighting — we have no local observation yet, so fall back ONCE to absolute
+          // age. Not Math.abs: a future-dated lastSeen means a skewed clock, not freshness.
+          var age=now-val;
+          _devSeen[d.id]={ val:val, at:(age>=0&&age<DEV_INITIAL_GRACE)?now:0 };
+        }
+      });
+      Object.keys(_devSeen).forEach(function(id){ if(!live[id])delete _devSeen[id]; });
+    }
+    function isDeviceFresh(d,thisId){
+      if(d.id===thisId)return true;                     // this machine is by definition online
+      if(!d.online)return false;
+      var s=_devSeen[d.id];
+      return !!s && s.at>0 && (Date.now()-s.at)<DEV_ONLINE_WINDOW;
+    }
     function fmtDevices(list,thisId){
       if(!list||!list.length)return 'No devices linked yet.';
-      var now=Date.now();
       return list.map(function(d){
-        var me=d.id===thisId;
-        // A device is online only if it CLAIMS online AND its heartbeat is fresh. This PC is
-        // always online. Generous 60s window (heartbeat ~20s) tolerates minor clock skew while
-        // a closed device correctly ages out — so we don't show a shut-down PC/Mac as online.
-        var fresh = me || (!!d.online && !!d.lastSeen && (now - d.lastSeen) < 60000);
+        var me=d.id===thisId, fresh=isDeviceFresh(d,thisId);
         var dot = fresh?'🟢':'⚪';
         var t=d.type==='ios'?'📱':'💻';
         return dot+' '+t+' '+(d.name||d.id)+(me?' (this PC)':'')+' — '+(fresh?'online':'offline');
@@ -3932,12 +3958,14 @@ function initSettings(){
     var _fbDevTimer=null;
     async function loadDevices(){try{var r=await OAI.fbDevices();
       if(r&&r.ok&&r.devices){
+        trackDevicePresence(r.devices);          // fold in skew-immune presence BEFORE reading it
         // Remember phone-link state so the chat model KNOWS it's connected to the phone.
-        var now=Date.now();
         var phones=r.devices.filter(function(d){return d.type==='ios';});
-        var live=phones.filter(function(d){return !!d.online&&!!d.lastSeen&&(now-d.lastSeen)<60000;});
+        var live=phones.filter(function(d){return isDeviceFresh(d,r.thisDevice);});
         window._fbPhoneState={linked:phones.length>0,count:phones.length,
           online:live.length>0,names:live.map(function(d){return d.name||'phone';})};
+      }else if(r&&!r.ok){
+        window._fbPhoneState=null;               // don't let a failed fetch leave stale "phone online"
       }
       var box=$('fb-devices');if(!box)return;if(r&&r.ok){box.style.display='block';box.textContent=fmtDevices(r.devices,r.thisDevice);}else{box.style.display='block';box.textContent=(r&&r.error)||'Could not load devices.';}}catch(e){}}
     // Keep the device list current so freshness re-evaluates (a device that just closed flips to
@@ -3961,8 +3989,10 @@ function initSettings(){
         if(changed){try{renderMem();}catch(_){}}
       }catch(_){}
     }
-    function startDevicePolling(){ if(_fbDevTimer)return; _fbDevTimer=setInterval(function(){loadDevices();syncUserDataFromDisk();},20000); }
-    function stopDevicePolling(){ if(_fbDevTimer){clearInterval(_fbDevTimer);_fbDevTimer=null;} }
+    // 15s poll: fast enough that presence observations stay inside the 90s window even if one
+    // poll fails, without hammering Firestore (4 device-list reads/min).
+    function startDevicePolling(){ if(_fbDevTimer)return; _fbDevTimer=setInterval(function(){loadDevices();syncUserDataFromDisk();},15000); }
+    function stopDevicePolling(){ if(_fbDevTimer){clearInterval(_fbDevTimer);_fbDevTimer=null;} _devSeen={}; }
     var save=$('fb-config-save');if(save)save.addEventListener('click',async function(){var k=($('fb-api-key')||{}).value||'';var p=($('fb-project-id')||{}).value||'';try{var r=await OAI.fbConfigSet({apiKey:k,projectId:p});if(r&&r.ok){notify('Firebase project config saved.','var(--green)');refreshFb();}else notify('Save failed: '+((r&&r.error)||''),'var(--red-c)');}catch(e){notify('Save failed: '+e.message,'var(--red-c)');}});
     async function doLogin(signup){var em=($('fb-email')||{}).value||'';var pw=($('fb-password')||{}).value||'';fbStatus(signup?'Creating account…':'Signing in…');try{var r=await OAI.fbLogin({email:em,password:pw,signup:signup});if(r&&r.ok){var pe=$('fb-password');if(pe)pe.value='';notify('Signed in as '+r.email,'var(--green)');refreshFb();}else{fbStatus((r&&r.error)||'failed','var(--gold)');notify('Sign-in failed: '+((r&&r.error)||''),'var(--red-c)');}}catch(e){fbStatus(e.message,'var(--red-c)');}}
     var si=$('fb-signin');if(si)si.addEventListener('click',function(){doLogin(false);});

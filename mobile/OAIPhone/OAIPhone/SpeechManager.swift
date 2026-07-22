@@ -168,9 +168,13 @@ final class SpeechManager: NSObject, ObservableObject {
         // mid-sentence (a big cause of "it didn't understand me").
         let hasSpeech = !transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let interval: TimeInterval = hasSpeech ? 1.8 : 5.0
-        silenceTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: false) { [weak self] _ in
+        // .common mode, not scheduledTimer: a .default-mode timer is suspended while the user
+        // drags/scrolls, which would stall end-of-speech detection and leave a turn hanging.
+        let t = Timer(timeInterval: interval, repeats: false) { [weak self] _ in
             Task { @MainActor in self?.finishListening() }
         }
+        RunLoop.main.add(t, forMode: .common)
+        silenceTimer = t
     }
 
     nonisolated private func updateLevel(_ buffer: AVAudioPCMBuffer) {

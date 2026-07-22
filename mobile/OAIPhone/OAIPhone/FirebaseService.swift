@@ -453,14 +453,24 @@ final class FirebaseService: ObservableObject {
         // a since-departed PC as "online" for up to 15s after returning to the foreground.
         clock = Date()
         // ~20s cadence, matching the PC.
-        heartbeatTimer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in
+        // CRITICAL: these go on the run loop in .common mode, NOT via Timer.scheduledTimer.
+        // scheduledTimer registers in .default mode only, which is SUSPENDED while the user
+        // is dragging/scrolling a UIScrollView (the run loop switches to .tracking). A user
+        // scrolling the chat list would silently stop this phone's heartbeat, the PC would
+        // age it out, and both ends would show "disconnected" a minute or two into a session
+        // — while the app looked perfectly alive. .common covers .default AND .tracking.
+        let hb = Timer(timeInterval: 20, repeats: true) { [weak self] _ in
             Task { @MainActor in await self?.heartbeat() }
         }
+        RunLoop.main.add(hb, forMode: .common)
+        heartbeatTimer = hb
         // A separate, faster clock so "PC online?" re-evaluates from lastSeen freshness
         // even when nothing changes in Firestore (the PC just vanished).
-        clockTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
+        let ck = Timer(timeInterval: 15, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.clock = Date() }
         }
+        RunLoop.main.add(ck, forMode: .common)
+        clockTimer = ck
     }
 
     private func stopHeartbeat() {

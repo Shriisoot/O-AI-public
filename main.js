@@ -270,9 +270,13 @@ You think like a professional investigator. You are methodical, thorough, and ne
       consent:{ micTranscription:false, secondVoiceNotice:false, browserHistory:false, backgroundListening:false },
     };
     fs.writeFileSync(STORE_FILE, JSON.stringify(def, null, 2));
+    _storeCache = def;                       // cache it, or the next readStore() re-reads from disk
     return def;
   }
-  try { return JSON.parse(fs.readFileSync(STORE_FILE, 'utf8')); } catch { return {}; }
+  // Cache the parsed store. Without this every readStore() re-read AND re-parsed the whole
+  // JSON file from disk — the relay tick alone calls it several times per 5s poll.
+  try { _storeCache = JSON.parse(fs.readFileSync(STORE_FILE, 'utf8')); } catch { _storeCache = {}; }
+  return _storeCache;
 }
 // Store writes were a real jank source on low-spec machines: a synchronous,
 // pretty-printed fs.writeFileSync of the WHOLE store on every one of 60+ renderer
@@ -2614,7 +2618,7 @@ app.whenReady().then(() => {
   mainWindow.on('focus',    startResPolling);
   mainWindow.on('blur',     () => { /* keep polling on blur but it self-skips if hidden */ });
 });
-app.on('before-quit', async () => { isQuitting=true; try { flushStoreSync(); } catch {} try { if (_fbRelayTimer) { clearInterval(_fbRelayTimer); _fbRelayTimer = null; } if (_fbHeartbeatTimer) { clearInterval(_fbHeartbeatTimer); _fbHeartbeatTimer = null; } } catch {} try { await _fbMarkOfflineBestEffort(); } catch {} try { const e=await getEngine(); if(e)await e.unloadModel(); } catch {} });
+app.on('before-quit', async () => { isQuitting=true; try { flushStoreSync(); } catch {} try { _stopFirebaseRelay(); } catch {} try { await _fbMarkOfflineBestEffort(); } catch {} try { const e=await getEngine(); if(e)await e.unloadModel(); } catch {} });
 app.on('window-all-closed', () => { if (PLT!=='darwin') app.quit(); });
 app.on('activate', () => { if (BrowserWindow.getAllWindows().length===0) createWindow(); });
 app.on('child-process-gone', (_e, details) => { log('[child-process-gone] ' + JSON.stringify(details)); });
@@ -2634,8 +2638,32 @@ ipcMain.handle('auth-tokens',   (_,o)=>auth.getTokens(o.email));
 ipcMain.handle('auth-deduct',   (_,o)=>auth.deductTokens(o.email,o.amount));
 
 // ── IPC: Store ────────────────────────────────────────────────────
+// Namespaces the MAIN process owns exclusively. The renderer loads DATA once at startup and
+// then calls writeStore(DATA) from ~80 places with that snapshot — which can be hours stale.
+// Because writeStore() replaces the store wholesale, any one of those writes used to revert
+// every main-owned key to whatever it was when the window opened. That silently wiped the
+// Firebase API key / login (the refresh token is ROTATED by _fbAccessToken(), so clobbering
+// it back to a stale value killed the relay a few minutes after sign-in), the cloud provider
+// API keys, the remote-compute token, and the external GGUF model paths.
+// Renderer writes now never touch these — they are always taken from the live store.
+const MAIN_OWNED_KEYS = [
+  'integrations',    // Firebase: apiKey, projectId, uid, rotated refreshTokenEnc, phoneLink, deviceId
+  'aiProviders',     // cloud provider API keys (encrypted)
+  'remoteCompute',   // remote compute URL + token (encrypted)
+  'externalModels',  // GGUF files loaded from outside the models dir
+  'petPosition',
+  'savedSession',    // written through its own save-session/clear-session IPC
+];
 ipcMain.handle('store-read',  ()    => readStore());
-ipcMain.handle('store-write', (_,d) => { writeStore(d); return true; });
+ipcMain.handle('store-write', (_,d) => {
+  const cur = readStore() || {};
+  const merged = Object.assign({}, d || {});
+  for (const k of MAIN_OWNED_KEYS) {
+    if (cur[k] === undefined) delete merged[k]; else merged[k] = cur[k];
+  }
+  writeStore(merged);
+  return true;
+});
 ipcMain.handle('get-system-info', () => ({ platform:PLT, arch:os.arch(), cpuModel:os.cpus()[0]?.model||'', cpuCores:os.cpus().length, totalRAM:Math.round(os.totalmem()/(1024**3)), freeRAM:Math.round(os.freemem()/(1024**3)) }));
 
 // ── Local browser history (consent-gated, this PC only) ────────────
@@ -4139,13 +4167,27 @@ function _fbDeviceId() {
   return id;
 }
 function _hashStr(s) { let h = 0; for (let i = 0; i < s.length; i++) { h = (h * 31 + s.charCodeAt(i)) | 0; } return h; }
-async function _fbAccessToken() {
+// Firebase ID tokens are valid for an hour. This used to do a full network round-trip to
+// Google's secure-token endpoint on EVERY call — and it is called by the 5s relay tick, the
+// 20s heartbeat and the 15s device poll, i.e. ~1000 refreshes an hour. That added a network
+// hop to the latency of every phone message AND got rate-limited, at which point the throw
+// was swallowed, the heartbeat stopped and the phone showed the PC offline a few minutes
+// after sign-in. Now the token is cached in memory until shortly before it expires.
+let _fbTok = { idToken: '', expMs: 0, uid: '' };
+function _fbInvalidateToken() { _fbTok = { idToken: '', expMs: 0, uid: '' }; }
+async function _fbAccessToken(force) {
   const c = _fbCfg();
-  const apiKey = c.apiKey, refresh = _decSecret(c.refreshTokenEnc);
+  const apiKey = c.apiKey;
   if (!apiKey) throw new Error('Firebase isn\'t configured — add your Web API Key + Project ID in Settings.');
+  if (!force && _fbTok.idToken && _fbTok.uid === c.uid && Date.now() < _fbTok.expMs) {
+    return { idToken: _fbTok.idToken, uid: c.uid, projectId: c.projectId };
+  }
+  const refresh = _decSecret(c.refreshTokenEnc);
   if (!refresh || !c.uid) throw new Error('Not signed in — sign in with your O-AI account first.');
   const t = await firebaseSync.refreshIdToken(apiKey, refresh);
   if (t.refreshToken && t.refreshToken !== refresh) _fbSaveCfg({ refreshTokenEnc: _encSecret(t.refreshToken) });
+  // Renew 5 minutes early so a long request can never run past expiry mid-flight.
+  _fbTok = { idToken: t.idToken, uid: c.uid, expMs: Date.now() + Math.max(60, (t.expiresInSec || 3600) - 300) * 1000 };
   return { idToken: t.idToken, uid: c.uid, projectId: c.projectId };
 }
 
@@ -4172,6 +4214,7 @@ ipcMain.handle('firebase-login', async (_, { email, password, signup } = {}) => 
     const res = signup ? await firebaseSync.signUp(c.apiKey, email, password) : await firebaseSync.signInWithPassword(c.apiKey, email, password);
     // Store ONLY the refresh token + uid + email — never the password.
     _fbSaveCfg({ refreshTokenEnc: _encSecret(res.refreshToken), uid: res.uid, email: res.email, deviceName: os.hostname() });
+    _fbInvalidateToken();   // a cached token from a previous account must not leak into this session
     // Register this PC as a device right away.
     try {
       const did = _fbDeviceId();
@@ -4186,6 +4229,8 @@ ipcMain.handle('firebase-logout', async () => {
     const c = _fbCfg();
     try { if (c.refreshTokenEnc && c.projectId && c.uid) { const t = await _fbAccessToken(); await firebaseSync.markOffline(c.projectId, t.idToken, c.uid, _fbDeviceId()); } } catch (_) {}
     _fbSaveCfg({ refreshTokenEnc: null, uid: '', email: '', phoneLink: false });
+    _fbInvalidateToken();
+    _stopFirebaseRelay();
     return { ok: true };
   } catch (e) { return { ok: false, error: e.message }; }
 });
@@ -4197,9 +4242,15 @@ ipcMain.handle('firebase-devices', async () => {
     return { ok: true, devices, thisDevice: _fbDeviceId() };
   } catch (e) { return { ok: false, error: e.message }; }
 });
-ipcMain.handle('firebase-link-set', (_, { on } = {}) => {
-  try { _fbSaveCfg({ phoneLink: !!on }); if (on) _startFirebaseRelay(); return { ok: true, phoneLink: !!on }; }
-  catch (e) { return { ok: false, error: e.message }; }
+ipcMain.handle('firebase-link-set', async (_, { on } = {}) => {
+  try {
+    _fbSaveCfg({ phoneLink: !!on });
+    if (on) { _startFirebaseRelay(); }
+    // Toggling off used to leave both timers running (they no-op'd on the phoneLink check) and
+    // left this PC advertised as online to the phone forever. Stop them and mark offline.
+    else { _stopFirebaseRelay(); await _fbMarkOfflineBestEffort(); }
+    return { ok: true, phoneLink: !!on };
+  } catch (e) { return { ok: false, error: e.message }; }
 });
 ipcMain.handle('firebase-rules', () => ({ ok: true, rules: firebaseSync.SECURITY_RULES }));
 // Cross-device sync (_pullUserDataFromFirebase) writes name/memories straight to the store
@@ -4458,19 +4509,41 @@ async function _processPcCommands(c, t) {
 // while _fbRelayBusy is true (i.e. while LLM is generating a reply). Without this,
 // a slow model response holds _fbRelayBusy for 30-60s and the phone sees a stale
 // heartbeat → shows "offline" while the PC is very much alive and replying.
-let _fbRelayTimer = null, _fbHeartbeatTimer = null, _fbRelayBusy = false;
+let _fbRelayTimer = null, _fbHeartbeatTimer = null, _fbRelayBusy = false, _fbHeartbeatFails = 0;
+let _fbLastActivity = 0, _fbRelayStopped = true, _fbHousekeepTimer = null;
 async function _firebaseHeartbeatTick() {
   const c = _fbCfg();
   if (!c.phoneLink || !c.refreshTokenEnc || !c.apiKey || !c.projectId) return;
   if (!_networkAllowed()) return;
-  try { const t = await _fbAccessToken(); await firebaseSync.heartbeat(c.projectId, t.idToken, c.uid, _fbDeviceId()); } catch (_) {}
+  try {
+    const t = await _fbAccessToken();
+    await firebaseSync.heartbeat(c.projectId, t.idToken, c.uid, _fbDeviceId());
+    _fbHeartbeatFails = 0;
+  } catch (e) {
+    // A cached token can be rejected (revoked session, clock jump after sleep, password change).
+    // Force one fresh token and retry immediately rather than staying silently dead — an
+    // unretried heartbeat failure is exactly what makes the phone show this PC as offline.
+    _fbHeartbeatFails++;
+    try {
+      _fbInvalidateToken();
+      const t2 = await _fbAccessToken(true);
+      await firebaseSync.heartbeat(c.projectId, t2.idToken, c.uid, _fbDeviceId());
+      _fbHeartbeatFails = 0;
+    } catch (e2) {
+      if (_fbHeartbeatFails === 3 || _fbHeartbeatFails % 30 === 0) log('[firebase] heartbeat failing (' + _fbHeartbeatFails + '×): ' + e2.message);
+    }
+  }
 }
-async function _firebaseRelayTick() {
-  if (_fbRelayBusy) return;
+// Housekeeping — project/model/user-data sync + PC commands. Split OFF the message path onto
+// its own slow timer: every one of these is a network round-trip, and running them before
+// reading pending messages put all of them in the critical path of every phone reply.
+let _fbHousekeepBusy = false;
+async function _firebaseHousekeepingTick() {
+  if (_fbHousekeepBusy) return;
   const c = _fbCfg();
   if (!c.phoneLink || !c.refreshTokenEnc || !c.apiKey || !c.projectId) return;
-  if (!_networkAllowed()) return;                       // respect the master network switch
-  _fbRelayBusy = true;
+  if (!_networkAllowed()) return;
+  _fbHousekeepBusy = true;
   try {
     const t = await _fbAccessToken();
     try { await _syncProjectsToFirebase(c, t); } catch (_) {}
@@ -4478,7 +4551,20 @@ async function _firebaseRelayTick() {
     try { await _pullUserDataFromFirebase(c, t); } catch (_) {}   // absorb name/memories from other devices…
     try { await _publishUserDataToFirebase(c, t); } catch (_) {}  // …then publish our (merged) copy
     try { await _processPcCommands(c, t); } catch (_) {}
+  } catch (_) { /* next tick retries */ }
+  finally { _fbHousekeepBusy = false; }
+}
+
+async function _firebaseRelayTick() {
+  if (_fbRelayBusy) return;
+  const c = _fbCfg();
+  if (!c.phoneLink || !c.refreshTokenEnc || !c.apiKey || !c.projectId) return;
+  if (!_networkAllowed()) return;                       // respect the master network switch
+  _fbRelayBusy = true;
+  try {
+    const t = await _fbAccessToken();                   // cached — no network hop in the common case
     const pending = await firebaseSync.fetchPendingForDesktop(c.projectId, t.idToken, c.uid, 5);
+    if (pending.length) _fbLastActivity = Date.now();   // conversation is live → poll fast
     for (const m of pending) {
       try {
         const intent = _parseAssistantIntent(String(m.text || ''));
@@ -4504,13 +4590,39 @@ async function _firebaseRelayTick() {
     if (/sign in again|Not signed in/i.test(e.message)) log('[firebase] relay: ' + e.message);
   } finally { _fbRelayBusy = false; }
 }
+// Adaptive poll cadence. A fixed 5s poll meant every phone message waited 2.5s on average just
+// to be NOTICED. Polling at 1.2s flat would fix that but costs ~72k Firestore reads/day — over
+// the free tier for a machine left on. So: poll fast while a conversation is live, back off when
+// idle. Firestore has no REST push/listen (documents:listen is gRPC-only) and this module speaks
+// plain HTTPS, so polling is genuinely the only option here — this is the best shape it can take.
+const RELAY_POLL_ACTIVE = 1200, RELAY_POLL_IDLE = 6000, RELAY_ACTIVE_FOR = 90000;
+function _relayInterval() { return (Date.now() - _fbLastActivity < RELAY_ACTIVE_FOR) ? RELAY_POLL_ACTIVE : RELAY_POLL_IDLE; }
+function _scheduleRelay() {
+  if (_fbRelayStopped) return;
+  _fbRelayTimer = setTimeout(async () => {
+    try { await _firebaseRelayTick(); } catch (_) {}
+    _scheduleRelay();                       // self-rescheduling: interval adapts every tick
+  }, _relayInterval());
+}
 function _startFirebaseRelay() {
-  if (_fbRelayTimer) return;
-  _fbRelayTimer = setInterval(() => { _firebaseRelayTick().catch(() => {}); }, 5000);
+  if (!_fbRelayStopped) return;
+  _fbRelayStopped = false;
+  _fbLastActivity = Date.now();             // start hot — the user just enabled/signed in
+  _scheduleRelay();
   // Independent 20s heartbeat — not gated on _fbRelayBusy so it fires even during LLM work.
   _fbHeartbeatTimer = setInterval(() => { _firebaseHeartbeatTick().catch(() => {}); }, 20000);
+  _fbHousekeepTimer = setInterval(() => { _firebaseHousekeepingTick().catch(() => {}); }, 30000);
   _firebaseHeartbeatTick().catch(() => {});   // heartbeat immediately on start
-  log('[firebase] phone relay loop started (5s poll)');
+  _firebaseHousekeepingTick().catch(() => {});
+  log('[firebase] phone relay started (adaptive ' + RELAY_POLL_ACTIVE + '/' + RELAY_POLL_IDLE + 'ms poll)');
+}
+function _stopFirebaseRelay() {
+  _fbRelayStopped = true;
+  if (_fbRelayTimer) { clearTimeout(_fbRelayTimer); _fbRelayTimer = null; }
+  if (_fbHeartbeatTimer) { clearInterval(_fbHeartbeatTimer); _fbHeartbeatTimer = null; }
+  if (_fbHousekeepTimer) { clearInterval(_fbHousekeepTimer); _fbHousekeepTimer = null; }
+  _fbRelayBusy = false; _fbHousekeepBusy = false;
+  log('[firebase] phone relay stopped');
 }
 // Best-effort "this PC is going away" so the phone flips us to offline promptly on a
 // clean quit. (The phone ALSO treats a stale heartbeat as offline, so a crash/kill is
@@ -5068,7 +5180,7 @@ function _sendInput(line) {
 // key name → Windows virtual-key code (games read these, unlike SendKeys)
 const VK = { w:0x57, a:0x41, s:0x53, d:0x44, e:0x45, q:0x51, r:0x52, f:0x46, g:0x47, c:0x43, v:0x56, x:0x58, z:0x5A, space:0x20, ' ':0x20, shift:0x10, ctrl:0x11, alt:0x12, enter:0x0D, esc:0x1B, escape:0x1B, tab:0x09, up:0x26, down:0x28, left:0x25, right:0x27, '1':0x31, '2':0x32, '3':0x33, '4':0x34, '5':0x35 };
 function _vk(key) { if (typeof key === 'number') return key; const k = String(key).toLowerCase(); if (VK[k] != null) return VK[k]; if (k.length === 1) return k.toUpperCase().charCodeAt(0); return 0; }
-app.on('will-quit', () => { try { if (_inputDaemon) { _inputDaemon.stdin && _inputDaemon.stdin.end(); _inputDaemon.kill(); } } catch (_) {} try { if (_fbRelayTimer) clearInterval(_fbRelayTimer); if (_fbHeartbeatTimer) clearInterval(_fbHeartbeatTimer); } catch (_) {} });
+app.on('will-quit', () => { try { if (_inputDaemon) { _inputDaemon.stdin && _inputDaemon.stdin.end(); _inputDaemon.kill(); } } catch (_) {} try { _stopFirebaseRelay(); } catch (_) {} });
 
 ipcMain.handle('desktop-move', async (_, { x, y }) => {
   if (!_pcControlAllowed()) return { ok:false, error: PC_CONSENT_ERR, needConsent:true };

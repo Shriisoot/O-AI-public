@@ -69,7 +69,10 @@ async function refreshIdToken(apiKey, refreshToken) {
   const r = await _req('POST', TOKEN_HOST, '/v1/token?key=' + encodeURIComponent(apiKey),
     { 'Content-Type': 'application/x-www-form-urlencoded' }, form);
   if (r.status !== 200 || !r.json || !r.json.id_token) throw new Error('Token refresh failed: ' + _authErr(r) + ' — you may need to sign in again.');
-  return { idToken: r.json.id_token, refreshToken: r.json.refresh_token, uid: r.json.user_id };
+  // expires_in is seconds (Firebase ID tokens last 3600s). Returned so the caller can cache
+  // the token instead of re-refreshing on every poll — hammering this endpoint gets throttled.
+  return { idToken: r.json.id_token, refreshToken: r.json.refresh_token, uid: r.json.user_id,
+           expiresInSec: Number(r.json.expires_in) || 3600 };
 }
 
 // ── Firestore typed-value <-> plain JS ────────────────────────────
