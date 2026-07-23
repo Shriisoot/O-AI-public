@@ -6,8 +6,8 @@ const os   = require('os');
 const fs   = require('fs');
 const https = require('https');
 const http  = require('http');
-const { exec, spawn, execSync } = require('child_process');
-const cp = { spawn, exec, execSync };
+const { exec, spawn, execSync, execFile } = require('child_process');
+const cp = { spawn, exec, execSync, execFile };
 let nodemailer = null;
 try { nodemailer = require('nodemailer'); } catch { /* email sending unavailable until dependency installs */ }
 const auth     = require('./auth.js');
@@ -3071,6 +3071,9 @@ function getSmtpTransport() {
     const transporter = nodemailer.createTransport({
       host: smtp.host, port: smtp.port || 587, secure: !!smtp.secure,
       auth: { user: smtp.user, pass: smtp.pass },
+      // Fail fast on a dead/misconfigured server — nodemailer's defaults (socket ~10 min) would
+      // otherwise hold the relay's busy-lock for minutes and starve every other phone message.
+      connectionTimeout: 10000, greetingTimeout: 8000, socketTimeout: 15000,
     });
     return { ok:true, transporter, smtp };
   } catch (e) { return { ok:false, error: e.message }; }
@@ -3206,7 +3209,10 @@ function siteForTarget(target) {
 async function launchDirectInternal(appName) {
   const safe = (appName || '').replace(/["'`]/g, '');
   if (PLT !== 'win32') {
-    return new Promise(r => { cp.exec('open -a "' + safe + '" 2>/dev/null || ' + safe, e => r({ ok:!e })); });
+    // execFile (no shell) so a name coming from phone text can't inject commands — the old
+    // `open -a "…" || <name>` ran the name as a raw shell command (RCE). The timeout also stops
+    // a non-app name (e.g. "cat") from blocking the relay's busy-lock forever.
+    return new Promise(r => { cp.execFile('open', ['-a', safe], { timeout: 4000 }, e => r({ ok: !e })); });
   }
   const cmds = [
     'powershell -NoProfile -WindowStyle Hidden -Command "Start-Process \'' + safe + '\' -ErrorAction Stop" 2>nul',
@@ -4608,6 +4614,175 @@ function _needsFreshInfo(text) {
   return new RegExp('\\b(' + yr + '|' + (yr + 1) + ')\\b').test(t);
 }
 
+// ── Tool-calling relay agent ────────────────────────────────────────────────────────────────
+// The phone used to reach the model through brittle regex intent-parsing, so anything phrased
+// naturally ("can you email John…", "who won the game last night") fell through to plain chat and
+// the model (correctly, for a passive chatbot) said it couldn't touch the PC. Instead we now give
+// the model REAL TOOLS and let it decide when to use them — the way ChatGPT/Claude do. With an
+// OpenAI-compatible provider we use native function-calling; with any other model (local GGUF,
+// Claude, Gemini) we use a model-agnostic ReAct text protocol. Same tools either way.
+const RELAY_TOOLS = [
+  {
+    name: 'web_search',
+    description: 'Search the live internet for current, real-time, or factual information (news, sports results, prices, weather, anything time-sensitive or that you are unsure about). Returns text from the top pages. Use this whenever the answer could depend on recent events or facts you are not certain of.',
+    parameters: { type: 'object', properties: { query: { type: 'string', description: 'the search query' } }, required: ['query'] },
+    run: async (a) => {
+      const q = String(a.query || '').trim(); if (!q) return 'No query given.';
+      if (!_networkAllowed()) return 'Internet access is turned off on the PC.';
+      try {
+        const ws = await runWebSearch(q, 3);
+        if (!ws || !ws.ok || !ws.results.length) return 'No results found.';
+        return ws.results.map((r, i) => (i + 1) + '. ' + r.url + '\n' + String(r.text).slice(0, 1500)).join('\n\n');
+      } catch (e) { return 'Search failed: ' + e.message; }
+    },
+  },
+  {
+    name: 'send_email',
+    description: "Send an email from the user's PC via their configured email account. Use this whenever the user asks to email/mail someone.",
+    parameters: { type: 'object', properties: {
+      to: { type: 'string', description: 'recipient email address' },
+      subject: { type: 'string', description: 'subject line' },
+      body: { type: 'string', description: 'the message body' },
+    }, required: ['to', 'body'] },
+    run: async (a) => {
+      const r = await sendEmailSmtp({ to: String(a.to || ''), subject: String(a.subject || 'Message from O-AI'), body: String(a.body || '') });
+      return r.ok ? ('Email sent to ' + a.to + '.') : ('Could not send email: ' + (r.error || 'unknown') + '. The user may need to set up their email account in Settings → Email on the PC.');
+    },
+  },
+  {
+    name: 'control_pc',
+    description: "Do something on the user's PC: open a website, launch an app, run a Google search in the browser, or open a map. Use this when the user asks to open/launch/show something on their computer.",
+    parameters: { type: 'object', properties: {
+      action: { type: 'string', enum: ['open_website', 'open_app', 'google_search', 'open_map'], description: 'what to do' },
+      value: { type: 'string', description: 'the website/app name, search query, or place' },
+    }, required: ['action', 'value'] },
+    run: async (a) => {
+      const v = String(a.value || '').trim(); if (!v) return 'Nothing specified to open.';
+      try {
+        if (a.action === 'open_app') { const r = await launchDirectInternal(v); return (r && r.ok) ? ('Opened ' + v + ' on the PC.') : ('Could not open ' + v + ': ' + ((r && r.error) || 'not found')); }
+        if (a.action === 'google_search') { shell.openExternal('https://www.google.com/search?q=' + encodeURIComponent(v)); return 'Searching Google for "' + v + '" on the PC.'; }
+        if (a.action === 'open_map') { shell.openExternal('https://www.google.com/maps/search/' + encodeURIComponent(v)); return 'Opened a map for ' + v + ' on the PC.'; }
+        // open_website
+        const key = v.toLowerCase().replace(/^the\s+/, '').replace(/\.(com|org|net|io|app)$/, '').trim();
+        let url = _ASSIST_SITES[key];
+        if (!url) url = /\.[a-z]{2,}(\/|$)/i.test(v) ? (/^https?:\/\//i.test(v) ? v : 'https://' + v) : ('https://www.google.com/search?q=' + encodeURIComponent(v));
+        shell.openExternal(url); return 'Opened ' + v + ' on the PC.';
+      } catch (e) { return 'PC action failed: ' + e.message; }
+    },
+  },
+  {
+    name: 'remember',
+    description: 'Save a durable fact about the user (their name, preferences, important details) so you and every O-AI device remember it later. Use when the user shares something worth remembering.',
+    parameters: { type: 'object', properties: { fact: { type: 'string', description: 'the fact to remember' } }, required: ['fact'] },
+    run: async (a) => {
+      const fact = String(a.fact || '').trim(); if (!fact) return 'Nothing to remember.';
+      try {
+        const s = readStore() || {}; s.memories = s.memories || [];
+        if (!s.memories.some(m => String((m && m.text) || m || '').trim().toLowerCase() === fact.toLowerCase())) {
+          s.memories.push({ id: 'm-' + Date.now().toString(36), text: fact, scope: 'Global', date: new Date().toLocaleDateString() });
+          writeStore(s); _fbUserSig = '';   // force re-publish so the memory syncs to the phone
+        }
+        return 'Saved to memory.';
+      } catch (e) { return 'Could not save: ' + e.message; }
+    },
+  },
+  {
+    name: 'get_datetime',
+    description: 'Get the current date and time. Use before answering anything about "today", "now", or the current date.',
+    parameters: { type: 'object', properties: {}, required: [] },
+    run: async () => 'Current date and time: ' + new Date().toString(),
+  },
+];
+function _relayToolByName(n) { return RELAY_TOOLS.find(t => t.name === n); }
+async function _execRelayTool(name, args) {
+  const t = _relayToolByName(name);
+  if (!t) return 'Unknown tool: ' + name;
+  // Hard deadline: no single tool may hold the relay's busy-lock forever. Whatever the tool's own
+  // internals do, this guarantees the tick releases and keeps answering other phone messages.
+  const deadline = new Promise(res => setTimeout(() => res('That took too long and was stopped.'), 20000));
+  try { return String(await Promise.race([Promise.resolve(t.run(args || {})), deadline])); }
+  catch (e) { return 'Tool error: ' + e.message; }
+}
+
+// The agentic system prompt: identity + real capabilities + the tools it can call + today's date.
+function _relayAgentSystem() {
+  return _relaySystemPrompt()
+    + '\n\nToday is ' + new Date().toDateString() + '. You have TOOLS you can actually use to act on the '
+    + "user's PC and the live internet: web_search (real-time facts), send_email, control_pc (open apps/"
+    + 'websites/search/maps), remember, and get_datetime. When the user asks you to do one of these, USE the '
+    + 'tool — do not say you cannot. For anything time-sensitive or that you are not certain about, call '
+    + 'web_search first and answer from the results. Keep replies concise and natural (they are often read aloud).';
+}
+
+// Native OpenAI-style function-calling loop (openai / openrouter / groq / deepseek).
+async function _relayAgentOpenAI(prov, key, model, messages) {
+  const tools = RELAY_TOOLS.map(t => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } }));
+  const msgs = messages.slice();
+  for (let step = 0; step < 5; step++) {
+    const r = await _httpsPost(prov.host, prov.path, { 'Authorization': 'Bearer ' + key },
+      { model, messages: msgs, tools, tool_choice: 'auto', max_tokens: 900 }, 120000);
+    if (r.status !== 200 || !r.json || !r.json.choices) return { ok: false, error: _provErr(r) };
+    const msg = (r.json.choices[0] || {}).message || {};
+    const calls = msg.tool_calls || [];
+    if (!calls.length) return { ok: true, content: String(msg.content || '') };
+    msgs.push({ role: 'assistant', content: msg.content || '', tool_calls: calls });
+    for (const tc of calls) {
+      let args = {}; try { args = JSON.parse((tc.function && tc.function.arguments) || '{}'); } catch (_) {}
+      const result = await _execRelayTool(tc.function && tc.function.name, args);
+      msgs.push({ role: 'tool', tool_call_id: tc.id, content: result });
+    }
+  }
+  // Ran out of steps — ask for a final answer with no more tools.
+  const r = await _httpsPost(prov.host, prov.path, { 'Authorization': 'Bearer ' + key },
+    { model, messages: msgs.concat([{ role: 'user', content: 'Give your final answer now, no more tools.' }]), max_tokens: 900 }, 120000);
+  const msg = (r.json && r.json.choices && r.json.choices[0] && r.json.choices[0].message) || {};
+  return { ok: true, content: String(msg.content || "Sorry, I couldn't complete that.") };
+}
+
+// Model-agnostic ReAct text protocol (local GGUF, Claude, Gemini — anything reached via llmChat).
+async function _relayAgentReAct(messages) {
+  const proto = '\n\nTOOLS you can use: '
+    + RELAY_TOOLS.map(t => t.name + '(' + Object.keys(t.parameters.properties || {}).join(', ') + ') — ' + t.description.split('.')[0]).join('; ')
+    + '.\nTo use a tool, reply with ONE line and nothing else: TOOL <name> <json-args>. '
+    + 'Example: TOOL web_search {"query":"FIFA World Cup 2026 winner"}. '
+    + 'I will reply with OBSERVATION: <result>. Then either use another tool or give your final answer in plain text.';
+  const msgs = messages.slice();
+  msgs[0] = { role: 'system', content: (msgs[0] && msgs[0].content || '') + proto };
+  for (let step = 0; step < 5; step++) {
+    const r = await llmChat(msgs, 900);
+    if (!r || !r.ok) return { ok: false, error: (r && r.error) || 'no model available' };
+    const text = String(r.content || '');
+    const m = text.match(/TOOL\s+([a-z_]+)\s*(\{[\s\S]*?\})?/i);
+    if (!m) return { ok: true, content: text };
+    let args = {}; try { args = JSON.parse(m[2] || '{}'); } catch (_) {}
+    const result = await _execRelayTool(m[1], args);
+    msgs.push({ role: 'assistant', content: text });
+    msgs.push({ role: 'user', content: 'OBSERVATION: ' + result.slice(0, 4000) });
+  }
+  const r = await llmChat(msgs.concat([{ role: 'user', content: 'Give your final answer now in plain text.' }]), 900);
+  return { ok: !!(r && r.ok), content: (r && r.content) || "Sorry, I couldn't complete that.", error: r && r.error };
+}
+
+// Entry: build context + route to the best available agent path.
+async function _relayAgentChat(userText, deviceId) {
+  const convo = _relayHistory(deviceId);
+  const messages = [{ role: 'system', content: _relayAgentSystem() }];
+  for (const turn of convo) messages.push(turn);
+  messages.push({ role: 'user', content: userText });
+
+  const cfg = providersConfig();
+  const prov = AI_PROVIDERS[cfg.active];
+  const key = prov ? _decSecret(cfg.keys && cfg.keys[cfg.active]) : '';
+  // OpenAI-compatible providers get real native tool-calling (most reliable, ChatGPT-grade).
+  if (prov && prov.kind === 'openai' && key) {
+    const r = await _relayAgentOpenAI(prov, key, (cfg.models && cfg.models[cfg.active]) || prov.defaultModel, messages);
+    if (r.ok) return r;
+    log('[relay] openai agent failed (' + r.error + ') → ReAct fallback');
+  }
+  // Everything else (Claude, Gemini, local model) uses the text ReAct protocol.
+  return _relayAgentReAct(messages);
+}
+
 async function _firebaseRelayTick() {
   if (_fbRelayBusy) return;
   const c = _fbCfg();
@@ -4620,38 +4795,24 @@ async function _firebaseRelayTick() {
     if (pending.length) _fbLastActivity = Date.now();   // conversation is live → poll fast
     for (const m of pending) {
       try {
-        const intent = _parseAssistantIntent(String(m.text || ''));
-        if (intent.scope === 'phone') {                          // "... on my phone" → bounce a command back to the phone
-          await _sendPhoneCommand(c, t, intent, m.id, m.fromDevice);   // deterministic id + target the asking phone
-          await firebaseSync.answerMessage(c.projectId, t.idToken, c.uid, m.id, '📱 Sent to your phone: ' + (intent.label || intent.payload || intent.type) + '.', 'answered');
-          continue;
-        }
-        if (intent.scope === 'pc') {                             // "open google" / "search …" → do it on the PC
-          const r = await _executePcAction(intent);
-          _relayRemember(m.fromDevice, String(m.text || ''), r.msg);   // keep the action in context so follow-ups make sense
-          await firebaseSync.answerMessage(c.projectId, t.idToken, c.uid, m.id, r.msg, r.ok ? 'answered' : 'error');
-          continue;
-        }
         const userText = String(m.text || '');
-        // Realtime info: if the question is clearly time-sensitive, pull live web results and
-        // give them to the model so it answers with current facts instead of stale training data.
-        let liveBlock = null;
-        if (_needsFreshInfo(userText) && _networkAllowed()) {
-          try {
-            const ws = await runWebSearch(userText, 3);
-            if (ws && ws.ok && ws.results.length) {
-              liveBlock = 'LIVE WEB RESULTS (today is ' + new Date().toDateString() + ' — trust these over your training data for anything time-sensitive):\n'
-                + ws.results.map((r, i) => (i + 1) + '. ' + r.url + '\n' + String(r.text).slice(0, 1200)).join('\n\n');
-            }
-          } catch (_) {}
+        // Only the explicit "... on my phone" case is a phone-side action — bounce it to the phone.
+        // EVERYTHING else goes through the tool-calling agent, which can open apps, email, search
+        // the live web, remember facts, etc. on the PC and decide for itself when to do so.
+        const intent = _parseAssistantIntent(userText);
+        if (intent.scope === 'phone') {
+          await _sendPhoneCommand(c, t, intent, m.id, m.fromDevice);   // deterministic id + target the asking phone
+          const ok = '📱 Sent to your phone: ' + (intent.label || intent.payload || intent.type) + '.';
+          _relayRemember(m.fromDevice, userText, ok);
+          await firebaseSync.answerMessage(c.projectId, t.idToken, c.uid, m.id, ok, 'answered');
+          continue;
         }
-        const convo = _relayHistory(m.fromDevice);               // prior turns for this phone → real memory
-        const msgs = [{ role: 'system', content: _relaySystemPrompt() }];
-        if (liveBlock) msgs.push({ role: 'system', content: liveBlock });
-        for (const turn of convo) msgs.push(turn);
-        msgs.push({ role: 'user', content: userText });
-        const reply = await llmChat(msgs, 800);                  // O-AI identity + user memory + conversation history
-        const text = (reply && reply.ok && reply.content) ? reply.content : ('O-AI on the PC couldn\'t answer: ' + ((reply && reply.error) || 'no model available'));
+        const reply = await _relayAgentChat(userText, m.fromDevice);   // model + real tools + memory
+        // Decouple success from emptiness: an empty-but-successful reply must not be reported as
+        // "couldn't answer" (that also set status 'answered' with an error body and polluted memory).
+        const text = (reply && reply.ok)
+          ? (reply.content || '(no reply)')
+          : ('O-AI on the PC couldn\'t answer: ' + ((reply && reply.error) || 'no model available'));
         if (reply && reply.ok) _relayRemember(m.fromDevice, userText, text);
         await firebaseSync.answerMessage(c.projectId, t.idToken, c.uid, m.id, text, reply && reply.ok ? 'answered' : 'error');
       } catch (e) {
