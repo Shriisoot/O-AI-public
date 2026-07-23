@@ -4440,11 +4440,13 @@ function _parseAssistantIntent(raw) {
              .replace(/^\s*(?:i\s+want\s+you\s+to|i'?d\s+like\s+you\s+to|go\s+ahead\s+and)\s+/i, '')
              .trim();
   if (!text) return { scope:'chat' };
-  const phoneRe = /\b(?:on|to)\s+(?:my|the)\s+phone\b|^phone\s*[:,-]/i;
-  const pcRe    = /\bon\s+(?:my|the)\s+(?:pc|computer|desktop|laptop)\b|^(?:pc|computer|desktop)\s*[:,-]/i;
+  const phoneRe = /\b(?:on|to|from|in)\s+(?:my|the|this)\s+(?:phone|iphone|mobile|cell)\b|^phone\s*[:,-]/i;
+  // Recognize Mac/MacBook/laptop/PC etc. so "open google on my macbook" strips the device phrase
+  // and opens "google" — instead of trying to launch an app literally named "google on my macbook".
+  const pcRe    = /\b(?:on|to|from|in)\s+(?:my|the|this)\s+(?:pc|computer|desktop|laptop|mac|macbook|imac|mac\s*book|windows|machine|system)\b|^(?:pc|computer|desktop|mac|macbook)\s*[:,-]/i;
   let scope = null, body = text;
-  if (phoneRe.test(text))     { scope = 'phone'; body = text.replace(phoneRe, '').replace(/^\s*[:,-]\s*/, '').trim(); }
-  else if (pcRe.test(text))   { scope = 'pc';    body = text.replace(pcRe, '').replace(/^\s*[:,-]\s*/, '').trim(); }
+  if (phoneRe.test(text))     { scope = 'phone'; body = text.replace(phoneRe, ' ').replace(/^\s*[:,-]\s*/, '').replace(/\s+/g, ' ').trim(); }
+  else if (pcRe.test(text))   { scope = 'pc';    body = text.replace(pcRe, ' ').replace(/^\s*[:,-]\s*/, '').replace(/\s+/g, ' ').trim(); }
   const explicit = scope != null;
   if (scope === 'phone') {
     // Hand the phone the whole natural-language task ("open insta and message X").
@@ -4455,6 +4457,9 @@ function _parseAssistantIntent(raw) {
   if (!scope) scope = 'pc';                       // a bare "open X" from the phone acts on the PC
   const act = _parseAction(body);
   if (!act) return { scope:'chat' };
+  // Compound requests ("open google and search cats", "open X then Y") aren't a single atomic
+  // action — hand them to the model/agent instead of trying to launch one literal target.
+  if (act.type !== 'email' && /\b(?:and|then|also|after that)\b/i.test(body)) return { scope:'chat' };
   // An email body is naturally long — never treat a parsed email as chat on the word count.
   if (!explicit && act.type !== 'email' && body.split(/\s+/).length > 6) return { scope:'chat' };
   return Object.assign({ scope }, act);
@@ -4819,13 +4824,32 @@ function _relayAgentSystem() {
 }
 
 // Native OpenAI-style function-calling loop (openai / openrouter / groq / deepseek).
+// Retry a provider call on transient failures (rate limit / brief server hiccup / network blip) —
+// without this, a single 429 killed the whole tool loop and cascaded into a misleading
+// "no local model loaded" error even though the cloud model was configured and working.
+async function _httpsPostRetry(host, pathName, headers, body, timeoutMs, retries) {
+  let lastR = null;
+  for (let attempt = 0; attempt <= (retries == null ? 2 : retries); attempt++) {
+    const r = await _httpsPost(host, pathName, headers, body, timeoutMs);
+    if (r.status === 200) return r;
+    lastR = r;
+    const retryable = r.status === 429 || r.status === 0 || r.status >= 500;
+    if (!retryable || attempt === (retries == null ? 2 : retries)) return r;
+    // Honor Retry-After if the provider sent one; otherwise back off (429s especially need real time).
+    const ra = r.json && r.json.error && Number(r.json.error.retry_after_ms || r.json.error.retry_after);
+    const waitMs = ra > 0 ? Math.min(ra, 8000) : (r.status === 429 ? 1500 : 600) * (attempt + 1);
+    await new Promise(res => setTimeout(res, waitMs));
+  }
+  return lastR;
+}
+
 async function _relayAgentOpenAI(prov, key, model, messages) {
   const tools = RELAY_TOOLS.map(t => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } }));
   const msgs = messages.slice();
   for (let step = 0; step < 5; step++) {
-    const r = await _httpsPost(prov.host, prov.path, { 'Authorization': 'Bearer ' + key },
+    const r = await _httpsPostRetry(prov.host, prov.path, { 'Authorization': 'Bearer ' + key },
       { model, messages: msgs, tools, tool_choice: 'auto', max_tokens: 900 }, 120000);
-    if (r.status !== 200 || !r.json || !r.json.choices) return { ok: false, error: _provErr(r) };
+    if (r.status !== 200 || !r.json || !r.json.choices) return { ok: false, error: _provErr(r), retryable: r.status === 429 || r.status >= 500 };
     const msg = (r.json.choices[0] || {}).message || {};
     const calls = msg.tool_calls || [];
     if (!calls.length) return { ok: true, content: String(msg.content || '') };
@@ -4837,9 +4861,10 @@ async function _relayAgentOpenAI(prov, key, model, messages) {
     }
   }
   // Ran out of steps — ask for a final answer with no more tools.
-  const r = await _httpsPost(prov.host, prov.path, { 'Authorization': 'Bearer ' + key },
+  const r = await _httpsPostRetry(prov.host, prov.path, { 'Authorization': 'Bearer ' + key },
     { model, messages: msgs.concat([{ role: 'user', content: 'Give your final answer now, no more tools.' }]), max_tokens: 900 }, 120000);
-  const msg = (r.json && r.json.choices && r.json.choices[0] && r.json.choices[0].message) || {};
+  if (r.status !== 200 || !r.json || !r.json.choices) return { ok: false, error: _provErr(r), retryable: r.status === 429 || r.status >= 500 };
+  const msg = (r.json.choices[0] || {}).message || {};
   return { ok: true, content: String(msg.content || "Sorry, I couldn't complete that.") };
 }
 
@@ -4881,10 +4906,30 @@ async function _relayAgentChat(userText, deviceId) {
   if (prov && prov.kind === 'openai' && key) {
     const r = await _relayAgentOpenAI(prov, key, (cfg.models && cfg.models[cfg.active]) || prov.defaultModel, messages);
     if (r.ok) return r;
-    log('[relay] openai agent failed (' + r.error + ') → ReAct fallback');
+    log('[relay] ' + cfg.active + ' agent failed: ' + r.error);
+    // The user explicitly selected this cloud provider. Falling through to the local-model ReAct
+    // path here is what produced the misleading "no local model loaded" — it hit the same dead
+    // provider again via llmChat, then reported the LOCAL failure. Only fall back to a local model
+    // if one is actually loaded; otherwise return the REAL provider error so the user can act on it.
+    if (!_localModelLoaded()) {
+      const friendly = /429|rate|quota|Too Many/i.test(r.error || '')
+        ? cfg.active + ' is rate-limited right now (its free tier throttles quickly). Wait a few seconds and try again, or switch provider in Settings → Providers.'
+        : cfg.active + ' request failed: ' + (r.error || 'unknown') + '. Check your API key/model in Settings → Providers.';
+      return { ok: false, error: friendly };
+    }
+    log('[relay] falling back to loaded local model');
   }
-  // Everything else (Claude, Gemini, local model) uses the text ReAct protocol.
+  // Claude/Gemini (non-openai kinds), or a genuinely-loaded local model, use the ReAct protocol.
   return _relayAgentReAct(messages);
+}
+// Is a local GGUF model actually loaded in the engine right now? Also true when a remote
+// compute worker is configured — either can genuinely back the ReAct fallback.
+function _localModelLoaded() {
+  try {
+    if (engineModule && engineModule.getStatus && engineModule.getStatus().loaded) return true;
+    const rc = remoteConfig();
+    return !!(rc && rc.enabled && rc.url);
+  } catch (_) { return false; }
 }
 
 async function _firebaseRelayTick() {
