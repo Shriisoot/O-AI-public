@@ -115,6 +115,7 @@ contextBridge.exposeInMainWorld('oai', {
   onScanProgress:     cb=>ipcRenderer.on('scan-progress',     (_,d)=>cb(d)),
   onWebAnalysis:      cb=>ipcRenderer.on('web-analysis-progress',(_,d)=>cb(d)),
   onExternalAgentTask:cb=>ipcRenderer.on('external-agent-task',(_,d)=>cb(d)), // extension → desktop app handoff
+  onRelayGmailCompose:cb=>ipcRenderer.on('relay-gmail-compose',(_,d)=>cb(d)), // phone email with no SMTP → open signed-in Gmail
   // Misc
   setTrayStatus:    s   =>ipcRenderer.send('tray-status',s),
   // Computer control

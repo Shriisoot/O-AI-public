@@ -3062,45 +3062,136 @@ ipcMain.handle('deep-analyse', async(_,{query}) => {
 ipcMain.handle('open-url', (_,url) => { shell.openExternal(url); return { ok:true }; });
 
 // ── IPC: Email (agent "mail anyone" capability) ────────────────────
-function getSmtpTransport() {
-  if (!nodemailer) return { ok:false, error:'Email module not installed. Restart O-AI after setup, or reinstall dependencies.' };
-  const store = readStore();
-  const smtp = store.smtp || {};
-  if (!smtp.host || !smtp.user || !smtp.pass) return { ok:false, error:'SMTP not configured. Go to Settings → Email and enter your email account details.' };
-  try {
-    const transporter = nodemailer.createTransport({
-      host: smtp.host, port: smtp.port || 587, secure: !!smtp.secure,
-      auth: { user: smtp.user, pass: smtp.pass },
-      // Fail fast on a dead/misconfigured server — nodemailer's defaults (socket ~10 min) would
-      // otherwise hold the relay's busy-lock for minutes and starve every other phone message.
-      connectionTimeout: 10000, greetingTimeout: 8000, socketTimeout: 15000,
+// Known-provider SMTP presets so the user only needs their address + an app password.
+const EMAIL_PRESETS = {
+  gmail:      { host: 'smtp.gmail.com',        port: 465, secure: true  },
+  google:     { host: 'smtp.gmail.com',        port: 465, secure: true  },
+  googlemail: { host: 'smtp.gmail.com',        port: 465, secure: true  },
+  outlook:    { host: 'smtp-mail.outlook.com', port: 587, secure: false },
+  hotmail:    { host: 'smtp-mail.outlook.com', port: 587, secure: false },
+  office365:  { host: 'smtp.office365.com',     port: 587, secure: false },
+  yahoo:      { host: 'smtp.mail.yahoo.com',    port: 465, secure: true  },
+  icloud:     { host: 'smtp.mail.me.com',       port: 587, secure: false },
+};
+// Every configured sending account: the new multi-account list PLUS the legacy single smtp block.
+function getEmailAccounts() {
+  const s = readStore() || {};
+  const out = [];
+  (s.emailAccounts || []).forEach(a => {
+    if (!a || !a.user) return;
+    const pass = _decSecret(a.passEnc) || a.pass || '';
+    if (!pass) return;
+    const preset = EMAIL_PRESETS[String(a.provider || '').toLowerCase()] || {};
+    out.push({
+      id: a.id || a.email || a.user, provider: a.provider || 'smtp', email: a.email || a.user, user: a.user, pass,
+      host: a.host || preset.host || '', port: a.port || preset.port || 587,
+      secure: a.secure != null ? !!a.secure : !!preset.secure, fromName: a.fromName || s.userName || 'O-AI',
     });
-    return { ok:true, transporter, smtp };
-  } catch (e) { return { ok:false, error: e.message }; }
+  });
+  const smtp = s.smtp || {};
+  if (smtp.host && smtp.user && smtp.pass && !out.some(a => a.user === smtp.user)) {
+    out.push({ id: 'legacy', provider: /gmail/i.test(smtp.host) ? 'gmail' : 'smtp', email: smtp.user, user: smtp.user,
+      pass: smtp.pass, host: smtp.host, port: smtp.port || 587, secure: !!smtp.secure, fromName: smtp.fromName || s.userName || 'O-AI' });
+  }
+  return out;
 }
-async function sendEmailSmtp({ to, subject, body }) {
+// Pick the account to send from. Returns {account} | {choices:[emails]} | {none:true}.
+function _resolveEmailAccount(list, from) {
+  if (!list.length) return { none: true };
+  if (from) {
+    const f = String(from).toLowerCase().trim();
+    const byEmail = list.find(a => a.email.toLowerCase() === f);
+    if (byEmail) return { account: byEmail };
+    const byHint = list.find(a => (a.provider || '').toLowerCase().includes(f) || a.host.toLowerCase().includes(f)
+      || (/(google|gmail)/.test(f) && /gmail/i.test(a.host)));
+    if (byHint) return { account: byHint };
+    // hint didn't match a configured account → fall through (single account still works)
+  }
+  if (list.length === 1) return { account: list[0] };
+  return { choices: list.map(a => a.email) };
+}
+function _makeTransport(acct) {
+  return nodemailer.createTransport({
+    host: acct.host, port: acct.port, secure: !!acct.secure, auth: { user: acct.user, pass: acct.pass },
+    // Fail fast on a dead/misconfigured server — nodemailer's defaults (socket ~10 min) would
+    // otherwise hold the relay's busy-lock for minutes and starve every other phone message.
+    connectionTimeout: 10000, greetingTimeout: 8000, socketTimeout: 15000,
+  });
+}
+async function sendEmailSmtp({ to, subject, body, from }) {
+  if (!nodemailer) return { ok:false, error:'Email module not installed. Restart O-AI after setup.' };
   if (!to) return { ok:false, error:'No recipient address given.' };
-  const t = getSmtpTransport();
-  if (!t.ok) return t;
+  const list = getEmailAccounts();
+  const pick = _resolveEmailAccount(list, from);
+  if (pick.none) return { ok:false, error:'No email account is set up on the PC yet. Add your Gmail (or other) account in Settings → Email.' };
+  if (pick.choices) return { ok:false, needChoice:true, accounts:pick.choices,
+    error:'You have multiple email accounts (' + pick.choices.join(', ') + '). Which should I send from? e.g. "send from ' + pick.choices[0] + '".' };
+  const acct = pick.account;
   try {
-    const info = await t.transporter.sendMail({
-      from: `"${t.smtp.fromName || 'O-AI'}" <${t.smtp.user}>`,
+    const info = await _makeTransport(acct).sendMail({
+      from: '"' + (acct.fromName || 'O-AI') + '" <' + acct.user + '>',
       to, subject: subject || '(no subject)', text: body || '',
     });
-    log('[send-email] sent to ' + to + ' id=' + info.messageId);
-    return { ok:true, messageId: info.messageId };
+    log('[send-email] sent via ' + acct.email + ' to ' + to + ' id=' + info.messageId);
+    return { ok:true, messageId: info.messageId, from: acct.email };
   } catch (e) {
     log('[send-email] failed: ' + e.message);
-    return { ok:false, error: e.message };
+    const hint = /gmail/i.test(acct.host)
+      ? ' Gmail needs an App Password (not your normal password): turn on 2-Step Verification, then create one at myaccount.google.com/apppasswords.' : '';
+    return { ok:false, error: e.message + hint };
   }
 }
 ipcMain.handle('send-email', async (_, args) => sendEmailSmtp(args || {}));
-ipcMain.handle('verify-smtp', async () => {
-  const t = getSmtpTransport();
-  if (!t.ok) return t;
-  try { await t.transporter.verify(); return { ok:true }; }
+ipcMain.handle('verify-smtp', async (_, { from } = {}) => {
+  const list = getEmailAccounts();
+  const pick = _resolveEmailAccount(list, from);
+  if (pick.none) return { ok:false, error:'No email account configured.' };
+  if (pick.choices) return { ok:false, error:'Multiple accounts — specify which to test.' };
+  try { await _makeTransport(pick.account).verify(); return { ok:true, from: pick.account.email }; }
   catch (e) { return { ok:false, error: e.message }; }
 });
+// Email account management (multi-account) for the Settings UI.
+ipcMain.handle('email-accounts-get', () => ({ ok:true, accounts: getEmailAccounts().map(a => ({ id:a.id, provider:a.provider, email:a.email, host:a.host, port:a.port, secure:a.secure })) }));
+ipcMain.handle('email-account-add', (_, a = {}) => {
+  try {
+    const s = readStore() || {}; s.emailAccounts = s.emailAccounts || [];
+    const preset = EMAIL_PRESETS[String(a.provider || '').toLowerCase()] || {};
+    const user = String(a.user || a.email || '').trim();
+    if (!user || !a.pass) return { ok:false, error:'Email and password are required.' };
+    const acct = { id: 'ea-' + Date.now().toString(36), provider: a.provider || 'smtp', email: String(a.email || user).trim(),
+      user, passEnc: _encSecret(String(a.pass)), host: a.host || preset.host || '', port: a.port || preset.port || 587,
+      secure: a.secure != null ? !!a.secure : !!preset.secure, fromName: a.fromName || s.userName || 'O-AI' };
+    if (!acct.host) return { ok:false, error:'Unknown provider — set host/port or pick gmail/outlook/yahoo.' };
+    s.emailAccounts = s.emailAccounts.filter(x => x && x.user !== user).concat([acct]);
+    writeStore(s); flushStoreSync();
+    return { ok:true, id: acct.id, email: acct.email };
+  } catch (e) { return { ok:false, error: e.message }; }
+});
+ipcMain.handle('email-account-remove', (_, { id } = {}) => {
+  try { const s = readStore() || {}; s.emailAccounts = (s.emailAccounts || []).filter(a => a && a.id !== id); writeStore(s); flushStoreSync(); return { ok:true }; }
+  catch (e) { return { ok:false, error: e.message }; }
+});
+// Send an email on behalf of a phone/agent request. Prefers a configured SMTP account (actually
+// delivers, verifiable); if none is set up, falls back to opening a prefilled Gmail compose in the
+// PC's signed-in browser — so "mail through Google" works with the account already logged in there,
+// no app password needed. Returns a human string for the phone.
+async function _relaySendEmail({ to, subject, body, from }) {
+  if (!to) return 'I need a recipient email address to send to.';
+  const list = getEmailAccounts();
+  if (list.length) {
+    const r = await sendEmailSmtp({ to, subject, body, from });
+    if (r.ok) return 'Sent your email to ' + to + (r.from ? ' from ' + r.from : '') + '.';
+    if (r.needChoice) return r.error;                 // "which account?" — the model/user answers
+    return 'Could not send the email: ' + (r.error || 'unknown error');
+  }
+  try {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('relay-gmail-compose', { to, subject: subject || '', body: body || '', from: from || '' });
+      return 'Opening Gmail on your PC with your message to ' + to + ' using your signed-in Google account — it is prefilled and ready to send.';
+    }
+  } catch (_) {}
+  return 'No email account is set up yet. Add your Gmail (or another account) in Settings → Email on the PC.';
+}
 
 // ── Fuzzy correction & well-known sites (so the agent understands typos) ──
 function levenshtein(a, b) {
@@ -4308,15 +4399,21 @@ function _parseAction(body) {
   body = String(body || '').trim(); let m;
   // Email: "mail x@y.com ...", "email x@y.com saying ...", "send an email to x@y.com about ...".
   if ((m = body.match(/^(?:e-?mail|send\s+(?:an?\s+)?(?:e-?mail|message)\s+to)\s+(.+)/i))) {
-    const rest = m[1].trim();
+    let rest = m[1].trim();
     const addr = (rest.match(/[\w.+-]+@[\w-]+\.[\w.-]+/) || [])[0] || '';
+    // Optional account hint, ONLY at the very end so it can't swallow body words. "using/from/via
+    // my gmail" or a trailing sender address. Ambiguous prose words (with/on/work/personal/bare
+    // "google") are deliberately excluded — they matched mid-body and corrupted messages.
+    let from = '';
+    const fm = rest.match(/[\s,]+(?:using|from|via|through)\s+(?:my\s+)?([\w.+-]+@[\w.-]+|gmail|googlemail|outlook|hotmail|yahoo|icloud)\s*$/i);
+    if (fm) { from = fm[1]; rest = rest.slice(0, fm.index).trim(); }
     let msg = (addr ? rest.replace(addr, '') : rest)
       .replace(/^\s*(?:saying|that says|that|about|telling\s+(?:him|her|them)?|to say|and say|with)\s+/i, '')
       .replace(/^[\s:,\-]+/, '').trim();
     let subject = 'Message from O-AI';
     const sm = msg.match(/\bsubject\s*[:\-]\s*(.+?)(?:\s*[,\.;]\s*(?:body|message|saying)\b|$)/i);
     if (sm) { subject = sm[1].trim(); msg = msg.replace(sm[0], '').replace(/^[\s:,\-]+/, '').trim(); }
-    return { type:'email', payload:addr, subject, body:msg, label:addr };
+    return { type:'email', payload:addr, subject, body:msg, from, label:addr };
   }
   if ((m = body.match(/^(?:search|google|look up|find|search for)\s+(?:for\s+)?(.+)/i))) return { type:'search', payload:m[1].trim() };
   if ((m = body.match(/^(?:navigate to|directions to|take me to)\s+(.+)/i)))            return { type:'maps',   payload:m[1].trim() };
@@ -4333,7 +4430,16 @@ function _parseAction(body) {
   return null;
 }
 function _parseAssistantIntent(raw) {
-  const text = String(raw || '').trim(); if (!text) return { scope:'chat' };
+  let text = String(raw || '').trim(); if (!text) return { scope:'chat' };
+  // Strip a leading wake word / politeness so "can you open google" reaches the SAME reliable
+  // deterministic path as "open google" (this is what makes simple commands actually run instead
+  // of being handed to the model, which — on a weak/absent local model — just narrates steps).
+  text = text.replace(/^\s*(?:hey|hi|ok|okay|yo)\s+o-?ai[\s,:!-]*/i, '')
+             .replace(/^\s*o-?ai[\s,:!-]+/i, '')
+             .replace(/^\s*(?:can|could|would|will|please|kindly|pls|plz)\s+(?:you\s+)?(?:please\s+)?/i, '')
+             .replace(/^\s*(?:i\s+want\s+you\s+to|i'?d\s+like\s+you\s+to|go\s+ahead\s+and)\s+/i, '')
+             .trim();
+  if (!text) return { scope:'chat' };
   const phoneRe = /\b(?:on|to)\s+(?:my|the)\s+phone\b|^phone\s*[:,-]/i;
   const pcRe    = /\bon\s+(?:my|the)\s+(?:pc|computer|desktop|laptop)\b|^(?:pc|computer|desktop)\s*[:,-]/i;
   let scope = null, body = text;
@@ -4361,9 +4467,9 @@ async function _executePcAction(act) {
     if (act.type === 'open_app') { const r = await launchDirectInternal(act.payload); return (r && r.ok) ? { ok:true, msg:'Opened ' + act.payload + ' on your PC.' } : { ok:false, msg:(r && r.error) || ('Could not open ' + act.payload + ' on your PC.') }; }
     if (act.type === 'email') {
       if (!act.payload) return { ok:false, msg:'I need an email address to send to.' };
-      const r = await sendEmailSmtp({ to: act.payload, subject: act.subject || 'Message from O-AI', body: act.body || '' });
-      return r.ok ? { ok:true, msg:'Sent your email to ' + act.payload + '.' }
-                  : { ok:false, msg: (r.error || 'Email failed') + ' — set up your email account in Settings → Email on the PC.' };
+      const msg = await _relaySendEmail({ to: act.payload, subject: act.subject || 'Message from O-AI', body: act.body || '', from: act.from });
+      const ok = /^Sent |^Opening Gmail/.test(msg);
+      return { ok, msg };
     }
     return { ok:false, msg:'That one only works on your phone — add "on my phone".' };
   } catch (e) { return { ok:false, msg:'PC action failed: ' + e.message }; }
@@ -4595,7 +4701,7 @@ async function _firebaseHousekeepingTick() {
 // Per-phone conversation memory so the relay is a real conversation, not stateless one-shots.
 // Keyed by the phone's deviceId; capped to the last few turns to keep the prompt small/fast.
 const _relayConvos = new Map();
-const RELAY_MEMORY_TURNS = 6;   // last 6 exchanges (user+assistant) kept as context
+const RELAY_MEMORY_TURNS = 12;  // last 12 exchanges (user+assistant) kept as context
 function _relayHistory(deviceId) { return _relayConvos.get(deviceId || '_') || []; }
 function _relayRemember(deviceId, userText, assistantText) {
   const k = deviceId || '_';
@@ -4638,16 +4744,14 @@ const RELAY_TOOLS = [
   },
   {
     name: 'send_email',
-    description: "Send an email from the user's PC via their configured email account. Use this whenever the user asks to email/mail someone.",
+    description: "Send an email from the user's PC. Uses their configured email account (Gmail/SMTP); if none is set up it opens their signed-in Gmail in the browser. Use whenever the user asks to email/mail someone. If they have multiple accounts you'll be told to ask which one — relay that question.",
     parameters: { type: 'object', properties: {
       to: { type: 'string', description: 'recipient email address' },
       subject: { type: 'string', description: 'subject line' },
       body: { type: 'string', description: 'the message body' },
+      from: { type: 'string', description: 'optional: which of the user\'s accounts to send from (an email address, or a hint like "gmail"/"work"). Omit if unspecified.' },
     }, required: ['to', 'body'] },
-    run: async (a) => {
-      const r = await sendEmailSmtp({ to: String(a.to || ''), subject: String(a.subject || 'Message from O-AI'), body: String(a.body || '') });
-      return r.ok ? ('Email sent to ' + a.to + '.') : ('Could not send email: ' + (r.error || 'unknown') + '. The user may need to set up their email account in Settings → Email on the PC.');
-    },
+    run: async (a) => _relaySendEmail({ to: String(a.to || ''), subject: String(a.subject || 'Message from O-AI'), body: String(a.body || ''), from: a.from ? String(a.from) : '' }),
   },
   {
     name: 'control_pc',
@@ -4805,6 +4909,21 @@ async function _firebaseRelayTick() {
           const ok = '📱 Sent to your phone: ' + (intent.label || intent.payload || intent.type) + '.';
           _relayRemember(m.fromDevice, userText, ok);
           await firebaseSync.answerMessage(c.projectId, t.idToken, c.uid, m.id, ok, 'answered');
+          continue;
+        }
+        // Clear, unambiguous PC command ("open google", "search cats", "email x@y.com …") →
+        // execute it DIRECTLY, no model. This always works even with no model / a weak local
+        // model, and never narrates steps instead of acting. Only conversation & complex tasks
+        // fall through to the tool-calling agent below.
+        if (intent.scope === 'pc' && intent.type) {
+          // Hard cap like the tool path (_execRelayTool) so a slow SMTP send / app launch can never
+          // hold the busy-lock forever and stall every other phone message.
+          const r = await Promise.race([
+            _executePcAction(intent),
+            new Promise(res => setTimeout(() => res({ ok: false, msg: 'That took too long on the PC and was stopped.' }), 20000)),
+          ]);
+          _relayRemember(m.fromDevice, userText, r.msg);
+          await firebaseSync.answerMessage(c.projectId, t.idToken, c.uid, m.id, r.msg, r.ok ? 'answered' : 'error');
           continue;
         }
         const reply = await _relayAgentChat(userText, m.fromDevice);   // model + real tools + memory

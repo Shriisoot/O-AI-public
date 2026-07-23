@@ -2350,6 +2350,8 @@ function launchUI(){
     try{OAI.onTrainingProgress&&OAI.onTrainingProgress(d=>onTrainProgress(d));}catch{}
     // Extension handoff: a PC task forwarded from the browser extension → run it in Agent mode.
     try{OAI.onExternalAgentTask&&OAI.onExternalAgentTask(d=>{try{startAgentFromExternal(d&&d.goal);}catch(_){}});}catch{}
+    // Phone asked to email but no SMTP is set up → open the signed-in Gmail compose in the browser.
+    try{OAI.onRelayGmailCompose&&OAI.onRelayGmailCompose(d=>{try{gmailComposeSend(d.to,d.subject,d.body,true,d.from);}catch(_){}});}catch{}
     OAI.engineStatus().then(async d=>{
       instFiles=d.installedModels||[];applyEngineStatus(d);
       // The model is in-memory state that does NOT survive an app restart, but
