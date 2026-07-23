@@ -1,6 +1,6 @@
 // main.js — O-AI v5.0 Full Agent Edition
 'use strict';
-const { app, BrowserWindow, Tray, Menu, ipcMain, shell, dialog, Notification, screen, safeStorage } = require('electron');
+const { app, BrowserWindow, Tray, Menu, ipcMain, shell, dialog, Notification, screen, safeStorage, powerSaveBlocker, powerMonitor } = require('electron');
 const path = require('path');
 const os   = require('os');
 const fs   = require('fs');
@@ -4300,6 +4300,18 @@ const _ASSIST_SITES = {
 };
 function _parseAction(body) {
   body = String(body || '').trim(); let m;
+  // Email: "mail x@y.com ...", "email x@y.com saying ...", "send an email to x@y.com about ...".
+  if ((m = body.match(/^(?:e-?mail|send\s+(?:an?\s+)?(?:e-?mail|message)\s+to)\s+(.+)/i))) {
+    const rest = m[1].trim();
+    const addr = (rest.match(/[\w.+-]+@[\w-]+\.[\w.-]+/) || [])[0] || '';
+    let msg = (addr ? rest.replace(addr, '') : rest)
+      .replace(/^\s*(?:saying|that says|that|about|telling\s+(?:him|her|them)?|to say|and say|with)\s+/i, '')
+      .replace(/^[\s:,\-]+/, '').trim();
+    let subject = 'Message from O-AI';
+    const sm = msg.match(/\bsubject\s*[:\-]\s*(.+?)(?:\s*[,\.;]\s*(?:body|message|saying)\b|$)/i);
+    if (sm) { subject = sm[1].trim(); msg = msg.replace(sm[0], '').replace(/^[\s:,\-]+/, '').trim(); }
+    return { type:'email', payload:addr, subject, body:msg, label:addr };
+  }
   if ((m = body.match(/^(?:search|google|look up|find|search for)\s+(?:for\s+)?(.+)/i))) return { type:'search', payload:m[1].trim() };
   if ((m = body.match(/^(?:navigate to|directions to|take me to)\s+(.+)/i)))            return { type:'maps',   payload:m[1].trim() };
   if ((m = body.match(/^(?:call|dial)\s+(.+)/i)))                                       return { type:'call',   payload:m[1].trim() };
@@ -4331,7 +4343,8 @@ function _parseAssistantIntent(raw) {
   if (!scope) scope = 'pc';                       // a bare "open X" from the phone acts on the PC
   const act = _parseAction(body);
   if (!act) return { scope:'chat' };
-  if (!explicit && body.split(/\s+/).length > 6) return { scope:'chat' };  // long sentence → treat as chat
+  // An email body is naturally long — never treat a parsed email as chat on the word count.
+  if (!explicit && act.type !== 'email' && body.split(/\s+/).length > 6) return { scope:'chat' };
   return Object.assign({ scope }, act);
 }
 async function _executePcAction(act) {
@@ -4340,6 +4353,12 @@ async function _executePcAction(act) {
     if (act.type === 'search')   { shell.openExternal('https://www.google.com/search?q=' + encodeURIComponent(act.payload)); return { ok:true, msg:'Searched Google for "' + act.payload + '" on your PC.' }; }
     if (act.type === 'maps')     { shell.openExternal('https://www.google.com/maps/search/' + encodeURIComponent(act.payload)); return { ok:true, msg:'Opened a map for ' + act.payload + ' on your PC.' }; }
     if (act.type === 'open_app') { const r = await launchDirectInternal(act.payload); return (r && r.ok) ? { ok:true, msg:'Opened ' + act.payload + ' on your PC.' } : { ok:false, msg:(r && r.error) || ('Could not open ' + act.payload + ' on your PC.') }; }
+    if (act.type === 'email') {
+      if (!act.payload) return { ok:false, msg:'I need an email address to send to.' };
+      const r = await sendEmailSmtp({ to: act.payload, subject: act.subject || 'Message from O-AI', body: act.body || '' });
+      return r.ok ? { ok:true, msg:'Sent your email to ' + act.payload + '.' }
+                  : { ok:false, msg: (r.error || 'Email failed') + ' — set up your email account in Settings → Email on the PC.' };
+    }
     return { ok:false, msg:'That one only works on your phone — add "on my phone".' };
   } catch (e) { return { ok:false, msg:'PC action failed: ' + e.message }; }
 }
@@ -4413,12 +4432,24 @@ async function _publishUserDataToFirebase(c, t) {
   const s = readStore() || {};
   const userName = String(s.userName || '').trim();
   const memories = _relayMemoryTexts().slice(0, 100);
-  if (!userName && !memories.length) return;               // nothing worth publishing yet
-  const sig = String(_hashStr(JSON.stringify({ userName, memories: memories.slice().sort() })));
+  // Neural voice for the phone: if this PC has an OpenAI key, share it (own key, own Firebase
+  // project, own uid) so the phone speaks with a real human voice with no extra setup. Opt out
+  // with store.shareVoiceKey === false. This is the only way to get ChatGPT-grade voice on the
+  // phone without re-entering a key there.
+  let voice = null;
+  if (s.shareVoiceKey !== false) {
+    try {
+      const prov = providersConfig();
+      const oaKey = prov && prov.keys && prov.keys.openai ? _decSecret(prov.keys.openai) : '';
+      if (oaKey) voice = { provider: 'openai', key: oaKey, name: String(s.ttsVoice || 'nova'), model: 'gpt-4o-mini-tts' };
+    } catch (_) {}
+  }
+  if (!userName && !memories.length && !voice) return;     // nothing worth publishing yet
+  const sig = String(_hashStr(JSON.stringify({ userName, memories: memories.slice().sort(), voice: voice ? voice.name + '|' + (voice.key ? 'k' : '') : '' })));
   _fbLastUserPublish = Date.now();
   if (sig === _fbUserSig) return;
   await firebaseSync.setDoc(c.projectId, t.idToken, 'users/' + c.uid + '/userData/profile', {
-    userName, email: s.email || (c.email || ''), memories: memories.map(text => ({ text })), updatedAt: Date.now(),
+    userName, email: s.email || (c.email || ''), memories: memories.map(text => ({ text })), voice: voice || null, updatedAt: Date.now(),
   });
   _fbUserSig = sig;
 }
@@ -4555,6 +4586,28 @@ async function _firebaseHousekeepingTick() {
   finally { _fbHousekeepBusy = false; }
 }
 
+// Per-phone conversation memory so the relay is a real conversation, not stateless one-shots.
+// Keyed by the phone's deviceId; capped to the last few turns to keep the prompt small/fast.
+const _relayConvos = new Map();
+const RELAY_MEMORY_TURNS = 6;   // last 6 exchanges (user+assistant) kept as context
+function _relayHistory(deviceId) { return _relayConvos.get(deviceId || '_') || []; }
+function _relayRemember(deviceId, userText, assistantText) {
+  const k = deviceId || '_';
+  const h = _relayConvos.get(k) || [];
+  if (userText) h.push({ role: 'user', content: String(userText).slice(0, 2000) });
+  if (assistantText) h.push({ role: 'assistant', content: String(assistantText).slice(0, 2000) });
+  while (h.length > RELAY_MEMORY_TURNS * 2) h.shift();   // keep it bounded
+  _relayConvos.set(k, h);
+}
+// Heuristic: does this question need up-to-the-minute facts the model can't know from training?
+function _needsFreshInfo(text) {
+  const t = String(text || '').toLowerCase();
+  if (/\b(who won|winner of|final score|latest|current|currently|today|tonight|yesterday|this (?:week|month|year|season)|right now|breaking|news|weather|forecast|price of|stock price|exchange rate|released|out now|as of)\b/.test(t)) return true;
+  // A year at/after the current one strongly implies "recent".
+  const yr = new Date().getFullYear();
+  return new RegExp('\\b(' + yr + '|' + (yr + 1) + ')\\b').test(t);
+}
+
 async function _firebaseRelayTick() {
   if (_fbRelayBusy) return;
   const c = _fbCfg();
@@ -4575,11 +4628,31 @@ async function _firebaseRelayTick() {
         }
         if (intent.scope === 'pc') {                             // "open google" / "search …" → do it on the PC
           const r = await _executePcAction(intent);
+          _relayRemember(m.fromDevice, String(m.text || ''), r.msg);   // keep the action in context so follow-ups make sense
           await firebaseSync.answerMessage(c.projectId, t.idToken, c.uid, m.id, r.msg, r.ok ? 'answered' : 'error');
           continue;
         }
-        const reply = await llmChat([{ role: 'system', content: _relaySystemPrompt() }, { role: 'user', content: String(m.text || '') }], 800);   // normal chat, with O-AI identity + user memory
+        const userText = String(m.text || '');
+        // Realtime info: if the question is clearly time-sensitive, pull live web results and
+        // give them to the model so it answers with current facts instead of stale training data.
+        let liveBlock = null;
+        if (_needsFreshInfo(userText) && _networkAllowed()) {
+          try {
+            const ws = await runWebSearch(userText, 3);
+            if (ws && ws.ok && ws.results.length) {
+              liveBlock = 'LIVE WEB RESULTS (today is ' + new Date().toDateString() + ' — trust these over your training data for anything time-sensitive):\n'
+                + ws.results.map((r, i) => (i + 1) + '. ' + r.url + '\n' + String(r.text).slice(0, 1200)).join('\n\n');
+            }
+          } catch (_) {}
+        }
+        const convo = _relayHistory(m.fromDevice);               // prior turns for this phone → real memory
+        const msgs = [{ role: 'system', content: _relaySystemPrompt() }];
+        if (liveBlock) msgs.push({ role: 'system', content: liveBlock });
+        for (const turn of convo) msgs.push(turn);
+        msgs.push({ role: 'user', content: userText });
+        const reply = await llmChat(msgs, 800);                  // O-AI identity + user memory + conversation history
         const text = (reply && reply.ok && reply.content) ? reply.content : ('O-AI on the PC couldn\'t answer: ' + ((reply && reply.error) || 'no model available'));
+        if (reply && reply.ok) _relayRemember(m.fromDevice, userText, text);
         await firebaseSync.answerMessage(c.projectId, t.idToken, c.uid, m.id, text, reply && reply.ok ? 'answered' : 'error');
       } catch (e) {
         try { await firebaseSync.answerMessage(c.projectId, t.idToken, c.uid, m.id, 'Error: ' + e.message, 'error'); } catch (_) {}
@@ -4614,6 +4687,7 @@ function _startFirebaseRelay() {
   _fbHousekeepTimer = setInterval(() => { _firebaseHousekeepingTick().catch(() => {}); }, 30000);
   _firebaseHeartbeatTick().catch(() => {});   // heartbeat immediately on start
   _firebaseHousekeepingTick().catch(() => {});
+  _keepAwakeForPhone(true);                   // stay responsive to the phone (see honesty note below)
   log('[firebase] phone relay started (adaptive ' + RELAY_POLL_ACTIVE + '/' + RELAY_POLL_IDLE + 'ms poll)');
 }
 function _stopFirebaseRelay() {
@@ -4622,8 +4696,39 @@ function _stopFirebaseRelay() {
   if (_fbHeartbeatTimer) { clearInterval(_fbHeartbeatTimer); _fbHeartbeatTimer = null; }
   if (_fbHousekeepTimer) { clearInterval(_fbHousekeepTimer); _fbHousekeepTimer = null; }
   _fbRelayBusy = false; _fbHousekeepBusy = false;
+  _keepAwakeForPhone(false);
   log('[firebase] phone relay stopped');
 }
+// HONEST TRUTH about "work while the PC is asleep": a fully-suspended machine runs no code,
+// so it literally cannot receive a phone command or send an email until something wakes it.
+// What we CAN do — and do here — is hold a power-save blocker while phone link is on, which
+// keeps the machine from auto-sleeping so it's always there to answer the phone. (It does not
+// stop a manual lid-close/sleep.) On resume from any sleep we re-arm the relay immediately.
+let _psbId = null;
+function _keepAwakeForPhone(on) {
+  try {
+    if (on) {
+      if (_psbId == null || !powerSaveBlocker.isStarted(_psbId)) _psbId = powerSaveBlocker.start('prevent-app-suspension');
+    } else if (_psbId != null && powerSaveBlocker.isStarted(_psbId)) {
+      powerSaveBlocker.stop(_psbId); _psbId = null;
+    }
+  } catch (_) {}
+}
+// Re-arm cleanly across sleep/wake so presence and the relay never get stuck after a suspend.
+try {
+  powerMonitor.on('resume', () => {
+    try {
+      const c = _fbCfg();
+      if (c.phoneLink && c.refreshTokenEnc && _networkAllowed()) {
+        _fbInvalidateToken();                  // force a fresh token after the wake
+        if (_fbRelayStopped) _startFirebaseRelay();
+        _fbLastActivity = Date.now();          // poll hot right after waking
+        _firebaseHeartbeatTick().catch(() => {});
+      }
+    } catch (_) {}
+  });
+  powerMonitor.on('suspend', () => { _fbMarkOfflineBestEffort().catch(() => {}); });
+} catch (_) {}
 // Best-effort "this PC is going away" so the phone flips us to offline promptly on a
 // clean quit. (The phone ALSO treats a stale heartbeat as offline, so a crash/kill is
 // still handled — this just makes the common case instant.) Races a 1.5s timeout so we

@@ -27,6 +27,7 @@ APP_SOURCES = [
     "AppSettings.swift",
     "Theme.swift",
     "SpeechManager.swift",
+    "NeuralTTS.swift",
     "OnDeviceLLM.swift",
     "DeviceActionExecutor.swift",
 ]

@@ -33,6 +33,11 @@ final class SpeechManager: NSObject, ObservableObject {
     /// The nicest voice we can find on this device, chosen once and reused.
     private lazy var preferredVoice: AVSpeechSynthesisVoice? = Self.bestEnglishVoice()
 
+    /// Real neural voice (OpenAI) — used when the PC has shared a key (UserProfile.voice).
+    /// When set, `speak` uses it and only falls back to the on-device synthesizer on failure.
+    var voiceConfig: VoiceConfig?
+    private lazy var neural = NeuralTTS()
+
     override init() {
         super.init()
         synth.delegate = self
@@ -207,6 +212,37 @@ final class SpeechManager: NSObject, ObservableObject {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
 
+        // Real human voice path. If the PC shared an OpenAI key, speak with neural TTS. The
+        // neural audio plays through AVAudioPlayer, which the engine's echo-cancellation can't
+        // subtract — so we don't run the raw-mic barge monitor here (it would hear the neural
+        // voice and self-interrupt). The user can still tap the orb to cut it off, and continuous
+        // mode auto-listens the moment it finishes. If neural fails, fall back to on-device TTS.
+        if let vc = voiceConfig, vc.isUsable {
+            do {
+                let session = AVAudioSession.sharedInstance()
+                try session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
+                try session.setActive(true)
+                try? session.overrideOutputAudioPort(.speaker)
+            } catch {
+                print("[oai] neural speak: audio session failed: \(error.localizedDescription)")
+            }
+            isSpeaking = true
+            neural.speak(clean, config: vc,
+                onFirstAudio: { },
+                onFinished: { [weak self] in self?.isSpeaking = false },
+                onFailure: { [weak self] in self?.speakOnDevice(clean, allowBargeIn: allowBargeIn) })
+            return
+        }
+
+        speakOnDevice(clean, allowBargeIn: allowBargeIn)
+    }
+
+    /// The on-device AVSpeechSynthesizer path (prosody-shaped, with AEC barge-in). Used when no
+    /// neural key is available, or as the fallback when neural synthesis fails.
+    private func speakOnDevice(_ text: String, allowBargeIn: Bool = true) {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+
         let sentences = Self.splitSentences(clean)
         guard !sentences.isEmpty else { return }
 
@@ -241,6 +277,7 @@ final class SpeechManager: NSObject, ObservableObject {
 
     func stopSpeaking() {
         stopBargeMonitor()
+        neural.stop()
         pendingUtterances = 0
         // Always stop — not just when isSpeaking. Queued utterances that haven't started
         // yet won't fire didFinish/didCancel, so without this pendingUtterances could go

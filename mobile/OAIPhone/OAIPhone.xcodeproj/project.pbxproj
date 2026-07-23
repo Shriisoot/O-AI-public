@@ -7,55 +7,57 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		1BD53E28CF4E7B9435FFEA81 /* OAIPhoneApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33687D44AFFC3D73E6519829 /* OAIPhoneApp.swift */; };
+		29512FB31EA9D700987B4A10 /* FirebaseBootstrap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CA9C2B1D7CF40C2272EAF1E /* FirebaseBootstrap.swift */; };
+		3D149BC7600EA2F52808C098 /* FirebaseService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62342F380A955B2771561C73 /* FirebaseService.swift */; };
+		A875C0E1182E0FC8CFF4F3DF /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0DBAD9A0DB8EE1797090F67 /* Models.swift */; };
+		42D0CBBB208615576931F889 /* DeviceIdentity.swift in Sources */ = {isa = PBXBuildFile; fileRef = EDE36B8CF9DED327330F67C9 /* DeviceIdentity.swift */; };
+		2528A0070B2DF6C07B4F4BEF /* AppSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6847AC4EB0F9D1BE2F142A08 /* AppSettings.swift */; };
+		ED3A0686984A0397FD21BF02 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2CC291573C4C53EC8FC7976C /* Theme.swift */; };
+		A101B9D5268582D11CC73CBD /* SpeechManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6508C0417499B01C391299F6 /* SpeechManager.swift */; };
+		376C11245C75AA8FAE2D7E9C /* NeuralTTS.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5ADEB35003C4F9058353E1A8 /* NeuralTTS.swift */; };
+		8D8EA6C324E17BB2D271AB0C /* OnDeviceLLM.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D264E320E77AD358C01E965 /* OnDeviceLLM.swift */; };
+		9DD820749F9CD4B02C65CB51 /* DeviceActionExecutor.swift in Sources */ = {isa = PBXBuildFile; fileRef = AFF6CB8E5424C8BEDAA211C4 /* DeviceActionExecutor.swift */; };
 		0295DD5699A7FB4435A08D95 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 016933B202E151EF9138E7BF /* RootView.swift */; };
 		06AE01ABA1C4928ED46330AB /* SetupNeededView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A998F51B8CF8E4CACEF247B1 /* SetupNeededView.swift */; };
-		184327C5BBB80E7F4869F620 /* GoogleService-Info.plist in Resources */ = {isa = PBXBuildFile; fileRef = 17D6A3442CB1B1F3111E33E8 /* GoogleService-Info.plist */; };
-		1BD53E28CF4E7B9435FFEA81 /* OAIPhoneApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33687D44AFFC3D73E6519829 /* OAIPhoneApp.swift */; };
-		2528A0070B2DF6C07B4F4BEF /* AppSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6847AC4EB0F9D1BE2F142A08 /* AppSettings.swift */; };
-		2822466059E8978BB58D7A32 /* PCChatsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8259121B668FAAD3E313A9DA /* PCChatsView.swift */; };
-		29512FB31EA9D700987B4A10 /* FirebaseBootstrap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CA9C2B1D7CF40C2272EAF1E /* FirebaseBootstrap.swift */; };
-		2BE272DE8F237453158E3968 /* FirebaseAuth in Frameworks */ = {isa = PBXBuildFile; productRef = C311C7FDA263D04FFD3377DD /* FirebaseAuth */; };
-		3D149BC7600EA2F52808C098 /* FirebaseService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62342F380A955B2771561C73 /* FirebaseService.swift */; };
-		42D0CBBB208615576931F889 /* DeviceIdentity.swift in Sources */ = {isa = PBXBuildFile; fileRef = EDE36B8CF9DED327330F67C9 /* DeviceIdentity.swift */; };
 		5084786FB85F8F6138CECE65 /* LoadingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DCA1B4F6FA2B36A9804D0D27 /* LoadingView.swift */; };
-		532BEA0A808B6B2D8E8B3E0F /* VoiceChatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE2A156D25CD8000E6208143 /* VoiceChatView.swift */; };
-		6F7054A5EF3BA3825913C73F /* ModelsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF815FB2A2FEB922B5130E5F /* ModelsView.swift */; };
 		7435D4A865FB42703CA05CAB /* LoginView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F7BD916E315F0435BC65708 /* LoginView.swift */; };
-		7D1DBA83F5517888388F38D2 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F4520D96AC0EDB42E750BB2B /* Assets.xcassets */; };
-		8D8EA6C324E17BB2D271AB0C /* OnDeviceLLM.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D264E320E77AD358C01E965 /* OnDeviceLLM.swift */; };
-		96750359D951C82A1258A4D1 /* FirebaseFirestore in Frameworks */ = {isa = PBXBuildFile; productRef = 59D297D6BEDC59E4373C52F3 /* FirebaseFirestore */; };
-		9DD820749F9CD4B02C65CB51 /* DeviceActionExecutor.swift in Sources */ = {isa = PBXBuildFile; fileRef = AFF6CB8E5424C8BEDAA211C4 /* DeviceActionExecutor.swift */; };
-		A101B9D5268582D11CC73CBD /* SpeechManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6508C0417499B01C391299F6 /* SpeechManager.swift */; };
-		A875C0E1182E0FC8CFF4F3DF /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0DBAD9A0DB8EE1797090F67 /* Models.swift */; };
 		D4F70AFAB7165E01BF46C059 /* ChatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 800DBCEA696385250E8402FF /* ChatView.swift */; };
+		532BEA0A808B6B2D8E8B3E0F /* VoiceChatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE2A156D25CD8000E6208143 /* VoiceChatView.swift */; };
+		2822466059E8978BB58D7A32 /* PCChatsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8259121B668FAAD3E313A9DA /* PCChatsView.swift */; };
+		6F7054A5EF3BA3825913C73F /* ModelsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF815FB2A2FEB922B5130E5F /* ModelsView.swift */; };
 		E5AC02038EB94B848049C1D7 /* DevicesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1821777368D418A604FF1564 /* DevicesView.swift */; };
-		ED3A0686984A0397FD21BF02 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2CC291573C4C53EC8FC7976C /* Theme.swift */; };
+		7D1DBA83F5517888388F38D2 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F4520D96AC0EDB42E750BB2B /* Assets.xcassets */; };
+		184327C5BBB80E7F4869F620 /* GoogleService-Info.plist in Resources */ = {isa = PBXBuildFile; fileRef = 17D6A3442CB1B1F3111E33E8 /* GoogleService-Info.plist */; };
+		2BE272DE8F237453158E3968 /* FirebaseAuth in Frameworks */ = {isa = PBXBuildFile; productRef = C311C7FDA263D04FFD3377DD /* FirebaseAuth */; };
 		EE32E545A387F3CCCC4A04CA /* FirebaseCore in Frameworks */ = {isa = PBXBuildFile; productRef = CFFEF26CA179C1AC5E613CE6 /* FirebaseCore */; };
+		96750359D951C82A1258A4D1 /* FirebaseFirestore in Frameworks */ = {isa = PBXBuildFile; productRef = 59D297D6BEDC59E4373C52F3 /* FirebaseFirestore */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
-		016933B202E151EF9138E7BF /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
-		0D264E320E77AD358C01E965 /* OnDeviceLLM.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnDeviceLLM.swift; sourceTree = "<group>"; };
-		0F7BD916E315F0435BC65708 /* LoginView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginView.swift; sourceTree = "<group>"; };
-		17D6A3442CB1B1F3111E33E8 /* GoogleService-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "GoogleService-Info.plist"; sourceTree = "<group>"; };
-		1821777368D418A604FF1564 /* DevicesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevicesView.swift; sourceTree = "<group>"; };
-		2CC291573C4C53EC8FC7976C /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		327BD7C923AB4CB2056D3701 /* OAIPhone.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = OAIPhone.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		33687D44AFFC3D73E6519829 /* OAIPhoneApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OAIPhoneApp.swift; sourceTree = "<group>"; };
-		62342F380A955B2771561C73 /* FirebaseService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FirebaseService.swift; sourceTree = "<group>"; };
-		6508C0417499B01C391299F6 /* SpeechManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechManager.swift; sourceTree = "<group>"; };
-		6847AC4EB0F9D1BE2F142A08 /* AppSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSettings.swift; sourceTree = "<group>"; };
-		800DBCEA696385250E8402FF /* ChatView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatView.swift; sourceTree = "<group>"; };
-		8259121B668FAAD3E313A9DA /* PCChatsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PCChatsView.swift; sourceTree = "<group>"; };
 		8CA9C2B1D7CF40C2272EAF1E /* FirebaseBootstrap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FirebaseBootstrap.swift; sourceTree = "<group>"; };
-		A998F51B8CF8E4CACEF247B1 /* SetupNeededView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupNeededView.swift; sourceTree = "<group>"; };
-		AFF6CB8E5424C8BEDAA211C4 /* DeviceActionExecutor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceActionExecutor.swift; sourceTree = "<group>"; };
-		DCA1B4F6FA2B36A9804D0D27 /* LoadingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoadingView.swift; sourceTree = "<group>"; };
-		DF815FB2A2FEB922B5130E5F /* ModelsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelsView.swift; sourceTree = "<group>"; };
-		EDE36B8CF9DED327330F67C9 /* DeviceIdentity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceIdentity.swift; sourceTree = "<group>"; };
+		62342F380A955B2771561C73 /* FirebaseService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FirebaseService.swift; sourceTree = "<group>"; };
 		F0DBAD9A0DB8EE1797090F67 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
-		F4520D96AC0EDB42E750BB2B /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		EDE36B8CF9DED327330F67C9 /* DeviceIdentity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceIdentity.swift; sourceTree = "<group>"; };
+		6847AC4EB0F9D1BE2F142A08 /* AppSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSettings.swift; sourceTree = "<group>"; };
+		2CC291573C4C53EC8FC7976C /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
+		6508C0417499B01C391299F6 /* SpeechManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechManager.swift; sourceTree = "<group>"; };
+		5ADEB35003C4F9058353E1A8 /* NeuralTTS.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NeuralTTS.swift; sourceTree = "<group>"; };
+		0D264E320E77AD358C01E965 /* OnDeviceLLM.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnDeviceLLM.swift; sourceTree = "<group>"; };
+		AFF6CB8E5424C8BEDAA211C4 /* DeviceActionExecutor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceActionExecutor.swift; sourceTree = "<group>"; };
+		016933B202E151EF9138E7BF /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
+		A998F51B8CF8E4CACEF247B1 /* SetupNeededView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupNeededView.swift; sourceTree = "<group>"; };
+		DCA1B4F6FA2B36A9804D0D27 /* LoadingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoadingView.swift; sourceTree = "<group>"; };
+		0F7BD916E315F0435BC65708 /* LoginView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginView.swift; sourceTree = "<group>"; };
+		800DBCEA696385250E8402FF /* ChatView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatView.swift; sourceTree = "<group>"; };
 		FE2A156D25CD8000E6208143 /* VoiceChatView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceChatView.swift; sourceTree = "<group>"; };
+		8259121B668FAAD3E313A9DA /* PCChatsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PCChatsView.swift; sourceTree = "<group>"; };
+		DF815FB2A2FEB922B5130E5F /* ModelsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelsView.swift; sourceTree = "<group>"; };
+		1821777368D418A604FF1564 /* DevicesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevicesView.swift; sourceTree = "<group>"; };
+		F4520D96AC0EDB42E750BB2B /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		17D6A3442CB1B1F3111E33E8 /* GoogleService-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = GoogleService-Info.plist; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -72,12 +74,34 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
-		2F3A6B1E78F896718625FF06 /* Products */ = {
+		8D3FC6DB5D0827F168A73277 = {
 			isa = PBXGroup;
 			children = (
-				327BD7C923AB4CB2056D3701 /* OAIPhone.app */,
+				C4A3BD344E5AF8D4862176DB /* OAIPhone */,
+				B687106895D06AA330DAFED5 /* Frameworks */,
+				2F3A6B1E78F896718625FF06 /* Products */,
 			);
-			name = Products;
+			sourceTree = "<group>";
+		};
+		C4A3BD344E5AF8D4862176DB /* OAIPhone */ = {
+			isa = PBXGroup;
+			children = (
+				33687D44AFFC3D73E6519829 /* OAIPhoneApp.swift */,
+				8CA9C2B1D7CF40C2272EAF1E /* FirebaseBootstrap.swift */,
+				62342F380A955B2771561C73 /* FirebaseService.swift */,
+				F0DBAD9A0DB8EE1797090F67 /* Models.swift */,
+				EDE36B8CF9DED327330F67C9 /* DeviceIdentity.swift */,
+				6847AC4EB0F9D1BE2F142A08 /* AppSettings.swift */,
+				2CC291573C4C53EC8FC7976C /* Theme.swift */,
+				6508C0417499B01C391299F6 /* SpeechManager.swift */,
+				5ADEB35003C4F9058353E1A8 /* NeuralTTS.swift */,
+				0D264E320E77AD358C01E965 /* OnDeviceLLM.swift */,
+				AFF6CB8E5424C8BEDAA211C4 /* DeviceActionExecutor.swift */,
+				38DF21AEF4612506D6BE5CBE /* Views */,
+				F4520D96AC0EDB42E750BB2B /* Assets.xcassets */,
+				17D6A3442CB1B1F3111E33E8 /* GoogleService-Info.plist */,
+			);
+			path = OAIPhone;
 			sourceTree = "<group>";
 		};
 		38DF21AEF4612506D6BE5CBE /* Views */ = {
@@ -96,15 +120,6 @@
 			path = Views;
 			sourceTree = "<group>";
 		};
-		8D3FC6DB5D0827F168A73277 = {
-			isa = PBXGroup;
-			children = (
-				C4A3BD344E5AF8D4862176DB /* OAIPhone */,
-				B687106895D06AA330DAFED5 /* Frameworks */,
-				2F3A6B1E78F896718625FF06 /* Products */,
-			);
-			sourceTree = "<group>";
-		};
 		B687106895D06AA330DAFED5 /* Frameworks */ = {
 			isa = PBXGroup;
 			children = (
@@ -112,24 +127,12 @@
 			name = Frameworks;
 			sourceTree = "<group>";
 		};
-		C4A3BD344E5AF8D4862176DB /* OAIPhone */ = {
+		2F3A6B1E78F896718625FF06 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				33687D44AFFC3D73E6519829 /* OAIPhoneApp.swift */,
-				8CA9C2B1D7CF40C2272EAF1E /* FirebaseBootstrap.swift */,
-				62342F380A955B2771561C73 /* FirebaseService.swift */,
-				F0DBAD9A0DB8EE1797090F67 /* Models.swift */,
-				EDE36B8CF9DED327330F67C9 /* DeviceIdentity.swift */,
-				6847AC4EB0F9D1BE2F142A08 /* AppSettings.swift */,
-				2CC291573C4C53EC8FC7976C /* Theme.swift */,
-				6508C0417499B01C391299F6 /* SpeechManager.swift */,
-				0D264E320E77AD358C01E965 /* OnDeviceLLM.swift */,
-				AFF6CB8E5424C8BEDAA211C4 /* DeviceActionExecutor.swift */,
-				38DF21AEF4612506D6BE5CBE /* Views */,
-				F4520D96AC0EDB42E750BB2B /* Assets.xcassets */,
-				17D6A3442CB1B1F3111E33E8 /* GoogleService-Info.plist */,
+				327BD7C923AB4CB2056D3701 /* OAIPhone.app */,
 			);
-			path = OAIPhone;
+			name = Products;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -218,6 +221,7 @@
 				2528A0070B2DF6C07B4F4BEF /* AppSettings.swift in Sources */,
 				ED3A0686984A0397FD21BF02 /* Theme.swift in Sources */,
 				A101B9D5268582D11CC73CBD /* SpeechManager.swift in Sources */,
+				376C11245C75AA8FAE2D7E9C /* NeuralTTS.swift in Sources */,
 				8D8EA6C324E17BB2D271AB0C /* OnDeviceLLM.swift in Sources */,
 				9DD820749F9CD4B02C65CB51 /* DeviceActionExecutor.swift in Sources */,
 				0295DD5699A7FB4435A08D95 /* RootView.swift in Sources */,
@@ -235,6 +239,34 @@
 /* End PBXSourcesBuildPhase section */
 
 /* Begin XCBuildConfiguration section */
+		969595A508627F35A110362C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = ("DEBUG=1", "$(inherited)",);
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = -Onone;
+			};
+			name = Debug;
+		};
 		4C95F91A6D5CD87BB5DB8FDD /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -259,37 +291,6 @@
 			};
 			name = Release;
 		};
-		969595A508627F35A110362C /* Debug */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				ALWAYS_SEARCH_USER_PATHS = NO;
-				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
-				CLANG_ANALYZER_NONNULL = YES;
-				CLANG_ENABLE_MODULES = YES;
-				CLANG_ENABLE_OBJC_ARC = YES;
-				CLANG_ENABLE_OBJC_WEAK = YES;
-				COPY_PHASE_STRIP = NO;
-				DEBUG_INFORMATION_FORMAT = dwarf;
-				ENABLE_STRICT_OBJC_MSGSEND = YES;
-				ENABLE_TESTABILITY = YES;
-				GCC_C_LANGUAGE_STANDARD = gnu17;
-				GCC_DYNAMIC_NO_PIC = NO;
-				GCC_NO_COMMON_BLOCKS = YES;
-				GCC_OPTIMIZATION_LEVEL = 0;
-				GCC_PREPROCESSOR_DEFINITIONS = (
-					"DEBUG=1",
-					"$(inherited)",
-				);
-				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
-				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
-				MTL_FAST_MATH = YES;
-				ONLY_ACTIVE_ARCH = YES;
-				SDKROOT = iphoneos;
-				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
-				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
-			};
-			name = Debug;
-		};
 		A3FD2624D90AA76C1E18FB70 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -297,7 +298,6 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = 76U9CD652K;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "O-AI uses the microphone for voice chat with your PC.";
@@ -308,15 +308,12 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
-				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
-					"@executable_path/Frameworks",
-				);
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks",);
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.oai.phone;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
-				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_OPTIMIZATION_LEVEL = -Onone;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
@@ -329,7 +326,6 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = 76U9CD652K;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "O-AI uses the microphone for voice chat with your PC.";
@@ -340,10 +336,7 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
-				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
-					"@executable_path/Frameworks",
-				);
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks",);
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.oai.phone;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -388,11 +381,6 @@
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
-		59D297D6BEDC59E4373C52F3 /* FirebaseFirestore */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = BB44F924F22936B812BE75F7 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
-			productName = FirebaseFirestore;
-		};
 		C311C7FDA263D04FFD3377DD /* FirebaseAuth */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = BB44F924F22936B812BE75F7 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
@@ -402,6 +390,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = BB44F924F22936B812BE75F7 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
 			productName = FirebaseCore;
+		};
+		59D297D6BEDC59E4373C52F3 /* FirebaseFirestore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = BB44F924F22936B812BE75F7 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
+			productName = FirebaseFirestore;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

@@ -252,16 +252,27 @@ struct PhoneCommand: Identifiable, Equatable {
 // The "essential data of the user" the PC shares so the phone knows who it's talking to
 // (name + a few remembered facts). Kept small and non-sensitive.
 
+/// Neural-voice config the PC shares (its own OpenAI key) so the phone can speak with a real
+/// human voice instead of the robotic on-device synthesizer. Nil when the PC has no key set.
+struct VoiceConfig: Equatable {
+    let provider: String   // "openai"
+    let key: String
+    let name: String       // e.g. "nova", "shimmer"
+    let model: String      // e.g. "gpt-4o-mini-tts"
+    var isUsable: Bool { provider == "openai" && !key.isEmpty }
+}
+
 struct UserProfile: Equatable {
     let name: String
     let memories: [String]
     let email: String
     let updatedAt: Date
+    let voice: VoiceConfig?
 
-    static let empty = UserProfile(name: "", memories: [], email: "", updatedAt: .distantPast)
+    static let empty = UserProfile(name: "", memories: [], email: "", updatedAt: .distantPast, voice: nil)
 
-    private init(name: String, memories: [String], email: String, updatedAt: Date) {
-        self.name = name; self.memories = memories; self.email = email; self.updatedAt = updatedAt
+    private init(name: String, memories: [String], email: String, updatedAt: Date, voice: VoiceConfig?) {
+        self.name = name; self.memories = memories; self.email = email; self.updatedAt = updatedAt; self.voice = voice
     }
 
     init(data: [String: Any]) {
@@ -275,6 +286,15 @@ struct UserProfile: Equatable {
         }.filter { !$0.isEmpty }
         self.email = data["email"] as? String ?? ""
         self.updatedAt = Date(millis: data["updatedAt"])
+        if let v = data["voice"] as? [String: Any],
+           let key = (v["key"] as? String), !key.isEmpty {
+            self.voice = VoiceConfig(provider: v["provider"] as? String ?? "openai",
+                                     key: key,
+                                     name: v["name"] as? String ?? "nova",
+                                     model: v["model"] as? String ?? "gpt-4o-mini-tts")
+        } else {
+            self.voice = nil
+        }
     }
 
     var hasName: Bool { !name.isEmpty }

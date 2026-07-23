@@ -52,6 +52,9 @@ struct VoiceChatView: View {
             speech.stopSpeaking()
             phase = .idle
         }
+        .onChange(of: service.userProfile) { profile in
+            speech.voiceConfig = profile.voice             // pick up the neural key when it syncs from the PC
+        }
         .onChange(of: speech.isSpeaking) { speaking in
             if !speaking, phase == .speaking {
                 phase = .idle
@@ -78,7 +81,7 @@ struct VoiceChatView: View {
     private var header: some View {
         VStack(spacing: 4) {
             Text("Voice").font(.largeTitle.bold())
-            Text(pcOnline ? "Using your PC's model" : "Offline — answering on-device")
+            Text(voiceSubtitle)
                 .font(.footnote)
                 .foregroundStyle(pcOnline ? OAITheme.cyan : .secondary)
         }
@@ -148,6 +151,7 @@ struct VoiceChatView: View {
     private func wire() {
         guard !wired else { return }
         wired = true
+        speech.voiceConfig = service.userProfile.voice     // real neural voice if the PC shared a key
         speech.onFinalTranscript = { text in handle(text) }
         // The user started talking over the assistant: it has already stopped speaking —
         // immediately take their turn. (This also pre-empts the isSpeaking→false handler,
@@ -216,6 +220,13 @@ struct VoiceChatView: View {
     }
 
     private var pcOnline: Bool { service.pcOnline }
+
+    private var voiceSubtitle: String {
+        let human = service.userProfile.voice?.isUsable == true
+        let brain = pcOnline ? "your PC's model" : "on-device"
+        return human ? "Human voice · \(brain)"
+                     : (pcOnline ? "Using your PC's model" : "Offline — answering on-device")
+    }
 }
 
 // MARK: - Animated orb
