@@ -207,6 +207,7 @@ contextBridge.exposeInMainWorld('oai', {
   studioTemplates: ()                  => ipcRenderer.invoke('studio-templates'),
   studioRemove:    (id)                => ipcRenderer.invoke('studio-remove', { id }),
   studioFavorite:  (id, on)            => ipcRenderer.invoke('studio-favorite', { id, on }),
+  ragQuery:        (query, opts)       => ipcRenderer.invoke('rag-query', { query, opts }),
   // Desktop pet (floating overlay window)
   setPetMood:     (mood, ms) => ipcRenderer.send('pet-mood',      { mood, ms }),
   petSay:         (text, ms) => ipcRenderer.send('pet-say',       { text, ms }),

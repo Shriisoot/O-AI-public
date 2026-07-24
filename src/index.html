@@ -440,6 +440,72 @@ button, .ni, .ibtn, .sbtn, .btn, .pi, .tb-dot,
 .tr-item-del{font-size:15px;color:var(--text3);cursor:pointer;flex-shrink:0;line-height:1;opacity:.55;padding:1px 2px;}
 .tr-item-del:hover{color:#f87171;opacity:1;}
 .tr-type-badge{font-size:9px;font-weight:700;padding:1px 5px;border-radius:4px;flex-shrink:0;white-space:nowrap;}
+
+/* ── O-AI Studio (AI maker) ─────────────────────────────────────────── */
+.std-methods{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;margin:14px 0 18px;}
+.std-method{position:relative;text-align:left;padding:16px 15px 14px;background:var(--s1);border:1px solid var(--border);border-radius:12px;cursor:pointer;transition:border-color .15s,background .15s,transform .1s;font-family:inherit;}
+.std-method:hover{border-color:var(--border2);background:var(--s2);}
+.std-method:active{transform:scale(.99);}
+.std-method.act{border-color:var(--gold-border);background:var(--gold-bg);}
+.std-method-ico{width:30px;height:30px;border-radius:9px;display:flex;align-items:center;justify-content:center;background:var(--s2);border:1px solid var(--border);font-size:15px;margin-bottom:10px;}
+.std-method.act .std-method-ico{background:var(--gold-bg);border-color:var(--gold-border);}
+.std-method-name{font-size:12.5px;font-weight:600;color:var(--bright);letter-spacing:.01em;}
+.std-method-desc{font-size:10.5px;color:var(--text3);margin-top:4px;line-height:1.5;}
+.std-method-badge{position:absolute;top:12px;right:12px;font-size:8.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--gold);opacity:0;transition:opacity .15s;}
+.std-method.act .std-method-badge{opacity:1;}
+
+.std-panel{background:var(--s1);border:1px solid var(--border);border-radius:14px;padding:18px 20px;margin-bottom:14px;}
+.std-panel-lbl{font-size:9.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--text3);margin-bottom:10px;font-weight:600;}
+.std-desc-row{display:flex;gap:9px;align-items:stretch;}
+.std-desc-row textarea{flex:1;padding:13px 15px;background:var(--s2);border:1px solid var(--border);border-radius:10px;color:var(--text);font-size:13.5px;font-family:inherit;outline:none;resize:none;min-height:46px;line-height:1.5;transition:border-color .15s;}
+.std-desc-row textarea:focus{border-color:var(--border2);}
+.std-actions{display:flex;gap:8px;flex-shrink:0;}
+.std-btn{padding:0 18px;border-radius:10px;font-size:12.5px;font-weight:600;cursor:pointer;border:1px solid var(--border);background:var(--s2);color:var(--text);transition:filter .15s,background .15s;white-space:nowrap;}
+.std-btn:hover{filter:brightness(1.15);}
+.std-btn:disabled{opacity:.5;cursor:not-allowed;filter:none;}
+.std-btn-pri{background:var(--gold);border-color:var(--gold-border);color:#151002;}
+.std-status{font-size:11px;color:var(--text3);min-height:15px;margin-top:10px;display:flex;align-items:center;gap:7px;}
+.std-status.busy::before{content:'';width:9px;height:9px;border-radius:50%;border:1.5px solid var(--gold-border);border-top-color:var(--gold);animation:std-spin .7s linear infinite;flex-shrink:0;}
+@keyframes std-spin{to{transform:rotate(360deg);}}
+
+.std-drop{margin-top:12px;border:1.5px dashed var(--border2);border-radius:12px;padding:20px 16px;text-align:center;cursor:pointer;transition:border-color .15s,background .15s;}
+.std-drop:hover,.std-drop.drag{border-color:var(--gold-border);background:var(--gold-bg);}
+.std-drop-ico{font-size:20px;opacity:.6;margin-bottom:6px;}
+.std-drop-txt{font-size:12px;color:var(--text2);}
+.std-drop-sub{font-size:10.5px;color:var(--text3);margin-top:3px;}
+.std-files{display:flex;flex-wrap:wrap;gap:7px;margin-top:12px;}
+.std-file-chip{display:flex;align-items:center;gap:7px;padding:6px 8px 6px 11px;background:var(--s2);border:1px solid var(--border);border-radius:20px;font-size:11px;color:var(--text2);max-width:220px;}
+.std-file-chip b{color:var(--text);font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.std-file-chip .x{cursor:pointer;color:var(--text3);font-size:13px;line-height:1;padding:2px;flex-shrink:0;}
+.std-file-chip .x:hover{color:#f87171;}
+
+.std-bp{background:linear-gradient(180deg,var(--s1),var(--s2));border:1px solid var(--border);border-radius:14px;padding:20px 22px;}
+.std-bp-hd{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding-bottom:14px;margin-bottom:14px;border-bottom:1px solid var(--border);}
+.std-bp-name{font-family:'Cormorant Garamond',serif;font-size:19px;color:var(--bright);letter-spacing:.02em;}
+.std-bp-purpose{font-size:12px;color:var(--text2);margin-top:3px;max-width:520px;line-height:1.5;}
+.std-bp-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:14px 20px;}
+.std-bp-sec-lbl{font-size:9.5px;text-transform:uppercase;letter-spacing:.1em;color:var(--text3);display:flex;align-items:center;gap:5px;margin-bottom:4px;}
+.std-bp-sec-val{font-size:12.5px;color:var(--text);line-height:1.5;}
+.std-bp-reason{margin-top:16px;padding-top:14px;border-top:1px solid var(--border);}
+.std-bp-reason ul{margin:8px 0 0;padding-left:17px;}
+.std-bp-reason li{font-size:11.5px;color:var(--text2);margin:3px 0;line-height:1.5;}
+.std-bp-foot{margin-top:14px;padding-top:12px;border-top:1px solid var(--border);display:flex;gap:14px;font-size:10.5px;color:var(--text3);flex-wrap:wrap;}
+.std-pill{display:inline-block;font-size:9.5px;font-weight:600;padding:2px 8px;border-radius:20px;background:var(--gold-bg);color:var(--gold);border:1px solid var(--gold-border);letter-spacing:.02em;}
+.std-note{margin-top:12px;padding:10px 13px;background:var(--s2);border:1px solid var(--border);border-radius:9px;font-size:11px;color:var(--text2);line-height:1.55;}
+.std-note.warn{border-color:var(--gold-border);}
+
+.std-lib-card{padding:16px 18px;background:var(--s1);border:1px solid var(--border);border-radius:12px;transition:border-color .15s;}
+.std-lib-card:hover{border-color:var(--border2);}
+.std-lib-top{display:flex;align-items:center;gap:9px;}
+.std-lib-name{font-weight:600;font-size:13.5px;color:var(--bright);}
+.std-lib-desc{font-size:12px;color:var(--text2);margin-top:6px;line-height:1.5;}
+.std-lib-tags{font-size:10px;color:var(--text3);margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;}
+.std-lib-tag{background:var(--s2);border:1px solid var(--border);border-radius:5px;padding:2px 7px;}
+.std-tpl-card{text-align:left;padding:15px 16px;background:var(--s1);border:1px solid var(--border);border-radius:12px;cursor:pointer;width:100%;color:var(--text);transition:border-color .15s,background .15s;}
+.std-tpl-card:hover{border-color:var(--gold-border);background:var(--gold-bg);}
+.std-tpl-name{font-weight:600;font-size:13px;display:flex;align-items:center;gap:8px;}
+.std-tpl-desc{font-size:11.5px;color:var(--text2);margin-top:5px;line-height:1.5;}
+.std-empty{color:var(--text3);font-size:12px;padding:30px 0;text-align:center;}
 </style>
 </head>
 <body>
@@ -1270,23 +1336,76 @@ button, .ni, .ibtn, .sbtn, .btn, .pi, .tb-dot,
 
     <!-- O-AI STUDIO -->
     <div class="view" id="v-studio" style="padding:24px;gap:14px;">
-      <div class="sec-hd"><div class="sec-title">O-AI Studio</div><div class="sec-cnt">Describe the AI you want — the Builder plans its knowledge, memory, tools, agents, model &amp; deployment (training only if it helps), shows you a Blueprint with reasoning, then builds, validates and stores it in your AI Library.</div></div>
+      <div class="sec-hd"><div class="sec-title">O-AI Studio</div><div class="sec-cnt">Describe the AI you want, ground it on your own data, or start from a template — the Builder plans its knowledge, memory, tools, agents, model &amp; deployment, shows you a Blueprint with reasoning, then builds, validates and stores it in your AI Library.</div></div>
       <div id="std-tabs" style="display:flex;gap:2px;border-bottom:1px solid var(--border);flex-wrap:wrap;">
         <button class="th-tab act" data-stab="create">Create AI</button>
         <button class="th-tab" data-stab="library">My AI Library</button>
         <button class="th-tab" data-stab="templates">Templates</button>
       </div>
+
       <div id="std-create">
-        <div style="display:flex;gap:8px;">
-          <input id="std-desc" placeholder="e.g. an AI cybersecurity expert · an AI that builds desktop apps · an AI teacher" style="flex:1;padding:11px 13px;background:var(--s2);border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:13px;outline:none;">
-          <button id="std-plan" style="padding:11px 18px;background:var(--s2);border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:13px;cursor:pointer;">Plan</button>
-          <button id="std-build" style="padding:11px 18px;background:var(--gold);border:1px solid var(--gold-border);border-radius:8px;color:#111;font-size:13px;font-weight:600;cursor:pointer;">⚡ Build AI</button>
+        <!-- Creation method picker — each card is a real, distinct way to build an AI -->
+        <div class="std-methods" id="std-methods">
+          <button type="button" class="std-method act" data-method="describe">
+            <span class="std-method-badge">Selected</span>
+            <div class="std-method-ico">✦</div>
+            <div class="std-method-name">Describe &amp; Auto-Plan</div>
+            <div class="std-method-desc">Say what you want in plain English — the Builder plans knowledge, tools, agents &amp; model for you.</div>
+          </button>
+          <button type="button" class="std-method" data-method="dataset">
+            <span class="std-method-badge">Selected</span>
+            <div class="std-method-ico">⇪</div>
+            <div class="std-method-name">Ground on My Data</div>
+            <div class="std-method-desc">Upload your own documents or a dataset file — the AI retrieves real answers from them, not guesses.</div>
+          </button>
+          <button type="button" class="std-method" data-method="template">
+            <span class="std-method-badge">Selected</span>
+            <div class="std-method-ico">▦</div>
+            <div class="std-method-name">Start from a Template</div>
+            <div class="std-method-desc">Pick a ready-made starting point and customize the description before building.</div>
+          </button>
+          <button type="button" class="std-method" data-method="train">
+            <span class="std-method-badge">Selected</span>
+            <div class="std-method-ico">◈</div>
+            <div class="std-method-name">Full Fine-Tuning (GPU)</div>
+            <div class="std-method-desc">Train an actual custom model from scratch on rented GPU hours — the deepest, slowest method.</div>
+          </button>
         </div>
-        <div id="std-status" style="font-size:11px;color:var(--text3);min-height:14px;margin-top:8px;"></div>
-        <div id="std-blueprint" style="margin-top:10px;"></div>
+
+        <!-- Describe / build panel — shared by the describe &amp; dataset methods -->
+        <div class="std-panel" id="std-build-panel">
+          <div class="std-panel-lbl" id="std-panel-lbl">Describe the AI you want</div>
+          <div class="std-desc-row">
+            <textarea id="std-desc" rows="2" placeholder="e.g. an AI cybersecurity expert · an AI that builds desktop apps · an AI teacher for my product's docs"></textarea>
+            <div class="std-actions">
+              <button id="std-plan" class="std-btn">Plan</button>
+              <button id="std-build" class="std-btn std-btn-pri">⚡ Build AI</button>
+            </div>
+          </div>
+
+          <!-- Dataset upload — only shown for the "Ground on My Data" method -->
+          <div id="std-dataset-zone" style="display:none;">
+            <div class="std-drop" id="std-drop">
+              <div class="std-drop-ico">⇪</div>
+              <div class="std-drop-txt">Drop files here, or click to browse</div>
+              <div class="std-drop-sub">.txt · .md · .csv · .json · .jsonl — text content is indexed into this AI's own knowledge base</div>
+            </div>
+            <input type="file" id="std-file-inp" multiple accept=".txt,.md,.csv,.json,.jsonl,text/plain" style="display:none;">
+            <div class="std-files" id="std-files"></div>
+          </div>
+
+          <!-- Full fine-tuning — honest hand-off, no fake in-place training -->
+          <div id="std-train-note" class="std-note warn" style="display:none;">
+            Full fine-tuning trains a real custom model on a GPU — it genuinely can't run instantly from a button here; it needs rented GPU hours (typically hours, not seconds). Head to the <b>Train LLM</b> tab for the guided kit, or describe the AI here first — Auto-Plan will tell you honestly whether training would even help, most tasks don't need it.
+          </div>
+
+          <div class="std-status" id="std-status"></div>
+          <div id="std-blueprint" style="margin-top:12px;"></div>
+        </div>
       </div>
-      <div id="std-library" style="display:none;flex-direction:column;gap:8px;"></div>
-      <div id="std-templates" style="display:none;flex-wrap:wrap;gap:8px;"></div>
+
+      <div id="std-library" style="display:none;flex-direction:column;gap:10px;"></div>
+      <div id="std-templates" style="display:none;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px;"></div>
     </div>
 
     <!-- SELF-TEST (Admin) -->
@@ -1941,17 +2060,60 @@ async function vmScan(){
 }
 
 // ── M25: O-AI Studio panel ──────────────────────────────────────────
-let __stdReady=false, __stdTab='create', __stdBlueprint=null;
+let __stdReady=false, __stdTab='create', __stdBlueprint=null, __stdMethod='describe', __stdDatasetFiles=[];
 function stdEsc(s){return String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
+function stdBytes(n){return n<1024?n+' B':n<1048576?(n/1024).toFixed(1)+' KB':(n/1048576).toFixed(1)+' MB';}
 function studioInit(){
   var st=document.getElementById('std-status');
   if(!window.oai||!window.oai.studioBlueprint){if(st)st.textContent='O-AI Studio unavailable in this build.';return;}
   if(__stdReady){stdTab(__stdTab);return;} __stdReady=true;
   document.querySelectorAll('#std-tabs .th-tab').forEach(b=>b.addEventListener('click',()=>stdTab(b.dataset.stab)));
+  document.querySelectorAll('#std-methods .std-method').forEach(b=>b.addEventListener('click',()=>stdSelectMethod(b.dataset.method)));
   var pb=document.getElementById('std-plan'),bb=document.getElementById('std-build'),di=document.getElementById('std-desc');
   if(pb)pb.addEventListener('click',stdPlan); if(bb)bb.addEventListener('click',stdBuild);
-  if(di)di.addEventListener('keydown',e=>{if(e.key==='Enter')stdPlan();});
+  if(di)di.addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.metaKey||e.ctrlKey))stdPlan();});
+  var drop=document.getElementById('std-drop'), fi=document.getElementById('std-file-inp');
+  if(drop&&fi){
+    drop.addEventListener('click',()=>fi.click());
+    fi.addEventListener('change',()=>{stdAddFiles(fi.files);fi.value='';});
+    ['dragenter','dragover'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.add('drag');}));
+    ['dragleave','drop'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.remove('drag');}));
+    drop.addEventListener('drop',e=>{if(e.dataTransfer&&e.dataTransfer.files)stdAddFiles(e.dataTransfer.files);});
+  }
   stdTab('create');
+}
+function stdSelectMethod(method){
+  __stdMethod=method;
+  document.querySelectorAll('#std-methods .std-method').forEach(b=>b.classList.toggle('act',b.dataset.method===method));
+  var lbl=document.getElementById('std-panel-lbl'), dz=document.getElementById('std-dataset-zone'),
+      tn=document.getElementById('std-train-note'), bp=document.getElementById('std-build-panel'),
+      desc=document.getElementById('std-desc');
+  if(dz)dz.style.display=(method==='dataset')?'block':'none';
+  if(tn)tn.style.display=(method==='train')?'block':'none';
+  if(lbl)lbl.textContent=method==='dataset'?'Describe the AI, then attach your data below'
+    :method==='train'?'Describe the AI you want trained'
+    :'Describe the AI you want';
+  // "Start from a Template" is a shortcut into the existing Templates tab (a full browsing
+  // view) rather than a 4th thing to manage inline — picking a template there returns here
+  // with 'describe' active and the panel filled in, so no dangling state either way.
+  if(method==='template'){stdTab('templates');return;}
+  if(bp)bp.style.display='block';
+  if(desc)desc.focus();
+}
+function stdRenderFiles(){
+  var el=document.getElementById('std-files'); if(!el)return;
+  el.innerHTML=__stdDatasetFiles.map((f,i)=>'<div class="std-file-chip"><b title="'+stdEsc(f.name)+'">'+stdEsc(f.name)+'</b><span>'+stdBytes(f.content.length)+'</span><span class="x" data-rm="'+i+'">×</span></div>').join('');
+  el.querySelectorAll('[data-rm]').forEach(b=>b.onclick=()=>{__stdDatasetFiles.splice(+b.dataset.rm,1);stdRenderFiles();});
+}
+function stdAddFiles(fileList){
+  var st=document.getElementById('std-status');
+  Array.from(fileList||[]).slice(0,20-__stdDatasetFiles.length).forEach(file=>{
+    if(file.size>2*1024*1024){ if(st)st.textContent=file.name+' is over 2 MB — skipped.'; return; }
+    var reader=new FileReader();
+    reader.onload=()=>{ __stdDatasetFiles.push({name:file.name,content:String(reader.result||'')}); stdRenderFiles(); };
+    reader.onerror=()=>{ if(st)st.textContent='Could not read '+file.name+'.'; };
+    reader.readAsText(file);
+  });
 }
 function stdTab(tab){
   __stdTab=tab;
@@ -1959,56 +2121,85 @@ function stdTab(tab){
   var c=document.getElementById('std-create'),l=document.getElementById('std-library'),t=document.getElementById('std-templates');
   if(c)c.style.display=(tab==='create')?'block':'none';
   if(l)l.style.display=(tab==='library')?'flex':'none';
-  if(t)t.style.display=(tab==='templates')?'flex':'none';
+  if(t)t.style.display=(tab==='templates')?'grid':'none';
   if(tab==='library')stdLoadLibrary(); else if(tab==='templates')stdLoadTemplates();
+}
+function stdOpts(){
+  var o={name:__stdBlueprint&&__stdBlueprint.name};
+  if(__stdDatasetFiles.length)o.datasetFiles=__stdDatasetFiles.map(f=>({name:f.name,content:f.content}));
+  return o;
 }
 async function stdPlan(){
   var desc=(document.getElementById('std-desc').value||'').trim(); if(!desc)return;
-  var st=document.getElementById('std-status'); st.textContent='Planning your AI…';
-  try{ var r=await window.oai.studioBlueprint(desc,{});
-    if(!r||!r.ok){st.textContent='Plan failed'+(r&&r.error?': '+r.error:'');return;}
-    __stdBlueprint=r.blueprint; stdRenderBlueprint(r.blueprint); st.textContent='Blueprint ready — review it, then Build AI.';
-  }catch(e){st.textContent='Error: '+e.message;}
+  var st=document.getElementById('std-status'); st.className='std-status busy'; st.textContent='Planning your AI…';
+  try{ var r=await window.oai.studioBlueprint(desc,stdOpts());
+    if(!r||!r.ok){st.className='std-status';st.textContent='Plan failed'+(r&&r.error?': '+r.error:'');return;}
+    __stdBlueprint=r.blueprint; stdRenderBlueprint(r.blueprint);
+    st.className='std-status'; st.textContent='Blueprint ready — review it below, then Build AI.';
+  }catch(e){st.className='std-status';st.textContent='Error: '+e.message;}
 }
 function stdRenderBlueprint(bp){
   var el=document.getElementById('std-blueprint'); if(!el)return;
-  var sec=(t,v)=>'<div style="margin-bottom:8px;"><div style="font-size:10px;color:var(--text3);text-transform:uppercase;letter-spacing:.5px;">'+t+'</div><div style="font-size:12px;color:var(--text);">'+v+'</div></div>';
+  var sec=(ico,t,v)=>'<div><div class="std-bp-sec-lbl"><span>'+ico+'</span>'+t+'</div><div class="std-bp-sec-val">'+v+'</div></div>';
   var caps=(bp.capabilities||[]).map(stdEsc).join(', ')||'—';
   var tools=(bp.tools||[]).map(x=>stdEsc(x.name||x)).join(', ')||'—';
   var agents=(bp.agents||[]).map(a=>stdEsc(a.role||a.name)).join(', ')||'—';
-  var reasoning=(bp.reasoning||[]).map(x=>'<li style="margin:2px 0;">'+stdEsc(x)+'</li>').join('');
-  el.innerHTML='<div style="background:var(--s1);border:1px solid var(--border);border-radius:12px;padding:16px;">'
-    +'<div style="font-size:15px;font-weight:700;">'+stdEsc(bp.name)+'</div><div style="font-size:12px;color:var(--text2);margin-bottom:12px;">'+stdEsc(bp.purpose)+'</div>'
-    +'<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">'
-    +sec('Capabilities',caps)+sec('Knowledge',stdEsc((bp.knowledge&&bp.knowledge.strategy)||'—'))
-    +sec('Memory',stdEsc((bp.memory&&bp.memory.type)||'—'))+sec('Model',stdEsc((bp.model&&bp.model.baseModel)||'—')+' · '+stdEsc((bp.model&&bp.model.provider)||''))
-    +sec('Tools',tools)+sec('Agents',agents)
-    +sec('Deployment',stdEsc((bp.deployment&&bp.deployment.target)||'—'))+sec('Training',stdEsc((bp.training&&bp.training.strategy)||'no-training'))
-    +'</div><div style="margin-top:12px;"><div style="font-size:10px;color:var(--text3);text-transform:uppercase;">Why these choices</div><ul style="font-size:11px;color:var(--text2);margin:6px 0 0;padding-left:18px;">'+reasoning+'</ul></div>'
-    +(bp.estimatedCost?'<div style="font-size:10px;color:var(--text3);margin-top:10px;">Est. cost: '+(bp.estimatedCost.monthlyUsd?('$'+bp.estimatedCost.monthlyUsd+'/mo'):'free (local)')+' · Est. build: '+((bp.estimatedTime&&bp.estimatedTime.human)||'—')+'</div>':'')+'</div>';
+  var reasoning=(bp.reasoning||[]).map(x=>'<li>'+stdEsc(x)+'</li>').join('');
+  var trainReq=bp.training&&bp.training.required;
+  el.innerHTML='<div class="std-bp">'
+    +'<div class="std-bp-hd"><div><div class="std-bp-name">'+stdEsc(bp.name)+'</div><div class="std-bp-purpose">'+stdEsc(bp.purpose)+'</div></div>'
+    +(trainReq?'<span class="std-pill">Recommends training</span>':'<span class="std-pill">Ready to build</span>')+'</div>'
+    +'<div class="std-bp-grid">'
+    +sec('◆','Capabilities',caps)+sec('◈','Knowledge',stdEsc((bp.knowledge&&bp.knowledge.strategy)||'—'))
+    +sec('◇','Memory',stdEsc((bp.memory&&bp.memory.type)||'—'))+sec('▣','Model',stdEsc((bp.model&&bp.model.baseModel)||'—')+(bp.model&&bp.model.provider?' · '+stdEsc(bp.model.provider):''))
+    +sec('⚙','Tools',tools)+sec('◎','Agents',agents)
+    +sec('▤','Deployment',stdEsc((bp.deployment&&bp.deployment.target)||'—'))+sec('◭','Training',stdEsc((bp.training&&bp.training.strategy)||'no-training needed'))
+    +'</div>'
+    +(reasoning?'<div class="std-bp-reason"><div class="std-bp-sec-lbl">Why these choices</div><ul>'+reasoning+'</ul></div>':'')
+    +(__stdDatasetFiles.length?'<div class="std-note">'+__stdDatasetFiles.length+' of your file(s) will be indexed into this AI\'s own knowledge base when you build it.</div>':'')
+    +(trainReq?'<div class="std-note warn">This blueprint recommends fine-tuning for best quality. Building now stores the AI using the strategy above (RAG/prompt-grounded) — for a fully custom trained model, use the <b>Train LLM</b> tab afterward.</div>':'')
+    +'<div class="std-bp-foot">'+(bp.estimatedCost?'<span>Est. cost: '+(bp.estimatedCost.monthlyUsd?('$'+bp.estimatedCost.monthlyUsd+'/mo'):'free (local)')+'</span>':'')
+    +(bp.estimatedTime&&bp.estimatedTime.human?'<span>Est. build: '+stdEsc(bp.estimatedTime.human)+'</span>':'')+'</div>'
+    +'</div>';
 }
 async function stdBuild(){
   var desc=(document.getElementById('std-desc').value||'').trim(); if(!desc)return;
   var st=document.getElementById('std-status'), bb=document.getElementById('std-build');
-  bb.disabled=true; st.textContent='Building your AI — planning, validating, packaging…';
-  try{ var r=await window.oai.studioCreate(desc,{name:__stdBlueprint&&__stdBlueprint.name});
-    if(!r||!r.ok){st.textContent='Build failed'+(r&&r.error?': '+r.error:'');bb.disabled=false;return;}
-    st.innerHTML='✓ Built <b>'+stdEsc((r.ai&&r.ai.name)||'AI')+'</b> — certification <b>'+stdEsc(r.certification||'?')+'</b> · quality '+((r.validation&&r.validation.quality&&r.validation.quality.overall)||'?')+'. Saved to your AI Library.';
+  bb.disabled=true; st.className='std-status busy'; st.textContent='Building your AI — planning, validating, packaging…';
+  try{ var r=await window.oai.studioCreate(desc,stdOpts());
+    if(!r||!r.ok){st.className='std-status';st.textContent='Build failed'+(r&&r.error?': '+r.error:'');bb.disabled=false;return;}
+    var ds=r.datasetIndexed;
+    var dsMsg=ds&&ds.indexed?(' · indexed '+ds.indexed+' of your file(s) ('+ds.chunks+' chunks)'):'';
+    st.className='std-status';
+    st.innerHTML='✓ Built <b>'+stdEsc((r.ai&&r.ai.name)||'AI')+'</b> — certification <b>'+stdEsc(r.certification||'?')+'</b> · quality '+((r.validation&&r.validation.quality&&r.validation.quality.overall)||'?')+dsMsg+'. Saved to your AI Library and ready to chat with.';
+    // Make it immediately usable: sync into Modules so it's selectable as the active AI in Chat.
+    // ragOwner scopes retrieval (sendMsg) to ONLY this AI's own uploaded documents.
+    try{
+      DATA.modules=DATA.modules||[];
+      var already=DATA.modules.find(m=>m.studioAiId===r.aiId);
+      var modEntry={id:already?already.id:uid(),name:(r.ai&&r.ai.name)||desc.slice(0,40),desc:(r.ai&&r.ai.description)||desc,
+        tags:['O-AI Studio'],prompt:(r.ai&&r.ai.systemPrompt)||('You are '+((r.ai&&r.ai.name)||'a custom AI')+'. '+desc),
+        basePrompt:(r.ai&&r.ai.systemPrompt)||desc,learnedFacts:already?already.learnedFacts:[],
+        studioAiId:r.aiId,ragOwner:(ds&&ds.indexed)?r.aiId:null};
+      if(already)Object.assign(already,modEntry); else DATA.modules.push(modEntry);
+      if(OAI)await OAI.writeStore(DATA);
+    }catch(_){}
+    __stdDatasetFiles=[]; stdRenderFiles();
     bb.disabled=false;
-  }catch(e){st.textContent='Build error: '+e.message;bb.disabled=false;}
+  }catch(e){st.className='std-status';st.textContent='Build error: '+e.message;bb.disabled=false;}
 }
 async function stdLoadLibrary(){
-  var el=document.getElementById('std-library'); if(!el)return; el.innerHTML='<div style="color:var(--text3);font-size:12px;">Loading…</div>';
+  var el=document.getElementById('std-library'); if(!el)return; el.innerHTML='<div class="std-empty">Loading…</div>';
   try{ var r=await window.oai.studioList({}); var ais=(r&&r.ais)||[];
-    el.innerHTML=ais.length?ais.map(a=>'<div style="padding:12px 14px;background:var(--s1);border:1px solid var(--border);border-radius:10px;"><div style="display:flex;align-items:center;gap:8px;"><div style="font-weight:600;font-size:13px;">'+stdEsc(a.name)+'</div><span style="font-size:9px;padding:2px 7px;border-radius:20px;background:var(--gold-bg);color:var(--gold);border:1px solid var(--gold-border);">'+stdEsc(a.certification||'?')+'</span><span style="font-size:10px;color:var(--text3);">v'+stdEsc(a.version)+' · quality '+(a.qualityScore||'?')+'</span><button data-del="'+stdEsc(a.id)+'" class="th-btn danger" style="margin-left:auto;">Delete</button></div><div style="font-size:12px;color:var(--text2);margin-top:4px;">'+stdEsc(a.description||'')+'</div><div style="font-size:10px;color:var(--text3);margin-top:4px;">'+(a.capabilities||[]).slice(0,6).map(stdEsc).join(' · ')+'</div></div>').join(''):'<div style="color:var(--text3);font-size:12px;">No AIs yet — create one in the Create AI tab.</div>';
+    el.innerHTML=ais.length?ais.map(a=>'<div class="std-lib-card"><div class="std-lib-top"><div class="std-lib-name">'+stdEsc(a.name)+'</div><span class="std-pill">'+stdEsc(a.certification||'?')+'</span><span style="font-size:10px;color:var(--text3);">v'+stdEsc(a.version)+' · quality '+(a.qualityScore||'?')+'</span><button data-del="'+stdEsc(a.id)+'" class="th-btn danger" style="margin-left:auto;">Delete</button></div><div class="std-lib-desc">'+stdEsc(a.description||'')+'</div><div class="std-lib-tags">'+(a.capabilities||[]).slice(0,6).map(c=>'<span class="std-lib-tag">'+stdEsc(c)+'</span>').join('')+'</div></div>').join(''):'<div class="std-empty">No AIs yet — create one in the Create AI tab.</div>';
     el.querySelectorAll('button[data-del]').forEach(b=>b.onclick=async()=>{await window.oai.studioRemove(b.dataset.del);stdLoadLibrary();});
   }catch(e){el.innerHTML='<div style="color:var(--red-c);font-size:12px;">Error: '+stdEsc(e.message)+'</div>';}
 }
 async function stdLoadTemplates(){
-  var el=document.getElementById('std-templates'); if(!el)return;
+  var el=document.getElementById('std-templates'); if(!el)return; el.innerHTML='<div class="std-empty">Loading…</div>';
   try{ var r=await window.oai.studioTemplates(); var ts=(r&&r.templates)||[];
-    el.innerHTML=ts.map(t=>'<button data-tpl="'+stdEsc(t.description)+'" style="text-align:left;padding:12px 14px;background:var(--s1);border:1px solid var(--border);border-radius:10px;cursor:pointer;width:230px;color:var(--text);"><div style="font-weight:600;font-size:13px;">'+stdEsc(t.name)+'</div><div style="font-size:11px;color:var(--text2);margin-top:4px;">'+stdEsc(t.description)+'</div></button>').join('');
-    el.querySelectorAll('button[data-tpl]').forEach(b=>b.onclick=()=>{document.getElementById('std-desc').value=b.dataset.tpl;stdTab('create');stdPlan();});
+    el.innerHTML=ts.length?ts.map(t=>'<button data-tpl="'+stdEsc(t.description)+'" class="std-tpl-card"><div class="std-tpl-name"><span>▦</span>'+stdEsc(t.name)+'</div><div class="std-tpl-desc">'+stdEsc(t.description)+'</div></button>').join(''):'<div class="std-empty">No templates available.</div>';
+    el.querySelectorAll('button[data-tpl]').forEach(b=>b.onclick=()=>{document.getElementById('std-desc').value=b.dataset.tpl;stdSelectMethod('describe');stdTab('create');stdPlan();});
   }catch(e){el.innerHTML='<div style="color:var(--red-c);">'+stdEsc(e.message)+'</div>';}
 }
 
@@ -2802,6 +2993,14 @@ Never write a long wall for a "short" request, and never write two lines for a "
          + ' open apps and websites, search the web, read/write files in your workspace, and control the desktop.'
          + ' Never tell the user you are "just a chatbot" or that you cannot access their computer or phone —'
          + ' you can. Only decline for real safety reasons (passwords, payments, destructive actions).';
+    // A Studio-built AI created via "Ground on My Data" retrieves from ITS OWN uploaded
+    // documents (owner-scoped, so a different custom AI's files never leak in here).
+    if (mod && mod.ragOwner && OAI && OAI.ragQuery) {
+      try {
+        var _ragR = await OAI.ragQuery(txt, { owner: mod.ragOwner, topK: 5 });
+        if (_ragR && _ragR.ok && _ragR.context) sys += '\n\n' + _ragR.context;
+      } catch(_) {}
+    }
     // Inject persisted memory (agentNotes) — relevance-ranked to THIS message so the
     // model recalls the right facts, not just the newest ones.
     var _chatNotes=(DATA.agentNotes||[]);
@@ -8040,7 +8239,7 @@ function main(){
       var out=(r.content||'').trim();
       _ocHist.push({role:'user',content:pr}); _ocHist.push({role:'assistant',content:out.slice(0,4000)});
       _ocAdd('ai', _ocMd(out));
-      st('Done'+(r.via&&r.via!=='local'?(' · '+r.via):''));
+      st('Done'+(r.via==='remote'?' · remote':''));
 
       // Edit mode: try to auto-apply SEARCH/REPLACE blocks to the open file.
       if(mode==='edit' && cur && window.OAIDiff){
