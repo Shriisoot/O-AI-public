@@ -53,17 +53,21 @@ class Budget:
 # ══════════════════════════════════════════════════════════════════════════════
 # Model helpers
 # ══════════════════════════════════════════════════════════════════════════════
-def load_4bit(model_id, max_gpu_gib=None):
+def load_4bit(model_id, max_gpu_gib=None, for_generation=True):
     """4-bit load. max_gpu_gib caps GPU memory and asks accelerate to spill overflow layers
     to CPU. HONEST CAVEAT: bitsandbytes 0.43.3's 4-bit (nf4) kernels are CUDA-only — there is
     no supported CPU execution path for a quantized layer. Setting this flag bypasses the
     library's own safety check (which would otherwise refuse), so it MAY load, MAY crash on
     the first forward pass, or MAY run but silently corrupt output on the offloaded layers.
-    It is a genuine long-shot, not a reliable-but-slow path. None = all on GPU (safe)."""
+    It is a genuine long-shot, not a reliable-but-slow path. None = all on GPU (safe).
+    for_generation=True left-pads the tokenizer, REQUIRED for correct batched decoder-only
+    generation (see chat_generate_batch). The model being TRAINED must load with
+    for_generation=False — the trainer's collator expects standard right-padding."""
     torch = _lazy_torch()
     from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
     tok = AutoTokenizer.from_pretrained(model_id, trust_remote_code=True)
     if tok.pad_token is None: tok.pad_token = tok.eos_token
+    if for_generation: tok.padding_side = "left"
     bnb = BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type="nf4",
                              bnb_4bit_compute_dtype=torch.bfloat16, bnb_4bit_use_double_quant=True,
                              llm_int8_enable_fp32_cpu_offload=bool(max_gpu_gib))
@@ -85,10 +89,32 @@ def chat_generate(model, tok, messages, max_new=512, temperature=0.7):
     text = tok.decode(out[0][inputs["input_ids"].shape[1]:], skip_special_tokens=True)
     return text.strip()
 
-def free(*objs):
-    for o in objs:
-        try: del o
-        except Exception: pass
+def chat_generate_batch(model, tok, list_of_messages, max_new=512, temperature=0.7):
+    """TRUE batched generation: N independent conversations in ONE forward pass. This is the
+    single biggest synthesis/critic/eval speed lever — single-sequence generation on a fixed
+    GPU is heavily memory-bandwidth-bound (most of the cost is streaming the model's weights
+    through, not the compute), so batching amortizes that fixed cost across many sequences at
+    once instead of paying it per-example. Requires a LEFT-padded tokenizer (load_4bit(...,
+    for_generation=True)) so every sequence's real content ends at the same final position —
+    that's what makes `row[gen_len:]` a correct slice for every row in the batch below."""
+    torch = _lazy_torch()
+    prompts = [tok.apply_chat_template(m, tokenize=False, add_generation_prompt=True) for m in list_of_messages]
+    enc = tok(prompts, return_tensors="pt", padding=True, truncation=True, max_length=4096).to(model.device)
+    with torch.no_grad():
+        out = model.generate(**enc, max_new_tokens=max_new, do_sample=temperature > 0,
+                             temperature=max(0.01, temperature), top_p=0.9,
+                             pad_token_id=tok.pad_token_id)
+    gen_len = enc["input_ids"].shape[1]   # identical for every row — left-padding aligns all prompts here
+    return [tok.decode(row[gen_len:], skip_special_tokens=True).strip() for row in out]
+
+def _reclaim_gpu():
+    """Call AFTER `del`-ing your own last reference(s) to a GPU-resident model, in the SAME
+    scope as the del (e.g. `del model, tok; _reclaim_gpu()`) — gc.collect() only reclaims
+    objects that are ALREADY unreachable, and HF/accelerate/bitsandbytes models commonly hold
+    internal reference cycles (device-map dispatch hooks, quant-state objects) that plain
+    refcounting doesn't break on its own. A helper function CANNOT do the `del` for you — its
+    own local `del` only removes ITS reference, not the caller's — so callers must del their
+    own names themselves, then call this."""
     gc.collect()
     try:
         torch = _lazy_torch(); torch.cuda.empty_cache()
@@ -231,7 +257,7 @@ def synthesize(task, n, out_path, teacher_id, budget, do_research=True, seed_pat
     if ground: log(f"synthesize: grounded on ~{len(ground)} chars of web research")
     else: log("synthesize: no web grounding (offline or disabled) — using the teacher's own knowledge")
 
-    model, tok = load_4bit(teacher_id)
+    model, tok = load_4bit(teacher_id)   # for_generation=True (default) — left-padded, batch-ready
     # ── Dimension-based tuple generation (diverse, failure-covering — not happy-path) ──
     dims = _derive_dimensions(model, tok, task)
     import itertools
@@ -243,29 +269,72 @@ def synthesize(task, n, out_path, teacher_id, budget, do_research=True, seed_pat
     sys_msg = ("You are a meticulous dataset creator. For a GIVEN case you write ONE realistic, "
                "factually-correct instruction/response training example. Output ONLY a JSON array "
                'of objects like {"instruction":"...","response":"..."} — no prose, no fences.')
-    seen, rows, i = set(), [], 0
-    for combo in tuples:
-        if len(rows) >= n or not budget.ok(reserve_min=90): break
-        i += 1
-        spec = "; ".join(f"{d['name']}={v}" for d, v in zip(dims, combo))
-        # Step 2 (separate prompt from dimension choice) → avoids repetitive phrasing.
-        user = (f"TASK the trained AI must do:\n{task}\n\n"
-                + (f"Reference material (ground in this, stay factual):\n{ground[:2500]}\n\n" if ground else "")
-                + f"Write {per_tuple} DIFFERENT examples for exactly this case:\n{spec}\n"
-                  f"Each 'response' must be genuinely correct and complete. Return ONLY the JSON array.")
-        raw = chat_generate(model, tok, [{"role": "system", "content": sys_msg}, {"role": "user", "content": user}],
-                            max_new=1200, temperature=0.85)
-        for q, a in _parse_pairs(raw):
-            key = q.lower()[:120]
-            if key in seen or len(q) < 6 or len(a) < 4: continue
-            seen.add(key); rows.append({"instruction": q, "response": a})
-        if i % 10 == 0: log(f"synthesize: {len(rows)}/{n} generated across {i} cases…  (time left {int(budget.left()//60)} min)")
+
+    # CRASH-RESUME (fine-grained): every generated row is appended to a raw checkpoint file the
+    # instant it's parsed. Synthesis is the single longest phase (up to now, ANY interruption —
+    # an accidental notebook bump, a transient CUDA error, a killed kernel — lost everything
+    # generated so far, since nothing was written to disk until the ENTIRE phase finished. Delete
+    # BOTH this file and the final dataset.jsonl to force a truly fresh run.
+    raw_path = out_path.replace(".jsonl", "") + ".raw.jsonl"
+    seen, rows = set(), []
+    if os.path.exists(raw_path):
+        try:
+            with open(raw_path, encoding="utf-8") as f:
+                for line in f:
+                    line = line.strip()
+                    if not line: continue
+                    try:
+                        x = json.loads(line)
+                        q, resp = x.get("instruction"), x.get("response")
+                        if q and resp:
+                            key = q.lower()[:120]
+                            if key not in seen: seen.add(key); rows.append({"instruction": q, "response": resp})
+                    except Exception: continue
+        except UnicodeDecodeError:
+            # A hard kill can truncate a write mid multi-byte UTF-8 character (rows are written
+            # ensure_ascii=False, so any em-dash/curly-quote/non-English text is raw UTF-8 bytes).
+            # Without this guard that single torn byte at EOF would crash the WHOLE resume —
+            # losing every cleanly-written row before it, not just the last one.
+            log(f"synthesize: {raw_path} has a corrupted trailing byte sequence (mid-write crash) "
+                f"— kept the {len(rows)} cleanly-decoded rows before it, discarded the torn tail.")
+        if rows: log(f"synthesize: resumed {len(rows)} rows from a previous interrupted run ({raw_path})")
+    _ensure_trailing_newline(raw_path)   # a torn last line must not get glued to the next append
+    raw_f = open(raw_path, "a", encoding="utf-8")
+
+    GEN_BATCH = max(1, int(os.environ.get("OAI_GEN_BATCH", "4")))  # sequences generated in parallel per call
+    log(f"synthesize: batched generation, {GEN_BATCH} cases/call (tune with OAI_GEN_BATCH= if VRAM-tight)")
+    i = 0
+    bidx = 0
+    while len(rows) < n and budget.ok(reserve_min=90):
+        chunk = tuples[bidx * GEN_BATCH:(bidx + 1) * GEN_BATCH]
+        if not chunk: break   # exhausted the pre-built combo supply (shouldn't normally happen)
+        bidx += 1
+        msgs_batch = []
+        for combo in chunk:
+            spec = "; ".join(f"{d['name']}={v}" for d, v in zip(dims, combo))
+            # Step 2 (separate prompt from dimension choice) → avoids repetitive phrasing.
+            user = (f"TASK the trained AI must do:\n{task}\n\n"
+                    + (f"Reference material (ground in this, stay factual):\n{ground[:2500]}\n\n" if ground else "")
+                    + f"Write {per_tuple} DIFFERENT examples for exactly this case:\n{spec}\n"
+                      f"Each 'response' must be genuinely correct and complete. Return ONLY the JSON array.")
+            msgs_batch.append([{"role": "system", "content": sys_msg}, {"role": "user", "content": user}])
+        raws = chat_generate_batch(model, tok, msgs_batch, max_new=1200, temperature=0.85)
+        for raw in raws:
+            for q, resp in _parse_pairs(raw):
+                key = q.lower()[:120]
+                if key in seen or len(q) < 6 or len(resp) < 4: continue
+                seen.add(key); rows.append({"instruction": q, "response": resp})
+                raw_f.write(json.dumps({"instruction": q, "response": resp}, ensure_ascii=False) + "\n")
+        raw_f.flush(); os.fsync(raw_f.fileno())          # crash-safe: on disk before the next batch starts
+        i += len(chunk)
+        if bidx % 3 == 0: log(f"synthesize: {len(rows)}/{n} generated across {i} cases…  (time left {int(budget.left()//60)} min)")
+    raw_f.close()
 
     before = len(rows)
     rows = _dedup_semantic(rows)
     log(f"synthesize: generated {before} raw over {i} cases → {len(rows)} after near-duplicate removal; running the CRITIC (binary Pass/Fail) filter…")
-    kept = _critic_filter(model, tok, task, rows, budget)
-    free(model, tok)
+    kept = _critic_filter(model, tok, task, rows, budget, out_path=out_path)
+    del model, tok; _reclaim_gpu()
 
     random.shuffle(kept)
     n_test = max(10, int(len(kept) * 0.1))
@@ -279,21 +348,28 @@ def synthesize(task, n, out_path, teacher_id, budget, do_research=True, seed_pat
     log(f"synthesize: kept {len(kept)} task examples + {len(seed_rows)} seed → {len(train)} train / {len(test)} test written to {out_path}")
     return out_path
 
-def _judge_binary(model, tok, instruction, output, criterion, reference=None):
-    """LLM-as-Judge, done right (Hamel Husain's write-judge-prompt method): a BINARY
-    Pass/Fail verdict with a critique written FIRST, not a noisy 1-5 Likert score.
-    Returns True (Pass) / False (Fail)."""
-    ref = (f"\nReference answer (ground truth for correctness):\n{reference}\n" if reference else "")
-    raw = chat_generate(model, tok, [
-        {"role": "system", "content":
-            "You are a strict evaluator checking ONE criterion. First write a 1-2 sentence critique "
-            "citing concrete evidence, THEN give a binary verdict. Output ONLY JSON: "
-            '{"critique":"...","result":"Pass"} or {"critique":"...","result":"Fail"}. No Likert scores.'},
-        {"role": "user", "content": f"Criterion: {criterion}\n\nInstruction:\n{instruction}\n\nAnswer being judged:\n{output}\n{ref}\nReturn ONLY the JSON."}
-    ], max_new=220, temperature=0.0)
-    m = re.search(r'"result"\s*:\s*"?\s*(pass|fail)', raw, re.I)
-    if m: return m.group(1).lower() == "pass"
-    return bool(re.search(r"\bpass\b", raw, re.I)) and not re.search(r"\bfail\b", raw, re.I)  # lenient fallback
+def _judge_binary_batch(model, tok, items, criterion):
+    """LLM-as-Judge, done right (Hamel Husain's write-judge-prompt method): a BINARY Pass/Fail
+    verdict with a critique written FIRST, not a noisy 1-5 Likert score — batched (see
+    chat_generate_batch) since the critic/eval phases judge hundreds-to-thousands of examples.
+    items: list of (instruction, output, reference_or_None). Returns list[bool], same order."""
+    msgs_batch = []
+    for instruction, output, reference in items:
+        ref = (f"\nReference answer (ground truth for correctness):\n{reference}\n" if reference else "")
+        msgs_batch.append([
+            {"role": "system", "content":
+                "You are a strict evaluator checking ONE criterion. First write a 1-2 sentence critique "
+                "citing concrete evidence, THEN give a binary verdict. Output ONLY JSON: "
+                '{"critique":"...","result":"Pass"} or {"critique":"...","result":"Fail"}. No Likert scores.'},
+            {"role": "user", "content": f"Criterion: {criterion}\n\nInstruction:\n{instruction}\n\nAnswer being judged:\n{output}\n{ref}\nReturn ONLY the JSON."}
+        ])
+    raws = chat_generate_batch(model, tok, msgs_batch, max_new=220, temperature=0.0)
+    out = []
+    for raw in raws:
+        m = re.search(r'"result"\s*:\s*"?\s*(pass|fail)', raw, re.I)
+        if m: out.append(m.group(1).lower() == "pass")
+        else: out.append(bool(re.search(r"\bpass\b", raw, re.I)) and not re.search(r"\bfail\b", raw, re.I))  # lenient fallback
+    return out
 
 def _near_dup(a, b):
     """Cheap near-duplicate check: 3-gram Jaccard over words. No deps."""
@@ -313,14 +389,53 @@ def _dedup_semantic(rows):
         buckets.setdefault(b, []).append(r); kept.append(r)
     return kept
 
-def _critic_filter(model, tok, task, rows, budget):
+def _critic_filter(model, tok, task, rows, budget, out_path=None):
     criterion = f"The response is factually CORRECT, complete, and genuinely useful for this task: {task}"
-    kept = []
-    for i, r in enumerate(rows):
+    # CRASH-RESUME: already-judged Pass rows are checkpointed to disk as they're kept, so an
+    # interruption mid-critic (thousands of judge calls) doesn't force re-judging from scratch.
+    kept_path = (out_path.replace(".jsonl", "") + ".critic.partial.jsonl") if out_path else None
+    kept, resumed_keys = [], set()
+    if kept_path and os.path.exists(kept_path):
+        try:
+            with open(kept_path, encoding="utf-8") as f:
+                for line in f:
+                    line = line.strip()
+                    if not line: continue
+                    try:
+                        x = json.loads(line)
+                        if x.get("instruction") and x.get("response"):
+                            kept.append(x); resumed_keys.add(x["instruction"].lower()[:120])
+                    except Exception: continue
+        except UnicodeDecodeError:
+            # Same mid-write-crash guard as synthesize()'s raw.jsonl loader — a torn multi-byte
+            # UTF-8 tail must not crash the whole resume and lose every already-judged row.
+            log(f"critic: {kept_path} has a corrupted trailing byte sequence (mid-write crash) "
+                f"— kept the {len(kept)} cleanly-decoded rows before it, discarded the torn tail.")
+        if kept: log(f"critic: resumed {len(kept)} already-judged Pass rows from a previous run")
+    if kept_path: _ensure_trailing_newline(kept_path)   # a torn last line must not get glued to the next append
+    kept_f = open(kept_path, "a", encoding="utf-8") if kept_path else None
+    todo = [r for r in rows if r["instruction"].lower()[:120] not in resumed_keys]
+
+    CRIT_BATCH = max(1, int(os.environ.get("OAI_CRIT_BATCH", "8")))
+    judged = len(resumed_keys)
+    for bstart in range(0, len(todo), CRIT_BATCH):
         if not budget.ok(reserve_min=75):  # never let the critic eat the training budget
-            kept.extend(rows[i:]); log("critic: low on time — keeping the rest unfiltered"); break
-        if _judge_binary(model, tok, r["instruction"], r["response"], criterion): kept.append(r)
-        if (i + 1) % 25 == 0: log(f"critic: judged {i+1}/{len(rows)}, kept {len(kept)} (Pass)")
+            remaining = todo[bstart:]
+            kept.extend(remaining)
+            if kept_f:
+                for r in remaining: kept_f.write(json.dumps(r, ensure_ascii=False) + "\n")
+            log("critic: low on time — keeping the rest unfiltered")
+            break
+        chunk = todo[bstart:bstart + CRIT_BATCH]
+        verdicts = _judge_binary_batch(model, tok, [(r["instruction"], r["response"], None) for r in chunk], criterion)
+        for r, ok in zip(chunk, verdicts):
+            if ok:
+                kept.append(r)
+                if kept_f: kept_f.write(json.dumps(r, ensure_ascii=False) + "\n")
+        if kept_f: kept_f.flush(); os.fsync(kept_f.fileno())
+        judged += len(chunk)
+        if (bstart // CRIT_BATCH + 1) % 5 == 0: log(f"critic: judged {judged}/{len(rows)}, kept {len(kept)} (Pass)")
+    if kept_f: kept_f.close()
     return kept
 
 def _to_messages(r):
@@ -343,6 +458,22 @@ def _count_lines(path):
             return sum(1 for ln in f if ln.strip())
     except Exception:
         return 0
+
+def _ensure_trailing_newline(path):
+    """Self-heal a checkpoint file left with a torn last line (no trailing \\n) by a hard kill
+    mid write()/fsync() — without this, the next append-mode write glues directly onto that
+    garbage with no separator, corrupting BOTH the old torn line and the new one into one
+    unparseable line (which would then also crash a later resume's json.loads, or worse, break
+    the new UnicodeDecodeError guard's assumption that corruption only ever sits at the tail)."""
+    try:
+        if not os.path.exists(path) or os.path.getsize(path) == 0:
+            return
+        with open(path, "rb+") as fb:
+            fb.seek(-1, os.SEEK_END)
+            if fb.read(1) != b"\n":
+                fb.write(b"\n")
+    except Exception:
+        pass  # best-effort; worst case we're back to today's (already-guarded) behavior
 
 def _human_size(path):
     try: return f"{os.path.getsize(path)/1e9:.2f} GB"
@@ -396,7 +527,9 @@ def train(data_path, base_id, out_dir, epochs, lr, maxlen, budget, batch=2, gpu_
     os.makedirs(out_dir, exist_ok=True)
 
     if gpu_mem_gib: log(f"train: CPU-offload mode (cap {gpu_mem_gib} GiB VRAM) — lets a big model fit, but SLOWER")
-    model, tok = load_4bit(base_id, max_gpu_gib=gpu_mem_gib)
+    # for_generation=False: the trainer's completion-only-loss collator expects standard
+    # right-padding — do NOT left-pad the model actually being trained.
+    model, tok = load_4bit(base_id, max_gpu_gib=gpu_mem_gib, for_generation=False)
     model = prepare_model_for_kbit_training(model)
     model.config.use_cache = False
     # stronger LoRA: rank 32 + rsLoRA (more stable at higher rank) — more capacity to learn
@@ -472,7 +605,7 @@ def train(data_path, base_id, out_dir, epochs, lr, maxlen, budget, batch=2, gpu_
         log(f"train: interrupted ({e}) — exporting the last checkpoint anyway")
     trainer.model.save_pretrained(adapter_dir); tok.save_pretrained(adapter_dir)
     log(f"train: adapter saved → {adapter_dir}")
-    free(model, trainer)
+    del model, trainer; _reclaim_gpu()
 
     # merge to fp16 on CPU (safe on limited VRAM) so it converts to GGUF cleanly
     log("train: merging adapter into fp16 weights…")
@@ -482,7 +615,7 @@ def train(data_path, base_id, out_dir, epochs, lr, maxlen, budget, batch=2, gpu_
     merged = PeftModel.from_pretrained(base, adapter_dir).merge_and_unload()
     merged_dir = os.path.join(out_dir, "merged")
     merged.save_pretrained(merged_dir, safe_serialization=True); tok.save_pretrained(merged_dir)
-    free(base, merged)
+    del base, merged; _reclaim_gpu()
     log(f"train: ✅ merged model → {merged_dir}")
     return merged_dir
 
@@ -493,32 +626,39 @@ def evaluate(model_dir, test_path, teacher_id, budget, base_id=None, limit=25):
     if not os.path.exists(test_path):
         log(f"evaluate: no test file at {test_path} — skipping"); return None
     tests = [json.loads(l) for l in open(test_path, encoding="utf-8")][:limit]
+    EVAL_BATCH = max(1, int(os.environ.get("OAI_EVAL_BATCH", "8")))
     def run(mid):
-        m, tk = load_4bit(mid); out = []
-        for t in tests:
-            msgs = [x for x in t["messages"] if x["role"] != "assistant"]
-            out.append((t["messages"][-1]["content"], msgs[-1]["content"], chat_generate(m, tk, msgs, max_new=400, temperature=0.2)))
-        free(m, tk); return out
+        m, tk = load_4bit(mid); out = []   # for_generation=True (default) — batch-ready
+        for bstart in range(0, len(tests), EVAL_BATCH):
+            chunk = tests[bstart:bstart + EVAL_BATCH]
+            msgs_batch, metas = [], []
+            for t in chunk:
+                msgs = [x for x in t["messages"] if x["role"] != "assistant"]
+                msgs_batch.append(msgs); metas.append((t["messages"][-1]["content"], msgs[-1]["content"]))
+            preds = chat_generate_batch(m, tk, msgs_batch, max_new=400, temperature=0.2)
+            for (gold, instr), pred in zip(metas, preds): out.append((gold, instr, pred))
+        del m, tk; _reclaim_gpu(); return out
     log("evaluate: generating answers from the FINE-TUNED model…")
     ft = run(model_dir)
     base = None
     if base_id and budget.ok(reserve_min=35):
         log("evaluate: generating answers from the BASE model (to measure the lift)…")
         base = run(base_id)
-    # binary Pass/Fail judge (Hamel method) with the teacher
+    # binary Pass/Fail judge (Hamel method) with the teacher, batched
     jm, jt = load_4bit(teacher_id)
     crit = "The answer correctly, completely and helpfully addresses the instruction"
     def rate(preds):
         p = n = 0
-        for gold, instr, pred in preds:
+        for bstart in range(0, len(preds), EVAL_BATCH):
             if not budget.ok(reserve_min=15): break
-            n += 1
-            if _judge_binary(jm, jt, instr, pred, crit, reference=gold): p += 1
+            chunk = preds[bstart:bstart + EVAL_BATCH]
+            verdicts = _judge_binary_batch(jm, jt, [(instr, pred, gold) for gold, instr, pred in chunk], crit)
+            n += len(chunk); p += sum(1 for v in verdicts if v)
         return p, n
     fp, fn = rate(ft)
     bp = bn = 0
     if base: bp, bn = rate(base)
-    free(jm, jt)
+    del jm, jt; _reclaim_gpu()
     ftr = (fp / fn) if fn else 0.0
     br = (bp / bn) if bn else 0.0
     log(f"evaluate: FINE-TUNED pass rate = {fp}/{fn} = {ftr*100:.0f}%")
@@ -585,47 +725,86 @@ def _preflight(a):
 
 def cmd_auto(a):
     _preflight(a)
-    budget = Budget(a.deadline_hours)
+    budget = Budget(a.deadline_hours)              # the REAL, full deadline — train/evaluate/export use this
+    # SYNTHESIS TIME CAP: dataset synthesis + critic-filtering used to share the SAME open-ended
+    # budget as training, with only a 90/75-minute reserve — so on a slow day (weak GPU throughput,
+    # a big teacher, a large n) synthesis could eat nearly the whole slot and leave training almost
+    # no time before its own reserve kicked in, producing a barely-trained model or nothing at all.
+    # Synthesis now gets its OWN capped budget (half the total deadline) so training/evaluate/export
+    # are GUARANTEED real time no matter how synthesis performs on the day. If synthesis finishes
+    # early, this cap costs nothing — the full `budget` above still governs everything after it.
+    SYNTH_TIME_CAP_FRACTION = 0.5
+    synth_budget = Budget(min(a.deadline_hours, a.deadline_hours * SYNTH_TIME_CAP_FRACTION))
     data = a.dataset
-    if not data:
-        data = os.path.join(a.out, "dataset.jsonl"); os.makedirs(a.out, exist_ok=True)
-        # CRASH-RESUME: synthesis is the expensive part (hours). If a previous run already
-        # produced the dataset here, REUSE it instead of regenerating — so re-running `auto`
-        # after a train/export crash costs minutes, not hours. Delete the file to force fresh.
-        have = _count_lines(data)
-        if have >= max(50, a.n // 4):
-            log(f"auto: reusing existing dataset ({have} rows) at {data} — skipping synthesis. "
-                f"(delete it to force a fresh one.)")
-        else:
-            discover(a.task)  # surfaces existing datasets; we then synthesize a fresh, task-specific one
-            synthesize(a.task, a.n, data, a.teacher, budget, do_research=not a.no_research, seed_path=a.seed_file or None)
-    test = data.replace(".jsonl", "") + ".test.jsonl"
-    merged = train(data, a.base, a.out, a.epochs, a.lr, a.maxlen, budget, batch=a.batch, gpu_mem_gib=a.gpu_mem_gib)
-    eval_result = None
-    try: eval_result = evaluate(merged, test, a.teacher, budget, base_id=a.base)   # base-vs-fine-tuned lift
-    except Exception as e: log(f"evaluate: skipped ({e})")
-    gguf = os.path.join(a.out, "OAI.gguf")
-    final = None
-    if not a.no_export:
-        try: final = export_gguf(merged, gguf, a.quant)
-        except Exception as e: log(f"export: failed ({e}) — the merged model in {merged} is still usable")
-    _write_model_card(a.out, a, eval_result, final)   # self-documenting artifact, downloaded with the model
-    log("═" * 60)
-    log(f"AUTO DONE.  Model: {final or merged}" + (f"  ({_human_size(final)})" if final else ""))
-    if isinstance(eval_result, dict) and eval_result.get("n"):
-        log(f"AUTO DONE.  Quality: {eval_result['finetuned_pass']}/{eval_result['n']} "
-            f"= {eval_result['finetuned_rate']*100:.0f}% pass rate on held-out eval.")
-    log("⬇  DOWNLOAD now: the .gguf AND MODEL_CARD.md — the session is temporary; anything left here is lost.")
+    stage = "setup"
+    try:
+        if not data:
+            data = os.path.join(a.out, "dataset.jsonl"); os.makedirs(a.out, exist_ok=True)
+            # CRASH-RESUME: synthesis is the expensive part (hours). If a previous run already
+            # produced the dataset here, REUSE it instead of regenerating — so re-running `auto`
+            # after a train/export crash costs minutes, not hours. Delete the file to force fresh.
+            have = _count_lines(data)
+            if have >= max(50, a.n // 4):
+                log(f"auto: reusing existing dataset ({have} rows) at {data} — skipping synthesis. "
+                    f"(delete it to force a fresh one.)")
+            else:
+                stage = "synthesize"
+                discover(a.task)  # surfaces existing datasets; we then synthesize a fresh, task-specific one
+                synthesize(a.task, a.n, data, a.teacher, synth_budget, do_research=not a.no_research, seed_path=a.seed_file or None)
+        test = data.replace(".jsonl", "") + ".test.jsonl"
+        stage = "train"
+        merged = train(data, a.base, a.out, a.epochs, a.lr, a.maxlen, budget, batch=a.batch, gpu_mem_gib=a.gpu_mem_gib)
+        stage = "evaluate"
+        eval_result = None
+        try: eval_result = evaluate(merged, test, a.teacher, budget, base_id=a.base)   # base-vs-fine-tuned lift
+        except Exception as e: log(f"evaluate: skipped ({e})")
+        gguf = os.path.join(a.out, "OAI.gguf")
+        final = None
+        stage = "export"
+        if not a.no_export:
+            if not budget.ok(reserve_min=5):
+                log("export: ⚠ almost no time left in the slot — attempting export anyway, but if the session "
+                    f"gets killed mid-way, the already-saved MERGED model at {os.path.join(a.out, 'merged')} "
+                    "is your fallback: download that folder and I can convert it to GGUF later.")
+            try: final = export_gguf(merged, gguf, a.quant)
+            except Exception as e: log(f"export: failed ({e}) — the merged model in {merged} is still usable")
+        _write_model_card(a.out, a, eval_result, final)   # self-documenting artifact, downloaded with the model
+        log("═" * 60)
+        log(f"AUTO DONE.  Model: {final or merged}" + (f"  ({_human_size(final)})" if final else ""))
+        if isinstance(eval_result, dict) and eval_result.get("n"):
+            log(f"AUTO DONE.  Quality: {eval_result['finetuned_pass']}/{eval_result['n']} "
+                f"= {eval_result['finetuned_rate']*100:.0f}% pass rate on held-out eval.")
+        log("⬇  DOWNLOAD now: the .gguf AND MODEL_CARD.md — the session is temporary; anything left here is lost.")
+    except Exception as e:
+        # A hard crash anywhere (synthesize/train/evaluate/export) used to just die with a bare
+        # traceback — easy to miss/misread in a notebook, with no guidance on what to do. It IS
+        # safe to recover from: synthesis checkpoints every row to disk as it goes (dataset.raw.jsonl,
+        # dataset.critic.partial.jsonl) and training resumes from its last checkpoint — so the fix
+        # is always the same, and is worth saying loudly before the traceback prints.
+        log("═" * 60)
+        log(f"auto: ❌ CRASHED during '{stage}': {e}")
+        log(f"auto: this is SAFE TO RECOVER FROM — progress is checkpointed to disk. Just re-run "
+            f"THIS EXACT SAME COMMAND/CELL again; it will resume from the last checkpoint (dataset "
+            f"rows, critic verdicts, or training checkpoint) instead of starting over from scratch.")
+        raise
 
 PRESETS = {
-    "fast":     dict(base="Qwen/Qwen2.5-3B-Instruct",         teacher="Qwen/Qwen2.5-7B-Instruct",  n=800,  epochs=2.0, maxlen=1536, batch=2, gpu_mem_gib=None),
-    "balanced": dict(base="Qwen/Qwen2.5-Coder-7B-Instruct",   teacher="Qwen/Qwen2.5-7B-Instruct",  n=1500, epochs=3.0, maxlen=2048, batch=2, gpu_mem_gib=None),
-    "max":      dict(base="Qwen/Qwen2.5-Coder-14B-Instruct",  teacher="Qwen/Qwen2.5-32B-Instruct", n=3500, epochs=3.0, maxlen=2048, batch=2, gpu_mem_gib=None),
+    "fast":     dict(base="Qwen/Qwen2.5-3B-Instruct",         teacher="Qwen/Qwen2.5-7B-Instruct",   n=800,  epochs=2.0, maxlen=1536, batch=2, gpu_mem_gib=None),
+    "balanced": dict(base="Qwen/Qwen2.5-Coder-7B-Instruct",   teacher="Qwen/Qwen2.5-7B-Instruct",   n=1500, epochs=3.0, maxlen=2048, batch=2, gpu_mem_gib=None),
+    # Teacher dropped from 32B → 14B (same size as the student). Honest tradeoff: a 32B teacher
+    # gives slightly better distillation (a genuinely stronger model correcting a smaller one) —
+    # but on a single A100 partition it roughly doubles generation+critic wall-clock AND needs
+    # ~18 GB VRAM in 4-bit, razor-thin alongside everything else on a 20 GB card. 14B is ~8-9 GB,
+    # leaving real headroom, and is still a strong generator/judge. Combined with batched
+    # generation (chat_generate_batch) this is what makes the 14B target reliably fit the slot
+    # instead of racing the clock. Override with --teacher Qwen/Qwen2.5-32B-Instruct if you have
+    # confidence in your time budget (e.g. re-running §E2 after the first 14B is already banked).
+    "max":      dict(base="Qwen/Qwen2.5-Coder-14B-Instruct",  teacher="Qwen/Qwen2.5-14B-Instruct",  n=3500, epochs=3.0, maxlen=2048, batch=2, gpu_mem_gib=None),
     # LONG-SHOT, not "slow but works": bitsandbytes 0.43.3 has no real CPU execution path for
     # 4-bit layers, so forcing offload here can OOM, hard-crash, or silently corrupt the offloaded
     # layers' output. The evaluate() step's pass-rate will expose corruption before you download it.
     # Run 'max' (14B) FIRST to bank a guaranteed model — only spend LEFTOVER hours on this.
-    "ultra":    dict(base="Qwen/Qwen2.5-Coder-32B-Instruct",  teacher="Qwen/Qwen2.5-32B-Instruct", n=3000, epochs=2.0, maxlen=1024, batch=1, gpu_mem_gib=18),
+    "ultra":    dict(base="Qwen/Qwen2.5-Coder-32B-Instruct",  teacher="Qwen/Qwen2.5-32B-Instruct",  n=3000, epochs=2.0, maxlen=1024, batch=1, gpu_mem_gib=18),
 }
 def main():
     # preset resolves the DEFAULTS; any explicit flag still overrides them

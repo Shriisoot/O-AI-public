@@ -1,9 +1,34 @@
 # O-AI on IndiaAI / AIKosh A100 — the day-of runbook
 
-**Your slot:** 2026-07-18, **10:00 IST → 08:00 IST (next day)** ≈ 22 hours, 20 GB A100 partition.
-**File-copy window:** ~**08:30 IST on 2026-07-18** (status becomes *"Ready for File Copy"* ~1.5 h before the slot).
+**Your slot:** 2026-07-25, **10:00 IST → 08:00 IST (next day)** ≈ 22 hours, 20 GB A100 partition.
+**File-copy window:** ~**08:30 IST on 2026-07-25** (status becomes *"Ready for File Copy"* ~1.5 h before the slot).
 
 This is the exact, in-order plan. Everything is single-GPU, session-safe, and needs **no API key**.
+
+## What changed since the last slot
+
+Last time the run didn't finish in time. Root cause: dataset synthesis (one example-set
+generated at a time, on a 32B teacher, with nothing saved to disk until the whole multi-hour
+phase completed) was both slower than estimated and had no time cap of its own — so it could
+eat the whole slot and starve training, and any interruption mid-synthesis lost everything since
+the last checkpoint was hours away. Three fixes, all in `oai_studio_train.py`:
+
+1. **Batched generation.** Dataset synthesis, the critic filter, and evaluation now generate
+   `OAI_GEN_BATCH`/`OAI_CRIT_BATCH`/`OAI_EVAL_BATCH` (default 4/8/8) examples per model call
+   instead of one at a time — a real speedup since GPU generation is bandwidth-bound and
+   batching amortizes the fixed per-call cost across many sequences.
+2. **Fine-grained crash-resume.** Every synthesized example (and every critic verdict) is
+   written to disk the instant it's produced, not just at the end of the whole phase. An
+   interruption anywhere now loses minutes, not hours — just re-run the same command.
+3. **A real time cap on synthesis.** It's now hard-capped at **half** the total `--deadline-hours`,
+   so training/evaluate/export are guaranteed the other half no matter how synthesis performs
+   on the day. `--preset max`'s teacher also dropped from 32B → 14B (same size as the student) —
+   faster, and needs far less VRAM headroom, which also reduces OOM risk. Override with
+   `--teacher Qwen/Qwen2.5-32B-Instruct` if you want the slightly-stronger-but-slower teacher.
+
+**Also important: don't interact with the notebook while a cell is running** — no clicking into
+it, no running another cell at the same time, no accidental Interrupt/Restart. Leave a running
+cell alone until it finishes or errors; reading its output is fine.
 
 ---
 
@@ -83,17 +108,24 @@ selection. **This is the real run — the broad O-AI assistant, 14B, the safe/gu
 Presets set sensible model/size defaults (any flag still overrides them):
 - `--preset fast` → 3B, n=800 (smoke test only)
 - `--preset balanced` → 7B-Coder, n=1500 (fallback if `max` OOMs — see below)
-- `--preset max` → **14B-Coder + 32B teacher, n=3500 — this is Cell 2's actual plan**
-  (best quality that safely fits 20 GB — see §E2; ~6–10 h)
+- `--preset max` → **14B-Coder + 14B teacher, n=3500 — this is Cell 2's actual plan**
+  (best quality that safely fits 20 GB — see §E2; realistically faster than before now that
+  synthesis is batched, time-capped, and the teacher is 14B not 32B)
 - `--preset ultra` → **32B-Coder via CPU offload** (LONG-SHOT, may crash outright — see §E3;
   only try this *after* the 14B is safely downloaded, with hours you'd otherwise waste)
 - `--deadline-hours 18` leaves a healthy safety margin inside your 22 h slot: it will **stop
-  training early and still export** rather than get killed with nothing.
-- Watch the timestamped logs. You'll see: discover → synthesize (generate + critic filter,
-  merged with `oai_seed.jsonl`) → train → evaluate → export. Total for 3500 examples / 14B /
-  3 epochs on an A100: ~**6–10 h** — well inside the slot, leaving spare hours for §E2/§E3.
-- **If Cell 2 OOMs on the 14B:** re-run with `--preset balanced` (7B) instead — still a strong,
-  fully-working O-AI, just smaller.
+  training early and still export** rather than get killed with nothing. Synthesis is separately
+  capped at **half** of this (see "What changed" above), so it can't eat into training's share.
+- Watch the timestamped logs. You'll see: discover → synthesize (batched generate + critic
+  filter, merged with `oai_seed.jsonl`, checkpointed to disk as it goes) → train → evaluate →
+  export. Honest estimate, not a guaranteed number — actual throughput depends on the GPU you're
+  handed and can only be confirmed once it's running; watch the "time left" logged during
+  synthesis for a real read on the day.
+- **If Cell 2 OOMs:** first try adding `import os; os.environ["OAI_GEN_BATCH"] = "2"` before the
+  command and re-running (cheaper fix, keeps the full 14B) — the new default batch size of 4
+  generates more sequences in parallel and is the more likely OOM cause now than the base model
+  itself. Still OOMs? Re-run with `--preset balanced` (7B) instead — still a strong, fully-working
+  O-AI, just smaller.
 
 **Cell 3 — DOWNLOAD your model the moment it's ready (don't wait!).**
 ```python
@@ -110,10 +142,13 @@ from google.colab import files; files.download(ggufs[0])   # Colab only; on Kagg
 **The session is temporary — anything not downloaded is lost when it ends. Pull the file the
 instant the log prints `AUTO DONE`.**
 
-> **If a cell crashed partway (train/export) — just re-run Cell 2 exactly as-is.** The script
-> now **reuses the dataset it already synthesized** (the expensive multi-hour part) and resumes
-> training from the last checkpoint, so a restart costs minutes, not hours. Only delete
-> `/kaggle/working/oai-model/dataset.jsonl` if you deliberately want a fresh dataset.
+> **If a cell crashed partway (synthesis, train, or export) — just re-run Cell 2 exactly as-is.**
+> Every example made during synthesis is saved to disk the instant it's produced (not just at
+> the end of the whole phase), and training resumes from its last checkpoint — so a restart now
+> costs minutes, not hours, no matter which stage it crashed in. Only delete
+> `/kaggle/working/oai-model/dataset.jsonl` **AND** `dataset.raw.jsonl` **AND**
+> `dataset.critic.partial.jsonl` if you deliberately want a completely fresh dataset — deleting
+> only `dataset.jsonl` will still resume from the other two checkpoint files.
 
 ---
 
@@ -145,7 +180,7 @@ AND the identity seed together, just `cat` them into one file beforehand.
 
 ## E2. Have spare hours after Cell 2 finishes? Make the SAME 14B better, don't gamble
 
-Cell 2 above already runs the safe maximum for 20 GB: 14B student + 32B teacher, n=3500. The
+Cell 2 above already runs the safe maximum for 20 GB: 14B student + 14B teacher, n=3500. The
 limit on 20 GB is **model size**, not time — so once that finishes and is downloaded, the best
 use of leftover hours is a **bigger, more diverse dataset for another 14B pass**, not chasing
 a bigger model (see the honest §E3 risk writeup for why 32B is a long-shot, not a sure win).
@@ -160,14 +195,16 @@ a bigger model (see the honest §E3 risk writeup for why 32B is a long-shot, not
   --deadline-hours 10
 ```
 - Just `--n` raised from 3500 → 6000 (more, more-diverse examples — the single biggest lever)
-  — everything else stays the same 14B/32B-teacher setup that already worked.
-- The **32B teacher** loads in 4-bit (~18 GB) only during synthesis, then is freed before
-  the 14B student trains — so the two never need to fit at once. If synthesis OOMs, drop
-  the teacher to `Qwen/Qwen2.5-14B-Instruct` (safe) or add `--no-research`.
+  — everything else stays the same 14B/14B-teacher setup that already worked.
+- Have real confidence in your remaining time and want the slightly stronger (but slower,
+  more VRAM-hungry) distillation teacher? Add `--teacher Qwen/Qwen2.5-32B-Instruct` — it loads
+  in 4-bit (~18 GB) only during synthesis, then is freed before the 14B student trains, so the
+  two never need to fit at once. This is optional; the default 14B teacher is the reliable choice.
 - **RAM check:** merging a 14B to fp16 needs ~**28–30 GB system RAM** (not VRAM). A100
   boxes usually have plenty; if the merge fails with an OOM on RAM, use a **7B base**
   instead, or tell me and I'll switch the merge to a low-RAM path.
-- If GPU VRAM OOMs during training: `--maxlen 1536` (the script already uses gradient
+- If GPU VRAM OOMs during synthesis: lower `os.environ["OAI_GEN_BATCH"]` (default 4) before
+  the command. If it OOMs during training: `--maxlen 1536` (the script already uses gradient
   checkpointing + batch size 2). Still tight? Step down to `--preset balanced` (7B).
 
 **Honest take:** a 14B trained on a big, diverse, critic-filtered dataset is the strongest

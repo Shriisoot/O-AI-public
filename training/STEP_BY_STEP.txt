@@ -1,6 +1,30 @@
 O-AI A100 TRAINING — SIMPLE STEP BY STEP
-Slot: 2026-07-18, 10:00 IST to 08:00 IST next day (~22 hours)
+Slot: 2026-07-25, 10:00 IST to 08:00 IST next day (~22 hours)
 =========================================================
+
+WHAT CHANGED SINCE THE LAST SLOT (read this once)
+---------------------------------------------------
+Last time the run didn't finish in time. Two real causes, both fixed:
+  1. The "synthesize a dataset" step was generating ONE example-set at a
+     time, using a big 32B model, with NOTHING saved to disk until the
+     whole multi-hour step finished — so any interruption (a bump, a
+     crash) lost everything and forced a full restart. It now generates
+     in BATCHES (several at once — much faster on the A100) using a
+     14B model instead of 32B (still strong, meaningfully faster, and
+     needs less GPU memory), and SAVES each example to disk the instant
+     it's made. An interruption now loses at most a few minutes, not hours.
+  2. Dataset-making had no hard time limit of its own, so a slow day
+     could eat the whole slot and leave almost nothing for the actual
+     training/download step. It's now capped at HALF the slot's time —
+     training and export are guaranteed the other half no matter what.
+
+IMPORTANT — DO NOT TOUCH THE NOTEBOOK WHILE A CELL IS RUNNING
+-----------------------------------------------------------------
+Do not click into a running cell, edit it, run a DIFFERENT cell at the
+same time, or hit "Interrupt"/"Restart" by mistake. All of that can
+kill the process mid-run. Once you hit Run on Step 2 or Step 3, leave
+that cell alone until it finishes or errors. Checking back to READ the
+output is fine — just don't click/type into it.
 
 BEFORE YOU START
 -----------------
@@ -87,13 +111,17 @@ PASTE THIS AND RUN:
   --seed-file oai_seed.jsonl \
   --out /kaggle/working/oai-model --deadline-hours 18
 
-WAIT: 6-10 hours. You do NOT need to sit and watch it. Check back
-every hour or two.
+WAIT: now typically faster than before (dataset-making is batched and
+time-capped at half the slot). You do NOT need to sit and watch it.
+Check back every hour or two — but don't click into the cell (see the
+warning at the top of this file).
 
 WHAT YOU SHOULD SEE WHILE IT RUNS (GOOD — just keep waiting):
   Timestamped log lines like:
     "discover: ..."
-    "synthesize: ..."  (this part takes the longest, 2-4 hrs)
+    "synthesize: batched generation, 4 cases/call ..."
+    "synthesize: ..."  (this part is capped at ~half the slot now)
+    "critic: judged .../... "
     "train: ..."
     "evaluate: ..."
     "export: ..."
@@ -109,12 +137,18 @@ WHAT YOU SHOULD SEE WHEN IT'S DONE (GOOD):
 
 IF THE CELL ERRORS OR STOPS PARTWAY (crash, disconnect, etc.):
   --> Don't panic. Just run THIS SAME STEP 3 CELL AGAIN, unchanged.
-      It will reuse the dataset it already made and resume training
-      from its last save point — so you only lose minutes, not hours.
+      It now resumes from the LAST FEW MINUTES of progress, not just
+      the last fully-finished stage — dataset-making saves every
+      example the instant it's made, so a bump or crash loses
+      minutes, not hours.
 
 IF IT SAYS SOMETHING ABOUT "OUT OF MEMORY" OR "OOM":
-  --> Change --preset max to --preset balanced in the command above,
-      and run it again. This uses a smaller (7B) model instead of 14B —
+  --> First try adding this BEFORE the command, then re-running Step 3
+      unchanged (this lowers how many examples are made at once —
+      cheap fix, keeps the full 14B model):
+        import os; os.environ["OAI_GEN_BATCH"] = "2"
+      Still OOMs? Change --preset max to --preset balanced in the
+      command above. This uses a smaller (7B) model instead of 14B —
       still a real, working O-AI, just not as large.
 
 
