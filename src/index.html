@@ -121,7 +121,9 @@ nav{padding:12px 9px;flex:1;overflow-y:auto;}
 .cmd-txt{font-size:11px;color:var(--text3);flex:1;}
 .tbtn{display:flex;align-items:center;gap:6px;padding:5px 12px;border-radius:6px;border:1px solid var(--border);background:transparent;color:var(--text2);font-family:'DM Sans',sans-serif;font-size:11.5px;cursor:pointer;white-space:nowrap;transition:all .18s;}
 .tbtn:hover{border-color:var(--border2);color:var(--text);background:var(--glow);}
+.tbtn:active{transform:scale(.97);}
 .tbtn.pri{background:var(--s3);border-color:var(--border2);color:var(--bright);}
+.tbtn.pri:hover{background:var(--gold-bg);border-color:var(--gold-border);color:var(--gold);}
 
 /* ── VIEWS ── */
 .view{flex:1;overflow-y:auto;display:none;flex-direction:column;}
@@ -348,7 +350,7 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:12px;heigh
 /* ── MODAL ── */
 .overlay{position:fixed;inset:0;background:rgba(0,0,0,.72);backdrop-filter:blur(4px);display:none;align-items:center;justify-content:center;z-index:200;}
 .overlay.open{display:flex;}
-.modal{background:var(--s1);border:1px solid var(--border);border-radius:13px;width:460px;max-width:92vw;overflow:hidden;animation:fadeUp .2s ease;}
+.modal{background:var(--s1);border:1px solid var(--border);border-radius:13px;width:460px;max-width:92vw;overflow:hidden;animation:fadeUp .2s ease;box-shadow:0 24px 60px rgba(0,0,0,.55),0 2px 8px rgba(0,0,0,.35);}
 .modal-hd{padding:17px 20px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;}
 .modal-title{font-family:'Cormorant Garamond',serif;font-size:17px;color:var(--bright);letter-spacing:.06em;}
 .modal-x{width:26px;height:26px;border-radius:5px;border:1px solid var(--border);background:transparent;color:var(--text2);cursor:pointer;display:flex;align-items:center;justify-content:center;transition:background .13s;}
@@ -356,8 +358,8 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:12px;heigh
 .modal-body{padding:18px 20px;display:flex;flex-direction:column;gap:12px;}
 .frow{display:flex;flex-direction:column;gap:4px;}
 .flbl{font-size:10px;letter-spacing:.06em;color:var(--text2);text-transform:uppercase;}
-.finput{background:var(--s2);border:1px solid var(--border);border-radius:7px;color:var(--text);padding:9px 12px;font-family:'DM Sans',sans-serif;font-size:13px;outline:none;width:100%;transition:border-color .2s;}
-.finput:focus{border-color:var(--border2);}
+.finput{background:var(--s2);border:1px solid var(--border);border-radius:7px;color:var(--text);padding:9px 12px;font-family:'DM Sans',sans-serif;font-size:13px;outline:none;width:100%;transition:border-color .15s,box-shadow .15s;}
+.finput:focus{border-color:var(--gold-border);box-shadow:0 0 0 3px var(--gold-bg);}
 textarea.finput{resize:vertical;min-height:65px;line-height:1.5;}
 .modal-foot{display:flex;justify-content:flex-end;gap:7px;padding-top:3px;}
 
@@ -766,9 +768,6 @@ button, .ni, .ibtn, .sbtn, .btn, .pi, .tb-dot,
           <span class="ni-lbl">Agent</span>
           <div id="agent-dot" style="width:6px;height:6px;border-radius:50%;background:#666;position:absolute;top:5px;right:5px;transition:background .3s"></div>
         </button>
-        <button class="ni" data-view="v-scanner">
-          <svg class="ni-ico" viewBox="0 0 15 15" fill="none"><rect x="1" y="1" width="13" height="13" rx="2" stroke="currentColor" stroke-width="1.2"/><line x1="4" y1="5" x2="11" y2="5" stroke="currentColor" stroke-width="1"/><line x1="4" y1="7.5" x2="11" y2="7.5" stroke="currentColor" stroke-width="1"/><line x1="4" y1="10" x2="8" y2="10" stroke="currentColor" stroke-width="1"/></svg>PC Scanner
-        </button>
         <button class="ni gold" data-view="v-studio"><svg class="ni-ico" viewBox="0 0 15 15" fill="none"><path d="M7.5 1l1.8 3.6L13 5.6l-2.8 2.7.7 3.8L7.5 10l-3.4 2.1.7-3.8L2 5.6l3.7-.5z" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/></svg>AI Studio</button>
         <button class="ni" data-view="v-ocode"><svg class="ni-ico" viewBox="0 0 15 15" fill="none"><path d="M5 4L2 7.5 5 11M10 4l3 3.5L10 11M8.5 2.5l-2 10" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>O-Code</button>
         <button class="ni" data-view="v-settings"><svg class="ni-ico" viewBox="0 0 15 15" fill="none"><circle cx="7.5" cy="7.5" r="2" stroke="currentColor" stroke-width="1.2"/><path d="M7.5 1v2M7.5 12v2M1 7.5h2M12 7.5h2M3.2 3.2l1.4 1.4M10.4 10.4l1.4 1.4M3.2 11.8l1.4-1.4M10.4 4.6l1.4-1.4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>Settings</button>
@@ -891,61 +890,6 @@ button, .ni, .ibtn, .sbtn, .btn, .pi, .tb-dot,
 
 
     <!-- PC SCANNER -->
-    <div class="view" id="v-scanner" style="padding:24px;gap:18px;">
-      <div style="background:var(--s1);border:1px solid var(--border);border-radius:12px;padding:20px 22px;">
-        <div style="font-family:'Cormorant Garamond',serif;font-size:21px;color:var(--bright);letter-spacing:.06em;">🖥️ PC Scanner</div>
-        <div style="font-size:12px;color:var(--text2);margin-top:6px;line-height:1.7;">Scan your entire PC to find all installed apps, games, executables. Once scanned, O-AI can open <em>any</em> app or game — including Valorant on your custom drive.</div>
-      </div>
-      <div id="scan-status-box" style="background:var(--s1);border:1px solid var(--border);border-radius:10px;padding:16px 18px;">
-        <div id="scan-status-text" style="font-size:12px;color:var(--text2);">No scan data yet. Click Scan PC to begin.</div>
-        <div id="scan-stats" style="margin-top:8px;display:none;">
-          <div style="font-size:11px;color:var(--text3);" id="scan-stats-txt"></div>
-        </div>
-      </div>
-      <div style="display:flex;gap:10px;">
-        <button id="scan-btn" style="padding:11px 24px;background:var(--s2);border:1px solid var(--border2);border-radius:8px;color:var(--bright);font-family:'DM Sans',sans-serif;font-size:13px;cursor:pointer;letter-spacing:.05em;transition:background .2s;">🔍 Scan Entire PC</button>
-        <div style="font-size:11px;color:var(--text3);padding-top:8px;">First scan takes 5-15 minutes. Results are saved permanently.</div>
-      </div>
-      <div id="scan-log-box" style="background:var(--s1);border:1px solid var(--border);border-radius:10px;padding:14px;display:none;">
-        <div style="font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--text3);margin-bottom:9px;">Scan Progress</div>
-        <div id="scan-log" style="font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--text3);line-height:1.9;height:200px;overflow-y:auto;"></div>
-      </div>
-      <div id="scan-apps-preview" style="display:none;">
-        <div style="font-size:13px;color:var(--text2);margin-bottom:10px;" id="scan-preview-title"></div>
-        <div id="scan-apps-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:8px;max-height:300px;overflow-y:auto;"></div>
-      </div>
-    </div>
-
-    <!-- IMAGE GENERATION -->
-    <div class="view" id="v-imggen" style="padding:24px;gap:18px;">
-      <div style="background:var(--s1);border:1px solid var(--border);border-radius:12px;padding:20px 22px;">
-        <div style="font-family:'Cormorant Garamond',serif;font-size:21px;color:var(--bright);letter-spacing:.06em;">🎨 Image Generation</div>
-        <div style="font-size:12px;color:var(--text2);margin-top:6px;line-height:1.7;">Generate images using your GPU via Stable Diffusion (AUTOMATIC1111). Uses your local hardware — no cloud, no API keys.</div>
-      </div>
-      <div id="imggen-status" style="background:var(--s1);border:1px solid var(--border);border-radius:10px;padding:14px 17px;font-size:12px;color:var(--text2);">
-        Checking Stable Diffusion… <button id="imggen-check-btn" style="margin-left:8px;padding:3px 10px;background:var(--s2);border:1px solid var(--border2);border-radius:5px;color:var(--text);font-family:'DM Sans',sans-serif;font-size:11px;cursor:pointer;">Recheck</button>
-      </div>
-      <div style="background:var(--s1);border:1px solid var(--border);border-radius:10px;overflow:hidden;">
-        <div style="padding:11px 16px;border-bottom:1px solid var(--border);font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--text3);background:var(--s2);">Generate Image</div>
-        <div style="padding:16px;display:flex;flex-direction:column;gap:12px;">
-          <div><div style="font-size:10px;letter-spacing:.06em;color:var(--text2);text-transform:uppercase;margin-bottom:5px;">Prompt</div>
-            <textarea id="img-prompt" style="width:100%;background:var(--s2);border:1px solid var(--border);border-radius:7px;color:var(--text);padding:10px 13px;font-family:'DM Sans',sans-serif;font-size:13px;outline:none;resize:vertical;min-height:70px;line-height:1.5;" placeholder="A beautiful mountain landscape at sunset, photorealistic, 8k, detailed..."></textarea>
-          </div>
-          <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;">
-            <div><div style="font-size:10px;color:var(--text3);margin-bottom:4px;">Width</div><select id="img-width" style="width:100%;background:var(--s2);border:1px solid var(--border);border-radius:6px;color:var(--text);padding:6px 9px;font-family:'DM Sans',sans-serif;font-size:12px;outline:none;"><option value="512">512</option><option value="768">768</option><option value="1024" selected>1024</option></select></div>
-            <div><div style="font-size:10px;color:var(--text3);margin-bottom:4px;">Height</div><select id="img-height" style="width:100%;background:var(--s2);border:1px solid var(--border);border-radius:6px;color:var(--text);padding:6px 9px;font-family:'DM Sans',sans-serif;font-size:12px;outline:none;"><option value="512">512</option><option value="768">768</option><option value="1024" selected>1024</option></select></div>
-            <div><div style="font-size:10px;color:var(--text3);margin-bottom:4px;">Steps</div><select id="img-steps" style="width:100%;background:var(--s2);border:1px solid var(--border);border-radius:6px;color:var(--text);padding:6px 9px;font-family:'DM Sans',sans-serif;font-size:12px;outline:none;"><option value="15">15 (fast)</option><option value="25" selected>25 (balanced)</option><option value="40">40 (quality)</option></select></div>
-          </div>
-          <button id="imggen-btn" style="padding:10px 24px;background:var(--s2);border:1px solid var(--border2);border-radius:8px;color:var(--bright);font-family:'DM Sans',sans-serif;font-size:13px;cursor:pointer;width:fit-content;transition:background .2s;">Generate Image</button>
-        </div>
-      </div>
-      <div id="imggen-result" style="display:none;">
-        <div style="font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--text3);margin-bottom:9px;">Generated Image</div>
-        <img id="imggen-img" style="max-width:100%;border-radius:10px;border:1px solid var(--border);cursor:zoom-in;" onclick="this.classList.toggle('expanded')" alt="Generated"/>
-        <div style="margin-top:8px;font-size:11px;color:var(--text3);" id="imggen-meta"></div>
-      </div>
-    </div>
-
     <!-- TRAIN LLM -->
     <div class="view" id="v-train" style="padding:24px;gap:18px;">
       <div class="train-hero">
@@ -1638,7 +1582,7 @@ button, .ni, .ibtn, .sbtn, .btn, .pi, .tb-dot,
           <div class="srow"><div class="sinfo"><div class="sname">Active brain</div><div class="sdesc">Which model answers your chats. "Local model" uses the GGUF you loaded; the others run on your own API key. Falls back to local if a cloud call fails.</div></div><select class="sselect" id="prov-active"><option value="local">Local model (offline)</option></select></div>
           <div class="srow"><div class="sinfo"><div class="sname">Add / update a provider key</div><div class="sdesc">Choose a provider, paste its key, pick a model.</div></div><select class="sselect" id="prov-sel"></select></div>
           <div class="srow"><div class="sinfo"><div class="sname">API key</div><div class="sdesc" id="prov-keyhint">Stored encrypted with your OS keystore — never in plain text. <a id="prov-keylink" href="#" style="color:var(--bright);">get a key</a></div></div><input type="password" class="sinput" id="prov-key" placeholder="paste key (blank keeps current)" autocomplete="off" style="width:230px;"></div>
-          <div class="srow"><div class="sinfo"><div class="sname">Model</div><div class="sdesc">e.g. claude-3-5-sonnet-latest · gpt-4o · gemini-1.5-flash</div></div><input type="text" class="sinput" id="prov-model" placeholder="default model" autocomplete="off" style="width:230px;"></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Model</div><div class="sdesc" id="prov-modelhint">Use the API model <b>id</b>, not its marketing name — e.g. <code>gemini-2.0-flash</code>, not "Gemini 3.6 Flash". Leave blank for the default.</div></div><div style="display:flex;gap:6px;align-items:center;"><input type="text" class="sinput" id="prov-model" placeholder="default model" autocomplete="off" list="prov-model-list" style="width:230px;"><datalist id="prov-model-list"></datalist><button class="sbtn" id="prov-fetch-models" title="Load the models your key can actually use">↻</button></div></div>
           <div class="srow"><div class="sinfo"><div class="sname">Status</div><div class="sdesc" id="prov-status">Using the local model.</div></div><div style="display:flex;gap:8px;"><button class="sbtn" id="prov-test">Test</button><button class="sbtn" id="prov-save">Save</button></div></div>
         </div>
         <div class="sgroup">
@@ -1839,7 +1783,7 @@ function notify(msg,color){
 }
 
 // ── Nav ────────────────────────────────────────────────────────────
-const VT={'v-dash':'Dashboard','v-scanner':'PC Scanner','v-chat':'Chat','v-memory':'Memory','v-modules':'Modules','v-models':'Model Manager','v-tools':'Tools','v-cowork':'Co-Work','v-vm':'Virtual Machines','v-studio':'O-AI Studio','v-train':'Train LLM','v-settings':'Settings','v-scan':'PC Scanner','v-ocode':'O-Code','v-selftest':'Test All'};
+const VT={'v-dash':'Dashboard','v-chat':'Chat','v-memory':'Memory','v-modules':'Modules','v-models':'Model Manager','v-tools':'Tools','v-cowork':'Co-Work','v-vm':'Virtual Machines','v-studio':'O-AI Studio','v-train':'Train LLM','v-settings':'Settings','v-scan':'PC Scanner','v-ocode':'O-Code','v-selftest':'Test All'};
 function navTo(id){
   if(typeof _activity!=='undefined')_activity.activeView=id;
   document.querySelectorAll('.view').forEach(v=>v.classList.remove('act'));
@@ -2129,14 +2073,36 @@ function stdOpts(){
   if(__stdDatasetFiles.length)o.datasetFiles=__stdDatasetFiles.map(f=>({name:f.name,content:f.content}));
   return o;
 }
+// Shared status writer — every Studio path reports SOMETHING. Silent no-ops were the #1
+// "I clicked Build AI and nothing happened" complaint.
+function stdSay(msg,tone){
+  var st=document.getElementById('std-status'); if(!st)return;
+  st.className='std-status'+(tone==='busy'?' busy':'');
+  if(tone==='err')st.innerHTML='<span style="color:var(--red-c)">'+stdEsc(msg)+'</span>';
+  else if(tone==='warn')st.innerHTML='<span style="color:var(--gold)">'+stdEsc(msg)+'</span>';
+  else st.textContent=msg;
+}
+// Guard shared by Plan and Build: an empty description used to `return` silently, so the
+// button looked dead. Now it says why, focuses the box, and nudges the field.
+function stdNeedDesc(){
+  var di=document.getElementById('std-desc');
+  var desc=((di&&di.value)||'').trim();
+  if(!desc){
+    stdSay('Tell me what the AI should do first — type a description above (e.g. "an AI cybersecurity expert").','warn');
+    if(di){ di.focus(); di.style.borderColor='var(--gold-border)'; setTimeout(function(){di.style.borderColor='';},1600); }
+    return null;
+  }
+  if(!window.oai||!window.oai.studioBlueprint){ stdSay('O-AI Studio isn\'t available in this build.','err'); return null; }
+  return desc;
+}
 async function stdPlan(){
-  var desc=(document.getElementById('std-desc').value||'').trim(); if(!desc)return;
-  var st=document.getElementById('std-status'); st.className='std-status busy'; st.textContent='Planning your AI…';
+  var desc=stdNeedDesc(); if(!desc)return;
+  stdSay('Planning your AI…','busy');
   try{ var r=await window.oai.studioBlueprint(desc,stdOpts());
-    if(!r||!r.ok){st.className='std-status';st.textContent='Plan failed'+(r&&r.error?': '+r.error:'');return;}
+    if(!r||!r.ok){stdSay('Plan failed'+(r&&r.error?': '+r.error:'')+'. Try again in a moment.','err');return;}
     __stdBlueprint=r.blueprint; stdRenderBlueprint(r.blueprint);
-    st.className='std-status'; st.textContent='Blueprint ready — review it below, then Build AI.';
-  }catch(e){st.className='std-status';st.textContent='Error: '+e.message;}
+    stdSay('Blueprint ready — review it below, then Build AI.');
+  }catch(e){stdSay('Error: '+e.message,'err');}
 }
 function stdRenderBlueprint(bp){
   var el=document.getElementById('std-blueprint'); if(!el)return;
@@ -2162,16 +2128,29 @@ function stdRenderBlueprint(bp){
     +(bp.estimatedTime&&bp.estimatedTime.human?'<span>Est. build: '+stdEsc(bp.estimatedTime.human)+'</span>':'')+'</div>'
     +'</div>';
 }
+let __stdBuilding=false;
 async function stdBuild(){
-  var desc=(document.getElementById('std-desc').value||'').trim(); if(!desc)return;
-  var st=document.getElementById('std-status'), bb=document.getElementById('std-build');
-  bb.disabled=true; st.className='std-status busy'; st.textContent='Building your AI — planning, validating, packaging…';
+  if(__stdBuilding){ stdSay('Already building — hang on…','busy'); return; }
+  var desc=stdNeedDesc(); if(!desc)return;
+  if(!window.oai.studioCreate){ stdSay('O-AI Studio isn\'t available in this build.','err'); return; }
+  var bb=document.getElementById('std-build');
+  __stdBuilding=true; if(bb)bb.disabled=true;
+  stdSay('Building your AI — planning, validating, packaging…','busy');
   try{ var r=await window.oai.studioCreate(desc,stdOpts());
-    if(!r||!r.ok){st.className='std-status';st.textContent='Build failed'+(r&&r.error?': '+r.error:'');bb.disabled=false;return;}
+    if(!r||!r.ok){
+      var em=(r&&r.error)||'unknown error';
+      // The studio module initializes a moment after boot; say that plainly instead of a raw string.
+      if(/studio starting/i.test(em)) stdSay('O-AI Studio is still starting up — give it a couple of seconds and hit Build again.','warn');
+      else stdSay('Build failed: '+em,'err');
+      return;
+    }
     var ds=r.datasetIndexed;
     var dsMsg=ds&&ds.indexed?(' · indexed '+ds.indexed+' of your file(s) ('+ds.chunks+' chunks)'):'';
-    st.className='std-status';
-    st.innerHTML='✓ Built <b>'+stdEsc((r.ai&&r.ai.name)||'AI')+'</b> — certification <b>'+stdEsc(r.certification||'?')+'</b> · quality '+((r.validation&&r.validation.quality&&r.validation.quality.overall)||'?')+dsMsg+'. Saved to your AI Library and ready to chat with.';
+    if(ds&&!ds.indexed&&ds.total)dsMsg=' · ⚠ could not index your file(s)'+(ds.error?' ('+ds.error+')':'');
+    var stEl=document.getElementById('std-status');
+    if(stEl){ stEl.className='std-status';
+      stEl.innerHTML='✓ Built <b>'+stdEsc((r.ai&&r.ai.name)||'AI')+'</b> — certification <b>'+stdEsc(r.certification||'?')+'</b> · quality '+((r.validation&&r.validation.quality&&r.validation.quality.overall)||'?')+dsMsg+'. Saved to your AI Library and ready to chat with.'; }
+    try{ notify('AI built: '+((r.ai&&r.ai.name)||'your AI'),'var(--green)'); }catch(_){}
     // Make it immediately usable: sync into Modules so it's selectable as the active AI in Chat.
     // ragOwner scopes retrieval (sendMsg) to ONLY this AI's own uploaded documents.
     try{
@@ -2183,10 +2162,11 @@ async function stdBuild(){
         studioAiId:r.aiId,ragOwner:(ds&&ds.indexed)?r.aiId:null};
       if(already)Object.assign(already,modEntry); else DATA.modules.push(modEntry);
       if(OAI)await OAI.writeStore(DATA);
+      try{ renderMods(); updateStats(); }catch(_){}
     }catch(_){}
     __stdDatasetFiles=[]; stdRenderFiles();
-    bb.disabled=false;
-  }catch(e){st.className='std-status';st.textContent='Build error: '+e.message;bb.disabled=false;}
+  }catch(e){ stdSay('Build error: '+e.message,'err');
+  } finally { __stdBuilding=false; if(bb)bb.disabled=false; }   // button can NEVER stay stuck
 }
 async function stdLoadLibrary(){
   var el=document.getElementById('std-library'); if(!el)return; el.innerHTML='<div class="std-empty">Loading…</div>';
@@ -2877,9 +2857,15 @@ async function sendMsg(){
   }
 
   // ── Auto realtime web search (fixes outdated knowledge) ──────────
+  // Brain-agnostic: applies equally to a local GGUF, a cloud API key, or a remote worker —
+  // whichever is answering gets the same live web context.
   if(!webContextData && _networkOn && OAI && OAI.webSearch && aiReady()){
-    const needsWeb = /\b(latest|current|today|now|2024|2025|2026|recent|news|price|version|release|who is|when (is|was|did)|how much|update|newest)\b/i.test(txt)
-      || /\?$/.test(txt.trim()) && txt.length < 120;
+    const _yr = new Date().getFullYear();
+    const needsWeb =
+      /\b(latest|current|currently|today|tonight|yesterday|now|right now|recent|recently|news|headline|price|cost|stock|score|won|winner|weather|forecast|release[ds]?|launch(ed)?|version|update[ds]?|newest|as of|this (week|month|year|season)|live)\b/i.test(txt)
+      || new RegExp('\\b(' + _yr + '|' + (_yr + 1) + '|' + (_yr - 1) + ')\\b').test(txt)
+      || /\b(who|what|when|where|which|how much|how many)\b.*\?/i.test(txt)
+      || (/\?$/.test(txt.trim()) && txt.length < 160);
     if(needsWeb){
       try{
         const sr = await OAI.webSearch(txt, 4);
@@ -3396,10 +3382,21 @@ function fillVoices(){
 
 
 // ── Project Modal ──────────────────────────────────────────────────
-function openProjModal(){const sel=$('np-module');if(sel)sel.innerHTML=(DATA.modules||[]).map(m=>'<option value="'+esc(m.name)+'">'+esc(m.name)+'</option>').join('');$('proj-overlay')?.classList.add('open');}
+function openProjModal(){
+  const sel=$('np-module');
+  if(sel)sel.innerHTML=(DATA.modules||[]).map(m=>'<option value="'+esc(m.name)+'">'+esc(m.name)+'</option>').join('');
+  // Start clean every time — a cancelled attempt used to leave its old text behind, and the
+  // Name box was never focused, so it often looked like the field "wouldn't let you type".
+  ['np-name','np-wl','np-notes'].forEach(id=>{const el=$(id);if(el)el.value='';});
+  $('proj-overlay')?.classList.add('open');
+  const nameEl=$('np-name');
+  if(nameEl)setTimeout(()=>{try{nameEl.focus();nameEl.select();}catch(_){}} ,60);  // after the open animation
+}
 function closeProjModal(){$('proj-overlay')?.classList.remove('open');}
 async function createProj(){
-  const nm=($('np-name')||{}).value?.trim();if(!nm){notify('Enter a project name');return;}
+  const nmEl=$('np-name');
+  const nm=(nmEl||{}).value?.trim();
+  if(!nm){ notify('Enter a project name'); if(nmEl){try{nmEl.focus();}catch(_){}} return; }
   const p={id:uid(),name:nm,module:($('np-module')||{}).value||'General Assistant',internet:!!($('np-wl')||{}).value?.trim(),whitelist:($('np-wl')||{}).value?.trim()||'',notes:($('np-notes')||{}).value?.trim()||'',messages:[],createdAt:Date.now()};
   DATA.projects=DATA.projects||[];DATA.projects.unshift(p);
   if(OAI)try{await OAI.writeStore(DATA);}catch{}
@@ -3800,8 +3797,25 @@ async function initProviders(){
   if(actSel){ actSel.innerHTML='<option value="local">Local model (offline)</option>'+cfg.providers.map(p=>'<option value="'+p.id+'"'+(cfg.active===p.id?' selected':'')+'>'+esc(p.label)+(cfg.has[p.id]?' ✓':' (no key)')+'</option>').join(''); actSel.value=cfg.active||'local'; }
   if(provSel){ provSel.innerHTML=cfg.providers.map(p=>'<option value="'+p.id+'">'+esc(p.label)+'</option>').join(''); }
   function _prov(){ return cfg.providers.find(p=>p.id===(provSel&&provSel.value))||cfg.providers[0]; }
-  function _refreshProvRow(){ const p=_prov(); if(!p)return; if(modelIn)modelIn.value=(cfg.models&&cfg.models[p.id])||''; if(modelIn)modelIn.placeholder=p.defaultModel; if(keyIn)keyIn.placeholder=cfg.has[p.id]?'•••••• saved (blank keeps it)':'paste key'; if(keyLink)keyLink.onclick=(e)=>{e.preventDefault();if(OAI.openExternal)OAI.openExternal(p.keyUrl);else if(OAI.openUrl)OAI.openUrl(p.keyUrl);}; }
+  function _refreshProvRow(){ const p=_prov(); if(!p)return; if(modelIn)modelIn.value=(cfg.models&&cfg.models[p.id])||''; if(modelIn)modelIn.placeholder=p.defaultModel; if(keyIn)keyIn.placeholder=cfg.has[p.id]?'•••••• saved (blank keeps it)':'paste key'; if(keyLink)keyLink.onclick=(e)=>{e.preventDefault();if(OAI.openExternal)OAI.openExternal(p.keyUrl);else if(OAI.openUrl)OAI.openUrl(p.keyUrl);}; var dl=$('prov-model-list'); if(dl)dl.innerHTML=''; }
   _refreshProvRow();
+  // Pull the model ids this key can REALLY use into the datalist, so nobody has to guess an id
+  // (typing a marketing name like "Gemini 3.6 Flash" used to break every request).
+  async function _loadModels(silent){
+    const p=_prov(); if(!p||!OAI.providersModels)return;
+    if(!silent&&stEl)stEl.textContent='Loading models for '+p.label+'…';
+    try{
+      const r=await OAI.providersModels({provider:p.id, key:keyIn.value});
+      const dl=$('prov-model-list');
+      if(r&&r.ok&&r.models&&r.models.length){
+        if(dl)dl.innerHTML=r.models.map(m=>'<option value="'+esc(m)+'"></option>').join('');
+        if(!silent&&stEl)stEl.innerHTML='<span style="color:var(--green)">✓ '+r.models.length+' models available — click the Model box to pick one.</span>';
+      } else if(!silent&&stEl){
+        stEl.innerHTML='<span style="color:var(--gold)">Couldn\'t list models'+(r&&r.error?' ('+esc(r.error)+')':'')+' — you can still type an id.</span>';
+      }
+    }catch(e){ if(!silent&&stEl)stEl.textContent='Could not load models: '+e.message; }
+  }
+  $('prov-fetch-models')&&$('prov-fetch-models').addEventListener('click',()=>_loadModels(false));
   function _status(){ const a=actSel?actSel.value:'local'; if(stEl)stEl.textContent=a==='local'?'Using the local model.':('Active: '+((cfg.providers.find(p=>p.id===a)||{}).label||a)+(cfg.has[a]?'':' — no key yet!')); }
   _status();
   provSel&&provSel.addEventListener('change',_refreshProvRow);
@@ -3809,13 +3823,30 @@ async function initProviders(){
   function _refreshActiveOptions(){ if(!actSel)return; const keep=actSel.value; actSel.innerHTML='<option value="local">Local model (offline)</option>'+cfg.providers.map(p=>'<option value="'+p.id+'">'+esc(p.label)+(cfg.has[p.id]?' ✓':' (no key)')+'</option>').join(''); actSel.value=keep; }
   $('prov-save')&&$('prov-save').addEventListener('click',async()=>{
     const p=_prov(); if(!p)return;
-    const r=await OAI.providersSet({provider:p.id, key:keyIn.value, model:(modelIn.value||'').trim()});
-    if(r&&r.ok){ if(keyIn.value)cfg.has[p.id]=true; cfg.models=cfg.models||{}; if(modelIn.value)cfg.models[p.id]=modelIn.value.trim(); keyIn.value=''; _refreshProvRow(); _refreshActiveOptions(); _status(); notify('Saved '+p.label+'. Pick it as your Active brain to use it.'); }
+    const typed=(modelIn.value||'').trim();
+    const r=await OAI.providersSet({provider:p.id, key:keyIn.value, model:typed});
+    if(r&&r.ok){
+      if(keyIn.value)cfg.has[p.id]=true;
+      cfg.models=cfg.models||{};
+      // main normalizes the id ("Gemini 3.6 Flash" → "gemini-3.6-flash"); mirror what it stored.
+      cfg.models[p.id]=r.model||typed;
+      if(modelIn)modelIn.value=r.model||typed;
+      keyIn.value=''; _refreshActiveOptions(); _status();
+      if(typed && r.model && r.model!==typed) notify('Saved '+p.label+' — model id corrected to "'+r.model+'".','var(--gold)');
+      else notify('Saved '+p.label+'. Pick it as your Active brain to use it.');
+      _loadModels(true);   // quietly refresh the id list now that a key exists
+    } else notify('Could not save: '+((r&&r.error)||'unknown'),'var(--red-c)');
   });
   $('prov-test')&&$('prov-test').addEventListener('click',async()=>{
     const p=_prov(); if(!p)return; if(stEl)stEl.textContent='Testing '+p.label+'…';
     const r=await OAI.providersTest({provider:p.id, key:keyIn.value, model:(modelIn.value||'').trim()});
-    if(stEl){ if(r&&r.ok)stEl.innerHTML='<span style="color:var(--green)">✓ '+esc(p.label)+' works — replied "'+esc(r.sample||'ok')+'"</span>'; else stEl.innerHTML='<span style="color:var(--red-c)">✗ '+esc((r&&r.error)||'failed')+'</span>'; }
+    if(stEl){
+      if(r&&r.ok){
+        stEl.innerHTML='<span style="color:var(--green)">✓ '+esc(p.label)+' works — replied "'+esc(r.sample||'ok')+'"</span>';
+        // If the request auto-recovered onto a different model, surface + persist that id.
+        if(r.model){ cfg.models=cfg.models||{}; cfg.models[p.id]=r.model; if(modelIn)modelIn.value=r.model; }
+      } else stEl.innerHTML='<span style="color:var(--red-c)">✗ '+esc((r&&r.error)||'failed')+'</span>';
+    }
   });
 }
 
@@ -4740,7 +4771,10 @@ function setNetwork(on) {
 function initNetworkToggle() {
   var tog = document.getElementById('net-toggle');
   if (!tog) return;
-  if (DATA && DATA.networkEnabled) setNetwork(true);
+  // Default ON unless the user explicitly turned it off. The main process already defaults to
+  // network-allowed (_networkAllowed()), so defaulting to OFF here silently disabled realtime web
+  // search on every fresh start — the model answered from stale training data with no hint why.
+  if (!DATA || DATA.networkEnabled !== false) setNetwork(true);
   tog.addEventListener('click', function() {
     setNetwork(!_networkOn);
     notify(_networkOn ? 'Network ON — web search & training ready' : 'Network OFF');
@@ -8117,7 +8151,10 @@ function main(){
     // Known-good app templates so common requests always yield WORKING code.
     function _ocKnownTemplate(pr){
       var p=String(pr||'').toLowerCase();
-      if(/\bcalculator\b/.test(p) && /\b(make|build|create|generate|write|code|design|need|want|a|an)\b/.test(p)){
+      // Only the noun is required: this runs in GENERATE mode only, so a bare "calculator" or
+      // "simple calculator" is unambiguously a build request. The old extra verb/article check
+      // missed exactly those two very natural phrasings.
+      if(/\bcalculator\b/.test(p)){
         return { name:'Calculator', file:'calculator.html', code:'<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Calculator</title><style>*{margin:0;padding:0;box-sizing:border-box}body{background:#0f0f1a;display:flex;justify-content:center;align-items:center;min-height:100vh;font-family:Segoe UI,system-ui,sans-serif}.calc{background:linear-gradient(145deg,#1a1a2e,#16213e);border-radius:24px;padding:24px;box-shadow:0 25px 80px rgba(0,0,0,.7);width:340px}.disp{background:#0d0d1f;border-radius:14px;padding:20px 18px 14px;margin-bottom:18px;text-align:right;min-height:92px;display:flex;flex-direction:column;justify-content:space-between}.expr{font-size:14px;color:rgba(100,180,255,.5);min-height:20px;overflow:hidden;white-space:nowrap}.num{font-size:2.4rem;color:#e2e8f0;font-weight:300;overflow:hidden}.btns{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}button{padding:18px 8px;border:none;border-radius:12px;font-size:1.1rem;font-weight:500;cursor:pointer;transition:.15s}.n{background:rgba(255,255,255,.07);color:#e2e8f0}.n:hover{background:rgba(255,255,255,.14)}.o{background:rgba(99,179,237,.15);color:#63b3ed}.o:hover{background:rgba(99,179,237,.3)}.eq{background:linear-gradient(135deg,#667eea,#764ba2);color:#fff}.clr{background:rgba(252,129,74,.15);color:#fc814a}.z{grid-column:span 2;text-align:left;padding-left:24px}</style></head><body><div class="calc"><div class="disp"><div class="expr" id="e"></div><div class="num" id="d">0</div></div><div class="btns"><button class="clr" onclick="ac()">AC</button><button class="o" onclick="sg()">+/-</button><button class="o" onclick="pc()">%</button><button class="o" onclick="op(\'/\')">/</button><button class="n" onclick="dg(7)">7</button><button class="n" onclick="dg(8)">8</button><button class="n" onclick="dg(9)">9</button><button class="o" onclick="op(\'*\')">x</button><button class="n" onclick="dg(4)">4</button><button class="n" onclick="dg(5)">5</button><button class="n" onclick="dg(6)">6</button><button class="o" onclick="op(\'-\')">-</button><button class="n" onclick="dg(1)">1</button><button class="n" onclick="dg(2)">2</button><button class="n" onclick="dg(3)">3</button><button class="o" onclick="op(\'+\')">+</button><button class="n z" onclick="dg(0)">0</button><button class="n" onclick="dt()">.</button><button class="eq" onclick="eq()">=</button></div></div><script>var c="0",pv="",o="",f=false;function u(){document.getElementById("d").textContent=c;document.getElementById("e").textContent=pv+(o?" "+o+" ":"")}function dg(n){if(f||c=="0"){c=""+n;f=false}else if(c.length<15)c+=n;u()}function dt(){if(f){c="0.";f=false}else if(!c.includes("."))c+=".";u()}function op(x){if(pv&&o&&!f)eq(false);pv=c;o=x;f=true;u()}function eq(s){if(s===undefined)s=true;if(!pv||!o)return;var a=parseFloat(pv),b=parseFloat(c),r=0;if(o=="+")r=a+b;else if(o=="-")r=a-b;else if(o=="*")r=a*b;else if(o=="/")r=b?a/b:"Error";c=""+(typeof r=="number"?parseFloat(r.toFixed(10)):r);if(s){pv="";o=""}f=true;u()}function ac(){c="0";pv="";o="";f=false;u()}function sg(){c=""+(-parseFloat(c));u()}function pc(){c=""+(parseFloat(c)/100);u()}document.addEventListener("keydown",function(e){var k=e.key;if(k>="0"&&k<="9")dg(+k);else if("+-*/".includes(k))op(k);else if(k=="."||k==",")dt();else if(k=="Enter"||k=="="){e.preventDefault();eq()}else if(k=="Escape")ac();else if(k=="Backspace"){c=c.length>1?c.slice(0,-1):"0";u()}});<\/script></body></html>' };
       }
       return null;
@@ -8298,6 +8335,9 @@ function main(){
   // Project modal
   $('proj-overlay')?.addEventListener('click',e=>{if(e.target===$('proj-overlay'))closeProjModal();});
   $('proj-x')?.addEventListener('click',closeProjModal);$('proj-cancel')?.addEventListener('click',closeProjModal);$('proj-create')?.addEventListener('click',createProj);
+  // Enter in the Name box creates the project (expected of any name dialog).
+  $('np-name')?.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();createProj();}});
+  $('mn-name')?.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();saveMod();}});
 
   // Module modal
   $('mod-overlay')?.addEventListener('click',e=>{if(e.target===$('mod-overlay'))closeModModal();});

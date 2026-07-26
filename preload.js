@@ -62,6 +62,7 @@ contextBridge.exposeInMainWorld('oai', {
   providersGet:       ()=>ipcRenderer.invoke('providers-get'),
   providersSet:       o=>ipcRenderer.invoke('providers-set',o),
   providersTest:      o=>ipcRenderer.invoke('providers-test',o||{}),
+  providersModels:    o=>ipcRenderer.invoke('providers-models',o||{}),   // real model ids this key can use
   bridgeStatus:       ()=>ipcRenderer.invoke('bridge-status'), // admin self-test: extension link
   pcControlStatus:    ()=>ipcRenderer.invoke('pc-control-status'),   // true gate state (as the input gate sees it)
   pcControlSet:       on=>ipcRenderer.invoke('pc-control-set',{on}), // set consent directly (one-click enable)

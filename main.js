@@ -1130,7 +1130,15 @@ function createWindow() {
   mainWindow.webContents.on('did-finish-load', () => {
     try { mainWindow.focus(); mainWindow.webContents.focus(); } catch {}
   });
-  mainWindow.on('close', e => { const d=readStore(); if (!isQuitting && d.backgroundMode) { e.preventDefault(); mainWindow.hide(); if (PLT==='darwin') app.dock?.hide(); } });
+  // Persist immediately whenever the window goes away. With backgroundMode on (the default) the
+  // X button only HIDES to tray, so 'before-quit' never fires — any settings written in the last
+  // ≤500ms of the debounce window were lost if the app was later force-quit or the machine
+  // rebooted. Flushing here makes "change a setting, close the app" always durable.
+  mainWindow.on('close', e => {
+    try { flushStoreSync(); } catch (_) {}
+    const d=readStore(); if (!isQuitting && d.backgroundMode) { e.preventDefault(); mainWindow.hide(); if (PLT==='darwin') app.dock?.hide(); }
+  });
+  mainWindow.on('hide', () => { try { flushStoreSync(); } catch (_) {} });
 
   // Crash recovery: if the renderer process crashes/hangs/OOMs, reload it instead of leaving a dead/blank window
   mainWindow.webContents.on('render-process-gone', (_e, details) => {
@@ -4018,7 +4026,7 @@ function _decSecret(s) {
   return '';
 }
 function remoteConfig() { const s = readStore() || {}; return s.remoteCompute || { enabled: false, url: '', tokenEnc: null }; }
-function saveRemoteConfig(cfg) { const s = readStore() || {}; s.remoteCompute = cfg; writeStore(s); }
+function saveRemoteConfig(cfg) { const s = readStore() || {}; s.remoteCompute = cfg; writeStore(s); flushStoreSync(); }
 function _postJson(targetUrl, bodyObj, token, timeoutMs) {
   return new Promise((resolve) => {
     let u; try { u = new URL(targetUrl); } catch (e) { return resolve({ ok: false, error: 'bad remote URL' }); }
@@ -4055,13 +4063,51 @@ function _getJson(targetUrl, token, timeoutMs) {
 const AI_PROVIDERS = {
   anthropic:  { label: 'Anthropic (Claude)', host: 'api.anthropic.com', path: '/v1/messages', defaultModel: 'claude-3-5-sonnet-latest', kind: 'anthropic', keyUrl: 'https://console.anthropic.com/settings/keys' },
   openai:     { label: 'OpenAI (GPT)', host: 'api.openai.com', path: '/v1/chat/completions', defaultModel: 'gpt-4o', kind: 'openai', keyUrl: 'https://platform.openai.com/api-keys' },
-  gemini:     { label: 'Google Gemini', host: 'generativelanguage.googleapis.com', path: '/v1beta/models/{model}:generateContent', defaultModel: 'gemini-1.5-flash', kind: 'gemini', keyUrl: 'https://aistudio.google.com/app/apikey' },
+  gemini:     { label: 'Google AI Studio (Gemini)', host: 'generativelanguage.googleapis.com', path: '/v1beta/models/{model}:generateContent', defaultModel: 'gemini-2.0-flash', kind: 'gemini', keyUrl: 'https://aistudio.google.com/app/apikey' },
   openrouter: { label: 'OpenRouter (many models)', host: 'openrouter.ai', path: '/api/v1/chat/completions', defaultModel: 'anthropic/claude-3.5-sonnet', kind: 'openai', keyUrl: 'https://openrouter.ai/keys' },
   groq:       { label: 'Groq (fast)', host: 'api.groq.com', path: '/openai/v1/chat/completions', defaultModel: 'llama-3.3-70b-versatile', kind: 'openai', keyUrl: 'https://console.groq.com/keys' },
   deepseek:   { label: 'DeepSeek', host: 'api.deepseek.com', path: '/chat/completions', defaultModel: 'deepseek-chat', kind: 'openai', keyUrl: 'https://platform.deepseek.com/api_keys' },
 };
 function providersConfig() { const s = readStore() || {}; return s.aiProviders || { active: 'local', keys: {}, models: {} }; }
-function saveProvidersConfig(c) { const s = readStore() || {}; s.aiProviders = c; writeStore(s); }
+// flushStoreSync: an API key/model must survive an IMMEDIATE app close. writeStore() alone only
+// schedules a debounced 500ms disk flush, so "paste key → Save → quit" could lose it entirely.
+function saveProvidersConfig(c) { const s = readStore() || {}; s.aiProviders = c; writeStore(s); flushStoreSync(); }
+
+// Normalize a user-typed model id. People paste the marketing NAME ("Gemini 3.6 Flash") instead of
+// the API id ("gemini-2.0-flash"). For Gemini that string is interpolated into the URL PATH, and a
+// space there makes Node throw "Request path contains unescaped characters" — every request died
+// with a cryptic error and no hint about the real cause. We lower-case + hyphenate a spaced label
+// (a good guess at the real id), strip a "models/" prefix, and drop anything still unsafe for a
+// path segment so a bad value can never crash the request layer.
+function _normModelId(raw, prov) {
+  let m = String(raw == null ? '' : raw).trim();
+  if (!m) return (prov && prov.defaultModel) || '';
+  m = m.replace(/^models\//i, '');
+  if (/\s/.test(m)) m = m.toLowerCase().replace(/\s+/g, '-');   // "Gemini 3.6 Flash" → "gemini-3.6-flash"
+  if (!/^[A-Za-z0-9._:\-\/]+$/.test(m)) return (prov && prov.defaultModel) || '';   // unusable → safe default
+  return m;
+}
+// Ask Google AI Studio which models THIS key can actually use (so the UI can offer real ids
+// instead of the user guessing). Returns [] on any failure — callers treat it as "unknown".
+async function _geminiListModels(key) {
+  try {
+    const r = await new Promise((resolve) => {
+      const req = https.request({ hostname: 'generativelanguage.googleapis.com', port: 443,
+        path: '/v1beta/models?key=' + encodeURIComponent(key), method: 'GET' }, (res) => {
+        let d = ''; res.on('data', c => { d += c; if (d.length > 4e6) req.destroy(); });
+        res.on('end', () => { let j = null; try { j = JSON.parse(d || '{}'); } catch (_) {} resolve({ status: res.statusCode, json: j }); });
+      });
+      req.on('error', () => resolve({ status: 0 }));
+      req.setTimeout(15000, () => { req.destroy(); resolve({ status: 0 }); });
+      req.end();
+    });
+    if (r.status !== 200 || !r.json || !Array.isArray(r.json.models)) return [];
+    return r.json.models
+      .filter(m => (m.supportedGenerationMethods || []).includes('generateContent'))
+      .map(m => String(m.name || '').replace(/^models\//, ''))
+      .filter(Boolean);
+  } catch (_) { return []; }
+}
 function _httpsPost(host, pathName, headers, bodyObj, timeoutMs) {
   return new Promise((resolve) => {
     const https = require('https');
@@ -4079,6 +4125,7 @@ function _httpsPost(host, pathName, headers, bodyObj, timeoutMs) {
 function _provErr(r) { if (r.error) return r.error; const j = r.json || {}; const m = (j.error && (j.error.message || j.error.type)) || (typeof j.error === 'string' ? j.error : '') || ('HTTP ' + r.status); return String(m).slice(0, 200); }
 async function callProvider(prov, key, model, messages, maxTokens) {
   const mt = maxTokens || 1024;
+  model = _normModelId(model, prov);   // never let a human-typed label reach a URL path / API body
   const msgs = (messages || []).map(m => ({ role: m.role, content: String(m.content || '') }));
   if (prov.kind === 'anthropic') {
     const sys = msgs.filter(m => m.role === 'system').map(m => m.content).join('\n\n');
@@ -4095,8 +4142,31 @@ async function callProvider(prov, key, model, messages, maxTokens) {
     const contents = msgs.filter(m => m.role !== 'system').map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }));
     const body = { contents: contents.length ? contents : [{ role: 'user', parts: [{ text: sys || 'Hello' }] }], generationConfig: { maxOutputTokens: mt } };
     if (sys) body.systemInstruction = { parts: [{ text: sys }] };
-    const r = await _httpsPost(prov.host, prov.path.replace('{model}', model) + '?key=' + encodeURIComponent(key), {}, body, 120000);
-    if (r.status === 200 && r.json && r.json.candidates) { const text = (((r.json.candidates[0] || {}).content || {}).parts || []).map(p => p.text).join(''); return { ok: true, content: text, via: 'gemini' }; }
+    const ask = async (mdl) => _httpsPost(prov.host, prov.path.replace('{model}', encodeURIComponent(mdl)) + '?key=' + encodeURIComponent(key), {}, body, 120000);
+    let r = await ask(model);
+    // A retired/mistyped model id 404s. Rather than dead-ending the demo with a raw API error,
+    // ask the key which models it can actually use and retry on the best available one.
+    if (r.status === 404 || (r.status === 400 && /model/i.test(_provErr(r)))) {
+      const avail = await _geminiListModels(key);
+      const pick = avail.find(m => m === prov.defaultModel)
+        || avail.find(m => /flash/i.test(m) && !/vision|embed|thinking/i.test(m))
+        || avail.find(m => !/embed|vision|aqa|imagen/i.test(m));
+      if (pick && pick !== model) {
+        log('[provider] gemini model "' + model + '" unavailable → retrying with "' + pick + '"');
+        r = await ask(pick);
+        if (r.status === 200) {   // remember the working id so the next call is direct
+          try { const c = providersConfig(); c.models = c.models || {}; c.models.gemini = pick; saveProvidersConfig(c); } catch (_) {}
+        }
+      }
+    }
+    if (r.status === 200 && r.json && r.json.candidates) {
+      const cand = r.json.candidates[0] || {};
+      const text = ((cand.content || {}).parts || []).map(p => p.text).filter(Boolean).join('');
+      if (text) return { ok: true, content: text, via: 'gemini' };
+      // Empty candidate = safety block or a hit token cap mid-thought; say so instead of "".
+      const why = cand.finishReason || (r.json.promptFeedback && r.json.promptFeedback.blockReason) || 'no content';
+      return { ok: false, error: 'The reply came back empty (' + String(why).toLowerCase() + ').' };
+    }
     return { ok: false, error: _provErr(r) };
   }
   // OpenAI-compatible: openai / openrouter / groq / deepseek
@@ -4142,20 +4212,44 @@ ipcMain.handle('providers-set', (_, { active, provider, key, model }) => {
   const c = providersConfig(); c.keys = c.keys || {}; c.models = c.models || {};
   if (active != null) c.active = active;
   if (provider) {
-    if (key != null && String(key).length) c.keys[provider] = _encSecret(String(key));
+    // cleanApiKey strips invisible characters that ride along on a copy-paste from a web page
+    // (zero-width spaces, NBSP, stray newlines) — those silently produce 401s that look like a
+    // "bad key" when the key is actually fine.
+    if (key != null && String(key).length) { const k = cleanApiKey(String(key)); if (k) c.keys[provider] = _encSecret(k); }
     if (key === '') delete c.keys[provider];
-    if (model != null) c.models[provider] = String(model);
+    if (model != null) c.models[provider] = _normModelId(model, AI_PROVIDERS[provider]);
   }
   saveProvidersConfig(c);
-  return { ok: true, active: c.active, hasKey: !!(c.keys && provider && c.keys[provider]) };
+  return { ok: true, active: c.active, hasKey: !!(c.keys && provider && c.keys[provider]), model: (provider && c.models[provider]) || '' };
 });
 ipcMain.handle('providers-test', async (_, { provider, key, model }) => {
   const prov = AI_PROVIDERS[provider]; if (!prov) return { ok: false, error: 'unknown provider' };
   const c = providersConfig();
-  const k = (key && String(key).length) ? String(key) : _decSecret(c.keys && c.keys[provider]);
+  const k = (key && String(key).length) ? cleanApiKey(String(key)) : _decSecret(c.keys && c.keys[provider]);
   if (!k) return { ok: false, error: 'no API key' };
-  const r = await callProvider(prov, k, (model || (c.models && c.models[provider]) || prov.defaultModel), [{ role: 'user', content: 'Reply with just: ok' }], 12);
-  return (r && r.ok) ? { ok: true, sample: String(r.content || '').trim().slice(0, 40) } : { ok: false, error: (r && r.error) || 'failed' };
+  const used = _normModelId(model || (c.models && c.models[provider]) || prov.defaultModel, prov);
+  const r = await callProvider(prov, k, used, [{ role: 'user', content: 'Reply with just: ok' }], 12);
+  if (r && r.ok) {
+    // callProvider may have auto-corrected to a model this key really has — report what worked.
+    const eff = (providersConfig().models || {})[provider] || used;
+    return { ok: true, sample: String(r.content || '').trim().slice(0, 40), model: eff };
+  }
+  return { ok: false, error: (r && r.error) || 'failed' };
+});
+// Which models does this key actually have access to? Lets the UI offer a real dropdown instead
+// of the user guessing an id (the "Gemini 3.6 Flash" class of mistake).
+ipcMain.handle('providers-models', async (_, { provider, key } = {}) => {
+  try {
+    const prov = AI_PROVIDERS[provider]; if (!prov) return { ok: false, error: 'unknown provider' };
+    const c = providersConfig();
+    const k = (key && String(key).length) ? cleanApiKey(String(key)) : _decSecret(c.keys && c.keys[provider]);
+    if (!k) return { ok: false, error: 'no API key' };
+    if (prov.kind === 'gemini') {
+      const models = await _geminiListModels(k);
+      return models.length ? { ok: true, models } : { ok: false, error: 'could not list models' };
+    }
+    return { ok: false, error: 'listing not supported for this provider' };
+  } catch (e) { return { ok: false, error: e.message }; }
 });
 ipcMain.handle('remote-get', () => { const c = remoteConfig(); return { ok: true, enabled: !!c.enabled, url: c.url || '', hasToken: !!c.tokenEnc, encBackend: (safeStorage && safeStorage.isEncryptionAvailable && safeStorage.isEncryptionAvailable()) ? 'os-keystore' : 'obfuscated' }; });
 ipcMain.handle('remote-set', (_, { enabled, url, token }) => {
@@ -5138,7 +5232,7 @@ try {
       }
     } catch (_) {}
   });
-  powerMonitor.on('suspend', () => { _fbMarkOfflineBestEffort().catch(() => {}); });
+  powerMonitor.on('suspend', () => { try { flushStoreSync(); } catch (_) {} _fbMarkOfflineBestEffort().catch(() => {}); });
 } catch (_) {}
 // Best-effort "this PC is going away" so the phone flips us to offline promptly on a
 // clean quit. (The phone ALSO treats a stale heartbeat as offline, so a crash/kill is
