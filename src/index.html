@@ -1381,6 +1381,10 @@ button, .ni, .ibtn, .sbtn, .btn, .pi, .tb-dot,
         <button class="stab" data-pane="st-account">Account</button>
       </div>
       <div class="spane act" id="st-res">
+        <div class="sgroup" id="as-profile-group" style="display:none;">
+          <div class="sgroup-title">🍎 Apple Silicon</div>
+          <div class="srow"><div class="sinfo"><div class="sname" id="as-chip-name">—</div><div class="sdesc" id="as-chip-desc">Unified memory lets your Mac hold a much bigger context window than a fixed-VRAM GPU could — O-AI now detects this and raises your context size automatically instead of using the same flat default on every machine.</div></div></div>
+        </div>
         <div class="sgroup">
           <div class="sgroup-title">Performance Preset</div>
           <div class="srow"><div class="sinfo"><div class="sname">Mode</div><div class="sdesc">Quick preset or configure manually below</div></div><div class="preset-row"><button class="prbtn" data-preset="eco">Eco</button><button class="prbtn act" data-preset="balanced">Balanced</button><button class="prbtn" data-preset="perf">Performance</button><button class="prbtn" data-preset="max">Max</button><button class="prbtn" data-preset="turbo">⚡ Turbo (GPU+CPU)</button></div></div>
@@ -2498,7 +2502,19 @@ function launchUI(){
   if(DATA.wakeActive){setWakeUI(true);startWakeListen();}
   // Load system info + Chrome profiles for AI context
   if(OAI){
-    OAI.getSystemInfo().then(info=>{window._sysInfo=info;}).catch(()=>{});
+    OAI.getSystemInfo().then(info=>{
+      window._sysInfo=info;
+      try{
+        var as=info&&info.appleSilicon;
+        var grp=$('as-profile-group');
+        if(as&&as.isAppleSilicon&&grp){
+          grp.style.display='';
+          var nm=$('as-chip-name'); if(nm)nm.textContent=as.chipName+' · '+as.ramGB+'GB unified memory';
+          var ds=$('as-chip-desc');
+          if(ds)ds.textContent='Detected automatically. Context window auto-tuned to '+as.recommendedContext.toLocaleString()+' tokens ('+as.recommendedThreads+' CPU threads, GPU offload on) — bigger than the default, because your unified memory actually supports it. Override any of this below if you want.';
+        }
+      }catch(_){}
+    }).catch(()=>{});
     OAI.getScanData().then(r=>{window._scanInfo=r;}).catch(()=>{});
     if(OAI.getChromeProfiles){
       OAI.getChromeProfiles().then(function(r){
@@ -2536,7 +2552,7 @@ function launchUI(){
         const sl=$('status-line');if(sl)sl.textContent='Restoring '+DATA.loadedModelPath.split(/[/\\]/).pop().replace('.gguf','')+'…';
         let store=DATA;try{store=await OAI.readStore();}catch{}
         try{
-          const r=await OAI.loadModel({modelPath:DATA.loadedModelPath,opts:{threads:store.resourceLimits?.cpuThreads||4,gpuLayers:store.resourceLimits?.gpuEnabled!==false?32:0,contextSize:6144}});
+          const r=await OAI.loadModel({modelPath:DATA.loadedModelPath,opts:{threads:store.resourceLimits?.cpuThreads||4,gpuLayers:store.resourceLimits?.gpuEnabled!==false?32:0}});
           if(r&&r.ok){modelLoaded=true;updateModelStat();renderModels();}
           else { DATA.loadedModelPath='';modelLoaded=false;try{await OAI.writeStore(DATA);}catch{} updateModelStat();renderModels();
             notify('Could not restore your last model automatically: '+(r&&r.error||'unknown')+'. Load it again in Model Manager.','var(--red-c)'); }
@@ -3575,7 +3591,7 @@ function renderModels(){
     b.textContent='Loading\u2026';b.disabled=true;notify('Loading '+fn.replace('.gguf','')+'\u2026 may take up to 60 seconds.');
     if(!OAI){notify('OAI bridge unavailable');b.textContent='Load';b.disabled=false;return;}
     let store=DATA;try{store=await OAI.readStore();}catch{}
-    try{const r=await OAI.loadModel({modelPath:inst.path,opts:{threads:store.resourceLimits?.cpuThreads||4,gpuLayers:store.resourceLimits?.gpuEnabled!==false?32:0,contextSize:6144}});
+    try{const r=await OAI.loadModel({modelPath:inst.path,opts:{threads:store.resourceLimits?.cpuThreads||4,gpuLayers:store.resourceLimits?.gpuEnabled!==false?32:0}});
       if(r?.ok){modelLoaded=true;DATA.loadedModelPath=inst.path;try{await OAI.writeStore(DATA);}catch{}updateModelStat();notify(fn.replace('.gguf','')+' ready!','var(--green)');}
       else if(r&&/not enough free memory/i.test(r.error||'')){
         notify(r.error,'var(--red-c)');
@@ -3608,7 +3624,7 @@ function renderModels(){
     b.textContent='Loading…';b.disabled=true;notify('Loading '+fn.replace('.gguf','')+'… may take up to 60 seconds.');
     if(!OAI){notify('OAI bridge unavailable');b.textContent='Load';b.disabled=false;return;}
     let store=DATA;try{store=await OAI.readStore();}catch{}
-    try{const r=await OAI.loadModel({modelPath:mp,opts:{threads:store.resourceLimits?.cpuThreads||4,gpuLayers:store.resourceLimits?.gpuEnabled!==false?32:0,contextSize:6144}});
+    try{const r=await OAI.loadModel({modelPath:mp,opts:{threads:store.resourceLimits?.cpuThreads||4,gpuLayers:store.resourceLimits?.gpuEnabled!==false?32:0}});
       if(r?.ok){modelLoaded=true;DATA.loadedModelPath=mp;try{await OAI.writeStore(DATA);}catch{}updateModelStat();notify(fn.replace('.gguf','')+' ready!','var(--green)');}
       else notify('Load failed: '+(r?.error||'unknown'));
     }catch(e){notify('Error: '+e.message);}
@@ -6649,7 +6665,7 @@ async function runAgentTask(){
       prevModelPath=mstore.loadedModelPath||'';
       if(prevModelPath!==DATA.agentModelPath){
         agentLog('Switching to agent model: '+DATA.agentModelPath.split(/[\\/]/).pop(),'info');
-        var lr=await OAI.loadModel({modelPath:DATA.agentModelPath,opts:{threads:mstore.resourceLimits?.cpuThreads||4,gpuLayers:mstore.resourceLimits?.gpuEnabled!==false?32:0,contextSize:6144}});
+        var lr=await OAI.loadModel({modelPath:DATA.agentModelPath,opts:{threads:mstore.resourceLimits?.cpuThreads||4,gpuLayers:mstore.resourceLimits?.gpuEnabled!==false?32:0}});
         if(lr&&lr.ok){ switchedModel=true; DATA.loadedModelPath=DATA.agentModelPath; try{await OAI.writeStore(DATA);}catch(_){} }
         else agentLog('Could not load the agent model — continuing with whatever is currently loaded ('+(lr&&lr.error||'?')+')','warn');
       }
@@ -7952,7 +7968,7 @@ async function runAgentTask(){
       try{
         agentLog('Restoring previous model…','info');
         var rstore=DATA; try{rstore=await OAI.readStore();}catch(_){}
-        await OAI.loadModel({modelPath:prevModelPath,opts:{threads:rstore.resourceLimits?.cpuThreads||4,gpuLayers:rstore.resourceLimits?.gpuEnabled!==false?32:0,contextSize:6144}});
+        await OAI.loadModel({modelPath:prevModelPath,opts:{threads:rstore.resourceLimits?.cpuThreads||4,gpuLayers:rstore.resourceLimits?.gpuEnabled!==false?32:0}});
         DATA.loadedModelPath=prevModelPath; try{await OAI.writeStore(DATA);}catch(_){}
       }catch(_){}
     }

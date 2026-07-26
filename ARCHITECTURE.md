@@ -88,6 +88,23 @@ unattended, for however long it takes, and they get a finished model back.
 
 ---
 
+## Mac-specific optimization
+
+MacBooks don't have a separate GPU with its own memory the way a gaming PC does — but Apple
+Silicon shares one memory pool across the CPU, GPU, and Neural Engine (unified memory), so a
+Mac with a lot of RAM can actually hold a much bigger model/context than its raw GPU power
+alone would suggest. O-AI now detects the exact chip and RAM on launch and automatically
+raises the model's context window to match — instead of giving every machine the same flat
+default regardless of what it can actually handle.
+
+Being direct about scope: this ships the *auto-detection and context-tuning* piece. Two
+further ideas from the same insight are real but not yet built — recommending
+mixture-of-experts models (an architecture that needs less raw compute per token, a good fit
+for a memory-rich-but-compute-limited chip) and speculative decoding (a small draft model
+speeding up the big one). Both are legitimate next steps, not implemented yet.
+
+---
+
 ## The honest limit (important, and I'd rather say it myself)
 
 Fine-tuning makes a model *better at a style, or better grounded in specific knowledge*. It

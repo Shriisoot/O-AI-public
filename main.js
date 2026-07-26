@@ -2725,7 +2725,36 @@ ipcMain.handle('store-write', (_,d) => {
   writeStore(merged);
   return true;
 });
-ipcMain.handle('get-system-info', () => ({ platform:PLT, arch:os.arch(), cpuModel:os.cpus()[0]?.model||'', cpuCores:os.cpus().length, totalRAM:Math.round(os.totalmem()/(1024**3)), freeRAM:Math.round(os.freemem()/(1024**3)) }));
+// ── Apple Silicon: unified memory is a real advantage over a PC GPU's fixed VRAM —
+// CPU, GPU cores, and the Neural Engine all share one RAM pool, so a Mac with a lot of RAM
+// can hold a much bigger model/context than its raw GPU core count would suggest on paper.
+// This turns that into a concrete, honest recommendation instead of a flat default everyone
+// gets regardless of hardware.
+function _appleSiliconProfile() {
+  if (PLT !== 'darwin' || os.arch() !== 'arm64') return { isAppleSilicon: false };
+  const model = String(os.cpus()[0]?.model || '');
+  const m = model.match(/Apple\s+(M\d+)\s*(Pro|Max|Ultra)?/i);
+  const chipName = m ? ('Apple ' + m[1] + (m[2] ? ' ' + m[2] : '')) : (model || 'Apple Silicon');
+  const variant = (m && m[2] || '').toLowerCase();
+  const ramGB = Math.round(os.totalmem() / (1024 ** 3));
+  // GPU core counts aren't exposed by Node — infer a rough class from the chip variant, only
+  // to pick a sane recommendation, never claimed as an exact reading.
+  const gpuClass = variant === 'ultra' ? 'high' : variant === 'max' ? 'high' : variant === 'pro' ? 'mid' : 'base';
+  // Context scales with how much unified memory is actually free for the model to use —
+  // leave real headroom for the OS + the model's own weights, don't just grab everything.
+  const usableForCtxGB = Math.max(0, ramGB - 8);
+  let recommendedContext = 4096;
+  if (usableForCtxGB >= 48) recommendedContext = 32768;
+  else if (usableForCtxGB >= 24) recommendedContext = 16384;
+  else if (usableForCtxGB >= 12) recommendedContext = 8192;
+  // Metal offload is the fast path on Apple Silicon and shares the same RAM pool — no separate
+  // VRAM ceiling to hit the way a discrete PC GPU has, so offloading (almost) everything is the
+  // right default rather than something to ration.
+  const recommendedGpuLayers = 99;
+  const recommendedThreads = Math.max(2, os.cpus().length - 1);
+  return { isAppleSilicon: true, chipName, gpuClass, ramGB, recommendedContext, recommendedGpuLayers, recommendedThreads };
+}
+ipcMain.handle('get-system-info', () => ({ platform:PLT, arch:os.arch(), cpuModel:os.cpus()[0]?.model||'', cpuCores:os.cpus().length, totalRAM:Math.round(os.totalmem()/(1024**3)), freeRAM:Math.round(os.freemem()/(1024**3)), appleSilicon:_appleSiliconProfile() }));
 
 // ── Local browser history (consent-gated, this PC only) ────────────
 let _sqlJs = null;
@@ -5309,8 +5338,14 @@ ipcMain.handle('load-model', async(_,{modelPath,opts}) => {
   // to what VRAM allows, and the CPU handles the remaining layers — that's the "mix").
   const gpuOn = store.resourceLimits?.gpuEnabled !== false;
   const userGpuLayers = store.resourceLimits?.gpuLayers; // 0 = auto
-  const ctxPref = (opts && opts.contextSize) || store.resourceLimits?.contextSize || 6144;
-  log(`[load-model] Hybrid compute: ${threads} CPU threads (of ${cores} cores), GPU ${gpuOn?'on':'off'}${userGpuLayers?(', '+userGpuLayers+' layers pinned'):''}`);
+  // Apple Silicon gets a RAM-aware default instead of the flat 6144 everyone else falls back
+  // to — a Mac with 48GB+ of unified memory can genuinely afford a much bigger context window,
+  // and that headroom was previously left on the table.
+  const asProfile = _appleSiliconProfile();
+  const autoCtx = asProfile.isAppleSilicon ? asProfile.recommendedContext : 6144;
+  const ctxPref = (opts && opts.contextSize) || store.resourceLimits?.contextSize || autoCtx;
+  log(`[load-model] Hybrid compute: ${threads} CPU threads (of ${cores} cores), GPU ${gpuOn?'on':'off'}${userGpuLayers?(', '+userGpuLayers+' layers pinned'):''}`
+    + (asProfile.isAppleSilicon ? `, ${asProfile.chipName} detected (${asProfile.ramGB}GB unified memory → ${ctxPref} ctx)` : ''));
 
   const { statSync } = require('fs');
   const fileMB = (() => { try { return statSync(modelPath).size / (1024*1024); } catch { return 9999; } })();
