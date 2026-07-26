@@ -65,7 +65,8 @@ docs assistant, a specialist persona).
 
 If you want something genuinely deep — not just "knows some documents" but *actually
 fine-tuned* to be excellent at one subject — O-AI has a full training pipeline for that too.
-You give it a topic and a GPU, and it does everything a machine learning engineer would do by
+You just give it a topic. **You don't need a GPU — we train it on ours** and hand you back a
+finished model file. The pipeline does everything a machine learning engineer would do by
 hand:
 
 1. **Finds or builds a training dataset.** It checks if a good one already exists online. If
@@ -81,8 +82,9 @@ hand:
    actually got better, not just different.
 5. **Exports a finished model file** you can load straight into the app.
 
-The whole thing is one command: *"build me an AI that's a [topic] expert"* — and it runs
-unattended for however long it takes.
+From the user's side, it's just: *"build me an AI that's a [topic] expert."* Everything
+after that — the GPU time, the dataset work, the training run — happens on our infrastructure,
+unattended, for however long it takes, and they get a finished model back.
 
 ---
 
