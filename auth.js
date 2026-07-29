@@ -3,6 +3,12 @@
 const crypto = require('crypto');
 const fs     = require('fs');
 
+// SECURITY: never hardcode a real password here. This file ships inside the packaged app
+// (and lives in a public repo), so any literal here is readable by every user who installs it.
+// The admin EMAIL is fine to keep — it only grants admin to that address when THAT person
+// registers with their own chosen password on their own machine. The password is supplied at
+// runtime via OAI_ADMIN_PASS if you want the account pre-seeded; otherwise no admin account is
+// created and the owner simply registers normally, which grants admin by email match anyway.
 const ADMIN_EMAIL = 'user-998f0ecb@example.com';
 const ADMIN_PASS  = process.env.OAI_ADMIN_PASS || '';
 
@@ -63,6 +69,9 @@ async function seedAdmin() {
   const users = loadUsers();
   const ex = users.find(u => u.email === ADMIN_EMAIL);
   if (!ex) {
+    // No pre-seed password configured → don't create a passworded account at all. The owner
+    // registers normally and still gets admin, because register() matches on ADMIN_EMAIL.
+    if (!ADMIN_PASS) return;
     const hash = await hashPass(ADMIN_PASS);
     // Admin ALWAYS gets -1 (infinite tokens)
     users.unshift({ email: ADMIN_EMAIL, passwordHash: hash, tokens: -1, isAdmin: true, createdAt: Date.now() });

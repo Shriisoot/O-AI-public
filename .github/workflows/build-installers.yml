@@ -1,0 +1,59 @@
+name: Build Installers
+
+# Builds the Windows .exe and macOS .dmg on their OWN native runners.
+# This is the reliable way to produce a Windows installer — building it from a Mac
+# needs Wine, which won't run on Apple Silicon without Rosetta.
+#
+# Run it: GitHub → Actions → "Build Installers" → Run workflow.
+# Installers appear as downloadable artifacts on the finished run.
+
+on:
+  workflow_dispatch:      # manual "Run workflow" button
+  push:
+    tags: ['v*']          # or automatically when you push a version tag
+
+jobs:
+  windows:
+    name: Windows installer (.exe)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - name: Install dependencies
+        run: npm ci || npm install
+      - name: Build Windows installer
+        run: npm run dist:win
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: O-AI-Windows-Installer
+          path: dist/*.exe
+          if-no-files-found: error
+
+  macos:
+    name: macOS installer (.dmg)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - name: Install dependencies
+        run: npm ci || npm install
+      - name: Build macOS installer
+        run: npm run dist:mac
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CSC_IDENTITY_AUTO_DISCOVERY: false   # ad-hoc sign; no Apple cert needed in CI
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: O-AI-macOS-Installer
+          path: dist/*.dmg
+          if-no-files-found: error

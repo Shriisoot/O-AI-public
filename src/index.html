@@ -2539,6 +2539,13 @@ function launchUI(){
     try{OAI.onExternalAgentTask&&OAI.onExternalAgentTask(d=>{try{startAgentFromExternal(d&&d.goal);}catch(_){}});}catch{}
     // Phone asked to email but no SMTP is set up → open the signed-in Gmail compose in the browser.
     try{OAI.onRelayGmailCompose&&OAI.onRelayGmailCompose(d=>{try{gmailComposeSend(d.to,d.subject,d.body,true,d.from);}catch(_){}});}catch{}
+    // Cloud brain failed and we silently answered with a weaker fallback. The user MUST see this,
+    // otherwise "my API key is set" + "the agent is dumb" look unrelated when they're the same bug.
+    try{OAI.onBrainDegraded&&OAI.onBrainDegraded(function(d){
+      var msg='Your cloud brain didn\'t answer — '+((d&&d.reason)||'unknown error')+'. I used the local model instead, so answers will be weaker until it\'s fixed. Check Settings → Providers → Test.';
+      try{ notify(msg,'var(--gold)'); }catch(_){}
+      try{ agentLog(msg,'warn'); }catch(_){}
+    });}catch{}
     OAI.engineStatus().then(async d=>{
       instFiles=d.installedModels||[];applyEngineStatus(d);
       // The model is in-memory state that does NOT survive an app restart, but
@@ -5124,6 +5131,31 @@ function agentProgress(pct,text){
   var b=document.getElementById('agent-prog-bar'),t=document.getElementById('agent-progress-text');
   if(b)b.style.width=pct+'%'; if(t)t.textContent=text||'';
 }
+// ── Vague-input guard ──────────────────────────────────────────────────────────────
+// "research about something", "open that", "email him" — the regexes below happily capture
+// the literal placeholder word and the agent then goes and researches the word "something".
+// A placeholder is NOT a task. Anything matching this needs a follow-up question instead.
+var _VAGUE_RX=/^(?:something|anything|some\s*thing|stuff|things?|it|this|that|those|these|the\s+(?:thing|topic|subject|site|website|page|link|url|app|file|one)|a\s+(?:thing|topic|website|site|file)|him|her|them|someone|somebody|anyone|whatever|idk|dunno|etc\.?|and|or|the|a|an|my|your|placeholder|todo|tbd|n\/?a|none|null|undefined|xyz|abc|example|example\.com|foo|bar|test)$/i;
+function isVagueValue(v){
+  var s=String(v==null?'':v).trim().replace(/^["'<(\[]+|["'>)\]]+$/g,'').replace(/[.!?,;:]+$/,'').trim();
+  if(!s) return true;
+  if(_VAGUE_RX.test(s)) return true;
+  if(s.length<2) return true;                 // a single stray character is never a real topic
+  if(!/[a-z0-9]/i.test(s)) return true;       // pure punctuation
+  return false;
+}
+// Ask the user to fill in the blank instead of silently acting on a placeholder.
+// Returns the clarified value, or '' if the user cancelled / gave nothing usable.
+async function askToClarify(question,placeholder){
+  agentLog(question,'warn');
+  try{ if(typeof speak==='function'&&typeof voiceOn!=='undefined'&&voiceOn) speak(question); }catch(_){}
+  var ans=null;
+  try{ ans=window.prompt(question,placeholder||''); }catch(_){ ans=null; }
+  if(ans==null) { agentLog('Cancelled — nothing was run.','warn'); return ''; }
+  ans=String(ans).trim();
+  if(isVagueValue(ans)){ agentLog('Still not specific enough — stopping instead of guessing.','warn'); return ''; }
+  return ans;
+}
 function setAgentMode(on){
   agentActive=on;
   var dot=document.getElementById('agent-mode-dot'),lbl=document.getElementById('agent-mode-label'),
@@ -5994,6 +6026,13 @@ async function executeAgentStep(step,num,total){
           }
         }catch(_){}
       }
+      // Honest outcome: if every search came back empty AND the summariser didn't run, this
+      // was NOT a successful research run. Reporting a green "complete (0 sources)" was the
+      // agent lying about its own result.
+      if(!_rqAll.length){
+        agentLog('I couldn\'t find any sources for that. Check that Network is ON (top bar), then try a more specific topic.','err');
+        return{ok:false,error:'No sources found — network off or topic too vague'};
+      }
       agentLog('Research complete ('+_rqAll.length+' sources)','ok');
       return{ok:true};
     } else if(step.type==='set_clipboard'||step.type==='clipboard'){
@@ -6280,7 +6319,14 @@ async function executeAgentStep(step,num,total){
       return{ok:true};
     }
     return{ok:true};
-  } catch(err){ agentLog('err: '+err.message,'err'); return{ok:false,error:err.message}; }
+  } catch(err){
+    // Never show a raw JS exception to the user ("err: Cannot read properties of undefined").
+    // Say which step broke, in plain language, and keep the technical text for the console.
+    var _sd=(step&&(step.description||step.type))||'that step';
+    agentLog('Something went wrong while doing "'+_sd+'" — I stopped there instead of guessing. Press Start to retry, or reword the task.','err');
+    try{ console.error('[agent step failed]', step&&step.type, err); }catch(_){}
+    return{ok:false,error:'Failed at: '+_sd,detail:err&&err.message};
+  }
 }
 // Fast-path: handle simple, common requests (open/visit/search/close/media/screenshot/volume/shutdown)
 // directly via the smart command parser in main.js — no LLM round-trip, no chance of
@@ -6313,7 +6359,31 @@ async function runFastPathStep(task){
     }
     return {ok:allOk,result:multiMsg.join('. ')};
   }
-  if(r.type==='app_not_found'){ agentLog(r.error,'warn'); return null; }
+  // Vague target ("open something") — ask what, then actually run it, instead of dead-ending.
+  if(r.type==='needs_clarification'){
+    var _ncAns=await askToClarify(r.question||'What would you like me to open?','');
+    if(!_ncAns) return {ok:false,error:'cancelled'};
+    return await runFastPathStep('open '+_ncAns);
+  }
+  // App genuinely not found: don't just dump an error and give up. Offer the web instead,
+  // which is nearly always what the user actually wanted when the app isn't installed.
+  if(r.type==='app_not_found'){
+    agentLog(r.error,'warn');
+    var _anfTgt=(r.target||'').trim();
+    if(_anfTgt&&!isVagueValue(_anfTgt)){
+      var _anfGo=false;
+      try{ _anfGo=window.confirm('I couldn\'t find "'+_anfTgt+'" installed on this PC.\n\nSearch the web for it instead?'); }catch(_){ _anfGo=false; }
+      if(_anfGo){
+        try{
+          var _anfUrl='https://www.google.com/search?q='+encodeURIComponent(_anfTgt);
+          if(OAI.openUrl) await OAI.openUrl(_anfUrl); else await OAI.shell('start "" "'+_anfUrl+'"');
+          agentLog('Searched the web for "'+_anfTgt+'" instead.','ok');
+          return {ok:true};
+        }catch(_){}
+      }
+    }
+    return null;
+  }
   if(r.type==='cmd'){ var cr=r.result||(r.ok?'Done':'Failed'); agentLog(cr,r.ok?'ok':'err'); return {ok:r.ok,result:cr}; }
   if(r.ok===false) return null;
   return {ok:true};
@@ -6579,6 +6649,13 @@ async function runAgentTask(){
   var inp=document.getElementById('agent-task-inp');
   var task=inp?inp.value.trim():'';
   if(!task){agentLog('Enter a task first','warn');return;}
+  // A task that is ONLY a placeholder ("something", "do it") can't be planned. Ask up front
+  // rather than letting the planner invent an action around a meaningless word.
+  if(isVagueValue(task)){
+    var _vt=await askToClarify('What would you like me to do? Be specific about the task.','');
+    if(!_vt){ return; }
+    task=_vt; if(inp)inp.value=_vt;
+  }
   agentRunning=true; agentStopReq=false; agentPaused=false;
   var sb=document.getElementById('agent-start-btn');
   if(sb)sb.disabled=true;
@@ -6633,6 +6710,11 @@ async function runAgentTask(){
       if(_icTM) _icTgt=_icTM[1];
       if(!_icTgt){ var _icDm=task.match(/\b([a-z0-9][a-z0-9-]*\.(?:com|net|org|io|dev|me|co|in|app|xyz|tech))\b/i); if(_icDm) _icTgt=_icDm[1]; }
       if(!_icQ&&_icTgt) _icQ=_icTgt;
+      // Don't run an incognito search for the literal word "something"/"it".
+      if(_icQ&&isVagueValue(_icQ)){
+        _icQ=await askToClarify('What should I search for in incognito?','');
+        if(!_icQ){ agentRunning=false; if(sb)sb.disabled=false; return; }
+      }
       if(_icQ){
         agentLog('Incognito search: "'+_icQ+'"'+(_icTgt?' → '+_icTgt:'')+(_icRep>1?' × '+_icRep+' times':''),'info');
         var _icOk=0, _icFail=0;
@@ -7011,6 +7093,11 @@ async function runAgentTask(){
       || task.match(/(?:research|learn about|look up)\s+(.+?)\s+(?:and\s+)?(?:save|write|export|store)\s+(?:it\s+)?(?:in\s+|to\s+|as\s+)?([\w][\w.-]+\.txt)/i);
     if(_rsFpM&&OAI.webSearch&&OAI.chat){
       var _rsTopic=(_rsFpM[1]||'').trim();
+      // "research about something and save it" → ask WHAT, don't research the word "something".
+      if(isVagueValue(_rsTopic)){
+        _rsTopic=await askToClarify('What should I research? Give me the actual topic.','');
+        if(!_rsTopic){ agentRunning=false; if(sb)sb.disabled=false; return; }
+      }
       var _rsFn=(_rsFpM[2]||(_rsTopic.substring(0,20).replace(/\s+/g,'_')+'.txt')).trim();
       if(!_rsFn.includes('.')) _rsFn+='.txt';
       var _rsOutPath=expandAgentPath('%USERPROFILE%/Desktop/'+_rsFn);
@@ -7698,18 +7785,23 @@ async function runAgentTask(){
       +(userContext?('\n\n[Context about the user, for better decisions — not part of the task]\n'+userContext):'')
       +(_swCtx?('\n\n'+_swCtx):'')
       +_preScreenCtx;
-    // Coding tasks need more tokens — a complete script can be 500+ tokens on its own
+    // Coding tasks need more tokens — a complete script can be 500+ tokens on its own.
+    // BIG-BRAIN AWARENESS: every limit below was sized for a ~6144-token LOCAL model. When a
+    // cloud API key (GPT-4o / Claude / Gemini, 128K-200K context) or a remote worker is the
+    // active brain, throttling to those tiny limits actively made the agent DUMBER than the
+    // model the user paid for — it trimmed away its own examples and truncated its own plans
+    // for no reason. Scale both limits to the real brain in use.
+    var _bigBrain=(typeof __cloudActive!=='undefined'&&__cloudActive)||(typeof __remoteActive!=='undefined'&&__remoteActive);
     var _isCodingTask=/\b(write|create|build|make|code|program|script|develop|generate)\b.{0,40}\b(app|application|website|web app|script|program|tool|game|bot|api|function|class|code|html|python|javascript|js|py|powershell|batch)\b/i.test(task);
-    var _planTokens=_isCodingTask?3000:1400;
+    var _planTokens=_bigBrain?(_isCodingTask?8000:4000):(_isCodingTask?3000:1400);
     var planChat=async function(extraSys){
-      // Coding tasks get 3000 tokens so a full script fits in the plan.
-      // Regular tasks get 1400 — enough for a 4-5 step JSON plan with email body.
+      // Coding tasks get more tokens so a full script fits in the plan.
       var _fullSys=sysPrompt+(extraSys?('\n\n'+extraSys):'');
-      // Safety guard: if sys prompt is too long for the model context (~6144 tok ≈ 22000 chars),
-      // trim the EXAMPLES block — keep the RULES and HOW TO THINK (most important) and the
-      // last few examples (closest to what the model just saw) so it still has guidance.
+      // Safety guard: if sys prompt is too long for the model context, trim the EXAMPLES block —
+      // keep the RULES and HOW TO THINK (most important) and the last few examples. A cloud model
+      // has room for the whole prompt, so this trimming should effectively never fire for it.
       // 1 token ≈ 4 chars for English text.
-      var _maxSysChars=18000; // ~4500 tokens — leaves room for user message + response
+      var _maxSysChars=_bigBrain?120000:18000; // local: ~4500 tok. cloud: no practical need to trim.
       if(_fullSys.length>_maxSysChars){
         var _exIdx=_fullSys.indexOf('━━ EXAMPLES ━━');
         if(_exIdx>-1){
@@ -7726,10 +7818,12 @@ async function runAgentTask(){
       }
       // Inject AI-generated training examples directly into the system prompt
       // after the trimmer so they're always present and treated as authoritative.
-      // Cap at 5 examples (~2500 chars) so we stay within context.
+      // Local model: cap at 5 examples (~2500 chars) to stay within its small context.
+      // Cloud/remote brain: it has room for far more of the user's own trained examples,
+      // and those are the highest-value context we have — don't throw them away.
       var _aiTrainItems=(DATA.agentTraining&&DATA.agentTraining.items||[]).filter(function(x){return x.type==='ai-teach';});
-      if(_aiTrainItems.length && _fullSys.length<15500){
-        var _aiEx=_aiTrainItems.slice(0,5).map(function(x){return (x.text||'').trim().substring(0,480);}).join('\n\n');
+      if(_aiTrainItems.length && _fullSys.length<(_bigBrain?100000:15500)){
+        var _aiEx=_aiTrainItems.slice(0,_bigBrain?40:5).map(function(x){return (x.text||'').trim().substring(0,_bigBrain?2000:480);}).join('\n\n');
         _fullSys=_fullSys.replace('Output ONLY the JSON object. No explanation.',
           '━━ AI-TRAINED EXAMPLES — copy these plan patterns exactly ━━\n\n'+_aiEx+'\n\nOutput ONLY the JSON object. No explanation.');
       }
@@ -7800,6 +7894,23 @@ async function runAgentTask(){
         return _placeholderRx.test(u);
       });
       if(_badUrlStep) return false;
+
+      // ── PLACEHOLDER PAYLOAD GUARD (all step types, not just URLs) ──
+      // The URL guard above only covered open_url/type_url/navigate_to. A plan that says
+      // deep_research{topic:"something"} or web_search{query:"it"} is equally useless and
+      // used to sail straight through and actually run.
+      var _payloadFields={deep_research:['topic','query'],research:['topic','query'],web_search:['query'],
+        play_youtube:['query'],youtube_play:['query'],search_and_click:['query'],read_website:['url'],
+        fetch_url:['url'],open_app:['app','target','name'],gmail_send:['to'],create_file:['path'],
+        open_folder:['path'],read_file:['path'],open_social:['platform']};
+      var _badPayload=steps.some(function(s){
+        var fields=_payloadFields[s&&s.type]; if(!fields) return false;
+        return fields.some(function(f){
+          if(s[f]===undefined||s[f]===null) return false;   // absent is fine, the step may not need it
+          return isVagueValue(s[f]);
+        });
+      });
+      if(_badPayload) return false;
 
       // ── Browser-history tasks: must analyse/read history, never browse the web ──
       if(/\b(browser|browsing)\s*(history|habits|data)/i.test(tl)){
@@ -7903,9 +8014,16 @@ async function runAgentTask(){
         if(el){el.style.background='rgba(245,158,11,.12)';el.style.color='#f59e0b';el.style.borderColor='rgba(245,158,11,.4)';}
         var res;
         try{
+          // Steps that WAIT FOR A HUMAN must not be raced against a robot timeout. With the old
+          // flat 20s race, the user had under 20 seconds to read and answer a question; after
+          // that the step was marked failed, the plan moved on without the answer, and the late
+          // answer could bleed into a later step's fields. Give human steps a long budget.
+          var _stepType=(steps[i]&&steps[i].type)||'';
+          var _waitsForHuman=/^(ask_user|confirm|ask|prompt_user|await_user)$/i.test(_stepType);
+          var _stepMs=_waitsForHuman?600000:20000;   // 10 min for a human, 20s for a machine step
           res=await Promise.race([
             executeAgentStep(steps[i],i+1,steps.length),
-            new Promise(function(_,rej){setTimeout(function(){rej(new Error('Step timed out (20s)'));},20000);})
+            new Promise(function(_,rej){setTimeout(function(){rej(new Error(_waitsForHuman?'No answer given (10 min)':'Step timed out (20s)'));},_stepMs);})
           ]);
         }catch(e){
           agentLog('Step '+(i+1)+' error: '+e.message+' — trying to recover','warn');

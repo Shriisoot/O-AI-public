@@ -3364,6 +3364,17 @@ const SITE_MAP = {
   zerodha:'https://kite.zerodha.com', groww:'https://groww.in', moneycontrol:'https://www.moneycontrol.com',
   ndtv:'https://www.ndtv.com', thehindu:'https://www.thehindu.com', timesofindia:'https://timesofindia.indiatimes.com',
 };
+// A placeholder is not an app name. "open something" / "open that" used to be taken literally,
+// searched the filesystem for an app called "something", and dead-ended with
+// 'Could not find app or site "something"'. These need a clarifying question, not a failed launch.
+const _VAGUE_TARGET_RX = /^(?:something|anything|some\s*thing|stuff|things?|it|this|that|those|these|the\s+(?:thing|app|one|site|website|page|link|url|file)|a\s+(?:thing|app|site|website|file)|whatever|idk|dunno|someone|somebody|placeholder|todo|tbd|n\/?a|none|null|undefined|xyz|abc|example|foo|bar)$/i;
+function isVagueTarget(t) {
+  const s = String(t == null ? '' : t).trim().replace(/^["'<(\[]+|["'>)\]]+$/g, '').replace(/[.!?,;:]+$/, '').trim();
+  if (!s) return true;
+  if (_VAGUE_TARGET_RX.test(s)) return true;
+  if (!/[a-z0-9]/i.test(s)) return true;
+  return false;
+}
 // Decide if a single target word/phrase is a known/likely *website* (vs. a desktop app)
 function siteForTarget(target) {
   // Strip common noise suffixes before matching: "gmail tab" → "gmail", "youtube page" → "youtube"
@@ -3597,6 +3608,13 @@ async function parseSingleCommand(text) {
       if (startsWithKnownVerb(tgt) && !/^(?:open|launch|start|run)\b/i.test(tgt)) {
         const sub = await parseSingleCommand(tgt);
         if (sub) { results.push(sub); continue; }
+      }
+      // "open something" / "open that" — ask what, don't hunt the disk for an app named "something".
+      if (isVagueTarget(tgt)) {
+        results.push({ ok: false, type: 'needs_clarification', target: tgt,
+          question: 'What would you like me to open?',
+          error: 'I need to know what to open — "' + tgt + '" isn\'t specific enough. Tell me the app or website name.' });
+        continue;
       }
       const site = siteForTarget(tgt);
       if (site) {
@@ -4213,24 +4231,65 @@ async function providerChat(messages, maxTokens) {
   const model = (cfg.models && cfg.models[pid]) || prov.defaultModel;
   return callProvider(prov, key, model, messages, maxTokens);
 }
+// Turn a raw provider error into something a human can act on, WITHOUT naming the provider
+// (O-AI's identity is that it is the brain, not a wrapper — see _enforceIdentity).
+function _degradeReason(raw) {
+  const s = String(raw || '').toLowerCase();
+  if (/401|unauthor|incorrect api key|invalid.*key|api key/.test(s)) return 'the API key was rejected (check for a typo, or a revoked key)';
+  if (/429|rate|quota|exceed|insufficient|credit|billing/.test(s))   return 'the key hit its rate limit or ran out of credit';
+  if (/404|model.*(not found|does not exist)|no such model/.test(s)) return 'the model name on that key doesn\'t exist (use ↻ next to Model in Settings to load the real list)';
+  if (/timed out|timeout|etimedout/.test(s))                          return 'the request timed out';
+  if (/enotfound|econnrefused|network|dns|offline/.test(s))           return 'it couldn\'t be reached (network issue)';
+  return String(raw || 'unknown error').slice(0, 140);
+}
+// Tell the RENDERER when we silently fell back, so the user finds out from the UI instead of
+// from a log file they'll never open. De-duplicated per reason so it can't spam the panel.
+const _degradedSeen = new Set();
+function _notifyDegraded(reason) {
+  try {
+    const key = String(reason).slice(0, 80);
+    if (_degradedSeen.has(key)) return;
+    _degradedSeen.add(key);
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('brain-degraded', { reason });
+  } catch (_) {}
+}
 // Shared chat entry: cloud provider (if selected) → remote worker → local model.
 async function llmChat(messages, maxTokens) {
-  try { const pc = await providerChat(messages, maxTokens); if (pc) { if (pc.ok) return pc; log('[provider] ' + (pc.error || 'failed') + ' → falling back'); } }
-  catch (e) { log('[provider] error: ' + e.message); }
+  let _degraded = null;
+  try {
+    const pc = await providerChat(messages, maxTokens);
+    if (pc) {
+      if (pc.ok) return pc;
+      // The user explicitly chose a cloud brain and it failed. Silently answering with a much
+      // weaker local model and saying nothing is why "it doesn't work as good as it should" —
+      // the key was never actually being used and nothing on screen said so.
+      _degraded = _degradeReason(pc.error);
+      log('[provider] ' + (pc.error || 'failed') + ' → falling back');
+    }
+  }
+  catch (e) { _degraded = _degradeReason(e.message); log('[provider] error: ' + e.message); }
   const rc = remoteConfig();
   if (rc.enabled && rc.url) {
     const r = await _postJson(rc.url.replace(/\/$/, '') + '/chat', { messages, maxTokens: maxTokens || 1024 }, _decSecret(rc.tokenEnc), 180000);
-    if (r && r.ok) { r.via = 'remote'; return r; }
+    if (r && r.ok) { r.via = 'remote'; if (_degraded) { r.degraded = _degraded; _notifyDegraded(_degraded); } return r; }
+    if (!_degraded) _degraded = 'the remote worker was unreachable';
     log('[remote] chat fell back to local: ' + (r && r.error || 'unreachable'));
   }
+  if (_degraded) _notifyDegraded(_degraded);
   const e = await getEngine();
   if (!e) return { ok: false, error: 'Engine not available: ' + (engineError || 'unknown') };
   if (!e.getStatus().loaded) {
     const cfg = providersConfig();
-    if (cfg.active && cfg.active !== 'local') return { ok: false, error: 'Cloud provider failed and no local model loaded — check your API key in Settings.' };
+    if (cfg.active && cfg.active !== 'local') {
+      // Say WHY it failed, not just that it did — this is the message the user actually needs.
+      return { ok: false, error: 'Your cloud brain couldn\'t answer — ' + (_degraded || 'unknown error')
+        + '. There\'s also no local model loaded as a backup. Fix the key in Settings → Providers (use Test), or load a model in Model Manager.' };
+    }
     return { ok: false, error: (rc.enabled ? 'Remote unreachable and no local model loaded.' : 'No model loaded. Go to Model Manager and load a model first.') };
   }
-  return e.chat(messages, maxTokens || null);
+  const lr = await e.chat(messages, maxTokens || null);
+  if (_degraded && lr && lr.ok) lr.degraded = _degraded;   // answered, but weaker than the user expects
+  return lr;
 }
 ipcMain.handle('providers-get', () => {
   const c = providersConfig(); const has = {};
@@ -4591,13 +4650,26 @@ function _parseAction(body) {
     if (sm) { subject = sm[1].trim(); msg = msg.replace(sm[0], '').replace(/^[\s:,\-]+/, '').trim(); }
     return { type:'email', payload:addr, subject, body:msg, from, label:addr };
   }
-  if ((m = body.match(/^(?:search|google|look up|find|search for)\s+(?:for\s+)?(.+)/i))) return { type:'search', payload:m[1].trim() };
-  if ((m = body.match(/^(?:navigate to|directions to|take me to)\s+(.+)/i)))            return { type:'maps',   payload:m[1].trim() };
+  // Every branch below captures free text and acts on it. A placeholder ("search for something",
+  // "open that") must become a QUESTION back to the phone, never a real action on garbage input.
+  const _vague = (v) => ({ type: 'clarify', payload: '', question: v });
+  if ((m = body.match(/^(?:search|google|look up|find|search for)\s+(?:for\s+)?(.+)/i))) {
+    const q = m[1].trim();
+    return isVagueTarget(q) ? _vague('What should I search for?') : { type:'search', payload:q };
+  }
+  if ((m = body.match(/^(?:navigate to|directions to|take me to)\s+(.+)/i))) {
+    const p = m[1].trim();
+    return isVagueTarget(p) ? _vague('Where do you want directions to?') : { type:'maps', payload:p };
+  }
   if ((m = body.match(/^(?:call|dial)\s+(.+)/i)))                                       return { type:'call',   payload:m[1].trim() };
   if ((m = body.match(/^(?:text|message|sms)\s+(.+)/i)))                                return { type:'message',payload:m[1].trim() };
-  if ((m = body.match(/^(?:play)\s+(.+)/i)))                                            return { type:'search', payload:m[1].trim() };
+  if ((m = body.match(/^(?:play)\s+(.+)/i))) {
+    const p = m[1].trim();
+    return isVagueTarget(p) ? _vague('What should I play?') : { type:'search', payload:p };
+  }
   if ((m = body.match(/^(?:open|launch|start|go to|visit)\s+(.+)/i))) {
     const target = m[1].trim();
+    if (isVagueTarget(target)) return _vague('What would you like me to open?');
     const key = target.toLowerCase().replace(/^the\s+/, '').replace(/\s+(website|app)$/, '').replace(/\.(com|org|net|io|app)$/, '').trim();
     if (_ASSIST_SITES[key]) return { type:'open_url', payload:_ASSIST_SITES[key], label:key };
     if (/\.[a-z]{2,}(\/|$)/i.test(target)) return { type:'open_url', payload:/^https?:\/\//i.test(target)?target:('https://'+target) };
@@ -4642,6 +4714,9 @@ function _parseAssistantIntent(raw) {
 }
 async function _executePcAction(act) {
   try {
+    // The phone said something too vague to act on. Ask, don't guess — answering with a real
+    // question is a successful turn, so it comes back as ok:true and shows up in the chat.
+    if (act.type === 'clarify') return { ok:true, msg: act.question || 'Could you be more specific?' };
     if (act.type === 'open_url') { shell.openExternal(act.payload); return { ok:true, msg:'Opened ' + (act.label || act.payload) + ' on your PC.' }; }
     if (act.type === 'search')   { shell.openExternal('https://www.google.com/search?q=' + encodeURIComponent(act.payload)); return { ok:true, msg:'Searched Google for "' + act.payload + '" on your PC.' }; }
     if (act.type === 'maps')     { shell.openExternal('https://www.google.com/maps/search/' + encodeURIComponent(act.payload)); return { ok:true, msg:'Opened a map for ' + act.payload + ' on your PC.' }; }

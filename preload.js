@@ -117,6 +117,7 @@ contextBridge.exposeInMainWorld('oai', {
   onWebAnalysis:      cb=>ipcRenderer.on('web-analysis-progress',(_,d)=>cb(d)),
   onExternalAgentTask:cb=>ipcRenderer.on('external-agent-task',(_,d)=>cb(d)), // extension → desktop app handoff
   onRelayGmailCompose:cb=>ipcRenderer.on('relay-gmail-compose',(_,d)=>cb(d)), // phone email with no SMTP → open signed-in Gmail
+  onBrainDegraded:    cb=>ipcRenderer.on('brain-degraded',    (_,d)=>cb(d)), // cloud brain failed, answered with a weaker fallback
   // Misc
   setTrayStatus:    s   =>ipcRenderer.send('tray-status',s),
   // Computer control

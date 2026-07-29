@@ -56,3 +56,14 @@ credentials.json
 O-Ai DOC PROMPT/
 Start_here.txt
 o-ai Fable prompt.md
+
+# Firebase / mobile app secrets — identifies YOUR project, must never be public
+**/GoogleService-Info.plist
+**/google-services.json
+
+# Anything that looks like a key or cert
+*.pem
+*.key
+*.p12
+*.mobileprovision
+*.keystore

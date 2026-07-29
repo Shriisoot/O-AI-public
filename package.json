@@ -1,7 +1,7 @@
 {
   "name": "o-ai",
   "version": "1.0.0",
-  "description": "O-AI — a fully local AI desktop app, with a phone companion linked over Firebase.",
+  "description": "O-AI \u2014 a fully local AI desktop app, with a phone companion linked over Firebase.",
   "author": "O-AI",
   "main": "main.js",
   "type": "commonjs",
@@ -11,18 +11,36 @@
     "dist": "electron-builder",
     "dist:mac": "electron-builder --mac",
     "dist:win": "electron-builder --win",
-    "pack": "electron-builder --dir"
+    "pack": "electron-builder --dir",
+    "dist:all": "electron-builder -mw"
   },
   "build": {
     "appId": "com.oai.desktop",
     "productName": "O-AI",
     "files": [
       "**/*",
+      "!**/*.md",
+      "!dist/**",
       "!TrailFULL/**",
       "!o-code-demo/**",
       "!test/**",
-      "!**/*.md",
-      "!dist/**"
+      "!training/**",
+      "!mobile/**",
+      "!chrome-extension/**",
+      "!O-Ai DOC PROMPT/**",
+      "!.git/**",
+      "!.github/**",
+      "!**/.DS_Store",
+      "!**/*.log",
+      "!oai-debug.log",
+      "!**/*.map",
+      "!**/.env*",
+      "!**/*.pem",
+      "!**/*.key",
+      "!**/*.plist",
+      "!install-and-run.*",
+      "!find-electron.js",
+      "!Start_here.txt"
     ],
     "directories": {
       "output": "dist",
@@ -48,8 +66,9 @@
       "category": "public.app-category.productivity",
       "icon": "build/icon.png",
       "darkModeSupport": true,
-      "hardenedRuntime": false,
-      "gatekeeperAssess": false
+      "hardenedRuntime": true,
+      "gatekeeperAssess": false,
+      "artifactName": "O-AI-${version}-${arch}.${ext}"
     },
     "win": {
       "target": [
@@ -60,7 +79,8 @@
           ]
         }
       ],
-      "icon": "build/icon.png"
+      "icon": "build/icon.png",
+      "artifactName": "O-AI-Setup-${version}.${ext}"
     },
     "linux": {
       "target": [
@@ -71,7 +91,33 @@
     },
     "nsis": {
       "oneClick": false,
-      "allowToChangeInstallationDirectory": true
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "O-AI",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "deleteAppDataOnUninstall": false
+    },
+    "asar": true,
+    "asarUnpack": [
+      "**/*.node"
+    ],
+    "dmg": {
+      "title": "O-AI ${version}",
+      "contents": [
+        {
+          "x": 140,
+          "y": 200,
+          "type": "file"
+        },
+        {
+          "x": 400,
+          "y": 200,
+          "type": "link",
+          "path": "/Applications"
+        }
+      ]
     }
   },
   "devDependencies": {
