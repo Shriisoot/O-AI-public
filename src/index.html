@@ -2402,10 +2402,10 @@ function launchUI(){
     // Wire mic button and wake test
     var _at=document.getElementById('agent-toggle-btn'); if(_at)_at.addEventListener('click',function(){setAgentMode(!agentActive);});
     var _as=document.getElementById('agent-start-btn');  if(_as)_as.addEventListener('click',runAgentTask);
-    // Ctrl+Enter or Shift+Enter submits the agent task without a newline
+    // Enter submits the agent task; Shift+Enter inserts a newline
     var _ati=document.getElementById('agent-task-inp');
     if(_ati) _ati.addEventListener('keydown',function(e){
-      if((e.ctrlKey||e.shiftKey)&&e.key==='Enter'){ e.preventDefault(); if(!agentRunning) runAgentTask(); }
+      if(e.key==='Enter'&&!e.shiftKey){ e.preventDefault(); if(!agentRunning) runAgentTask(); }
     });
     var _ap=document.getElementById('agent-pause-btn');  if(_ap)_ap.addEventListener('click',function(){agentPaused=!agentPaused;_ap.textContent=agentPaused?'Resume':'Pause';agentLog(agentPaused?'Paused':'Resumed','warn');});
     var _ast=document.getElementById('agent-stop-btn');  if(_ast)_ast.addEventListener('click',function(){agentStopReq=true;agentPaused=false;agentLog('STOP','err');});
@@ -8536,7 +8536,7 @@ function main(){
   const mi=$('msg-inp');
   if(mi){
     mi.addEventListener('input',()=>{resizeInp(mi);const c=Math.max(1,Math.ceil(mi.value.length/4));const tc=$('tok-cost');if(tc&&mi.value.length>10&&SESSION&&!SESSION.isAdmin)tc.textContent='~'+c+' tok';else if(tc)tc.textContent='';});
-    mi.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key==='Enter'){e.preventDefault();sendMsg();}});
+    mi.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();sendMsg();}});
     // Drag & drop files
     mi.addEventListener('dragover',e=>{e.preventDefault();$('inp-wrap')?.classList.add('drag-over');});
     mi.addEventListener('dragleave',()=>$('inp-wrap')?.classList.remove('drag-over'));

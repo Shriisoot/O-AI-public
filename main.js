@@ -966,11 +966,37 @@ ipcMain.handle('transcribe-audio', async (_, { samples, sampleRate, language }) 
 //    use (same pattern as Whisper) via kokoro-js. Generates a WAV the renderer
 //    plays. Graceful fallback if the package/model isn't available. ──
 let kokoroTTS = null, kokoroLoading = false, kokoroError = null;
+// kokoro-js's bundled voice loader resolves each voice .bin file via a broken relative path
+// (its `__dirname`/`import.meta.dirname` fallback does not point at its own package folder at
+// runtime), so it looks for the file in the wrong place — verified by direct reproduction: on
+// this project it looked for "voices/af_heart.bin" one directory ABOVE the actual project
+// instead of inside node_modules/kokoro-js/voices, so every single call failed with ENOENT.
+// Fix: intercept just that one narrow read pattern and redirect it to the real, known-good path
+// inside node_modules/kokoro-js/voices — everything else about the package works correctly.
+const _kokoroVoicesDir = path.join(__dirname, 'node_modules', 'kokoro-js', 'voices');
+const _kokoroVoiceReadRx = /[\\/]voices[\\/]([^\\/]+\.bin)$/;
+let _kokoroFsPatched = false;
+function _patchKokoroVoiceResolution() {
+  if (_kokoroFsPatched) return;
+  _kokoroFsPatched = true;
+  try {
+    const fsp = require('fs/promises');
+    const origReadFile = fsp.readFile.bind(fsp);
+    fsp.readFile = function (p, ...rest) {
+      if (typeof p === 'string') {
+        const m = _kokoroVoiceReadRx.exec(p);
+        if (m) return origReadFile(path.join(_kokoroVoicesDir, m[1]), ...rest);
+      }
+      return origReadFile(p, ...rest);
+    };
+  } catch (e) { log('[kokoro] could not patch voice file resolution: ' + e.message); }
+}
 async function getKokoroTTS() {
   if (kokoroTTS) return kokoroTTS;
   if (kokoroLoading) { while (kokoroLoading) await new Promise(r => setTimeout(r, 200)); return kokoroTTS; }
   kokoroLoading = true;
   try {
+    _patchKokoroVoiceResolution();
     const { KokoroTTS } = await import('kokoro-js');
     kokoroTTS = await KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX', { dtype: 'q8' });
     kokoroError = null; log('[kokoro] ready');
