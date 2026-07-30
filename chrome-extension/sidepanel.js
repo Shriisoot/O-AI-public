@@ -1300,9 +1300,94 @@ async function answerConversation(task) {
   return true;
 }
 
+// ───────────────────────── Gartic Phone auto-draw ─────────────────────────
+function garticExtractJson(text) {
+  if (!text) return null;
+  try { return JSON.parse(text); } catch (e) {}
+  const obj = text.match(/\{[\s\S]*\}/);
+  if (obj) { try { return JSON.parse(obj[0]); } catch (e) {} }
+  const arr = text.match(/\[[\s\S]*\]/);
+  if (arr) { try { return { strokes: JSON.parse(arr[0]) }; } catch (e) {} }
+  return null;
+}
+
+// Turn a subject into strokes: hand-made doodle → model → written word (always works).
+async function garticBuildStrokes(prompt) {
+  const G = window.OAIGartic;
+  const clean = String(prompt || '').trim();
+  if (!G) return { strokes: [], source: 'none' };
+
+  const doodle = G.doodleFor(clean);
+  if (doodle) return { strokes: doodle, source: 'doodle' };
+
+  try {
+    const sys = 'You convert a subject into a SIMPLE cartoon line drawing, like a quick doodle in a drawing game — recognizable but not realistic. '
+      + 'Output ONLY a JSON object, nothing else: {"strokes":[[[x,y],[x,y],...],...]}. '
+      + 'Each stroke is one pen line: a list of [x,y] points in a 0..1 square where (0,0) is top-left and (1,1) is bottom-right. '
+      + 'Use between 3 and 15 strokes. No text, no words, no explanation — JSON only.';
+    const r = await callModel([{ role: 'system', content: sys }, { role: 'user', content: 'Draw: ' + clean }], 1200);
+    if (r && r.ok && r.text) {
+      const j = garticExtractJson(r.text);
+      const strokes = j && G.sanitizeStrokes(j.strokes || j);
+      if (strokes && strokes.length) return { strokes, source: 'model' };
+    }
+  } catch (e) { /* fall through to text */ }
+
+  return { strokes: G.textStrokes(clean), source: 'text' };
+}
+
+async function garticDraw(promptOverride) {
+  if (state.busy) return;
+  if (!window.OAIGartic) { addMsg('ai', 'The drawing library didn\'t load — try reopening the panel.'); return; }
+  state.busy = true; $('send-btn').disabled = true;
+  try {
+    await refreshTab();
+    const url = (state.tab && state.tab.url) || '';
+    if (!/garticphone\.com/i.test(url)) {
+      addMsg('ai', 'Open the Gartic Phone drawing screen first (garticphone.com), then hit 🎨 Draw. I draw on whatever tab is active.');
+      return;
+    }
+
+    // Work out WHAT to draw: an explicit override, else the prompt shown on the page.
+    let prompt = String(promptOverride || '').trim();
+    if (!prompt) {
+      const rp = await bg({ type: 'GARTIC_READ_PROMPT' });
+      if (rp && rp.ok && rp.prompt) prompt = rp.prompt;
+    }
+    if (!prompt) {
+      addMsg('ai', 'I couldn\'t read the prompt off the page. Tell me what to draw like: <b>draw a cat</b> — and I\'ll draw it on the Gartic canvas.');
+      return;
+    }
+
+    addMsg('ai', '🎨 Drawing “' + prompt + '” on the Gartic canvas…');
+    const built = await garticBuildStrokes(prompt);
+    if (!built.strokes || !built.strokes.length) { addMsg('ai', 'I couldn\'t build a drawing for that. Try a simpler subject.'); return; }
+
+    const r = await bg({ type: 'GARTIC_DRAW', strokes: built.strokes });
+    if (r && r.ok) {
+      const how = built.source === 'doodle' ? 'a quick doodle' : built.source === 'model' ? 'a freehand sketch' : 'the word written out';
+      addMsg('ai', 'Done ✅ — drew ' + how + ' (' + r.strokes + ' strokes). If the pen/color looked off, pick a pen and colour on Gartic\'s toolbar first, then draw again.');
+    } else {
+      addMsg('ai', 'Couldn\'t draw: ' + ((r && r.error) || 'unknown') + '. Make sure you\'re on the draw screen with the canvas visible.');
+    }
+  } catch (e) {
+    addMsg('ai', 'Drawing failed: ' + e.message);
+  } finally {
+    state.busy = false; $('send-btn').disabled = false;
+  }
+}
+
 async function fastRoute(task) {
   const t = task.trim();
   const tl = t.toLowerCase();
+
+  // 0-gp) GARTIC DRAW → "draw a cat", "draw this in gartic", "gartic draw dog"
+  const gm = tl.match(/^(?:can you |please )?(?:gartic\s+)?draw\b(.*)$/i);
+  if (gm && (/garticphone\.com/i.test((state.tab && state.tab.url) || '') || /\bgartic\b/i.test(tl))) {
+    let subj = gm[1].replace(/\b(this|it|that|in|on|the|a|an|for me|please|gartic\s*phone|gartic)\b/gi, ' ').replace(/\s+/g, ' ').trim();
+    await garticDraw(subj);
+    return true;
+  }
 
   // 0) SMALLTALK / GREETING / "who are you" → answer directly, never search.
   if (isSmalltalk(t)) { await answerConversation(t); return true; }
@@ -1667,6 +1752,7 @@ document.querySelectorAll('.chip').forEach(c => c.addEventListener('click', asyn
   const act = c.dataset.act;
   if (act === 'learn-me') { state.busy = true; $('send-btn').disabled = true; try { await buildUserProfile({ force: true }); } finally { state.busy = false; $('send-btn').disabled = false; } return; }
   if (act === 'music') { state.busy = true; $('send-btn').disabled = true; try { await analyzeMusicTaste(); } finally { state.busy = false; $('send-btn').disabled = false; } return; }
+  if (act === 'gartic-draw') { await garticDraw(); return; }
   if (c.dataset.q) handleTask(c.dataset.q);
 }));
 

@@ -404,6 +404,121 @@ function _pageClickFirstVideo() {
   return { ok: false, error: 'No video result found yet (page may still be loading)' };
 }
 
+// ── Gartic Phone: read the prompt you're being asked to draw ──
+// Runs in the page. Best-effort: the drawing screen shows the sentence to draw
+// near the top. We look for it in a few likely spots and fall back gracefully.
+function _pageGarticReadPrompt() {
+  try {
+    const host = (location.hostname || '');
+    if (!/garticphone\.com/i.test(host)) return { ok: false, error: 'not-gartic', host };
+    // The draw screen puts the sentence in a header/label above the canvas.
+    const cands = [];
+    const push = (el) => { if (el) { const t = (el.textContent || '').trim(); if (t) cands.push(t); } };
+    // Common containers (class names change over time, so we search broadly).
+    document.querySelectorAll('header, .header, .sentence, .text, .title, h1, h2, h3, [class*="sentence"], [class*="prompt"], [class*="header"]').forEach(el => {
+      const t = (el.textContent || '').trim();
+      if (t && t.length >= 3 && t.length <= 120 && !/gartic|loading|waiting|invite|players?|round/i.test(t)) push(el);
+    });
+    // The most likely prompt is the longest short-ish sentence near the top of the page.
+    let best = '';
+    for (const c of cands) { if (c.length > best.length && c.length <= 120) best = c; }
+    return { ok: !!best, prompt: best };
+  } catch (e) { return { ok: false, error: e.message }; }
+}
+
+// ── Gartic Phone: replay vector strokes onto the drawing canvas ──
+// Runs IN the page (isolated world). `payload.strokes` is an array of strokes,
+// each stroke an array of [x,y] points in NORMALIZED 0..1 space. We map them into
+// the real canvas rect (with padding) and replay them as pointer + mouse events so
+// Gartic's own drawing code paints them. Honest note: these are synthetic events —
+// this works because Gartic (like almost every canvas drawing app) does not gate on
+// event.isTrusted; if a future version does, native input would be required instead.
+async function _pageGarticDraw(payload) {
+  const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+  try {
+    const strokes = (payload && payload.strokes) || [];
+    if (!strokes.length) return { ok: false, error: 'No strokes to draw' };
+
+    // Find the drawing surface: the largest visible <canvas> on the page.
+    const canvases = [...document.querySelectorAll('canvas')].filter(c => {
+      const r = c.getBoundingClientRect();
+      return r.width > 60 && r.height > 60 && c.offsetParent !== null;
+    });
+    if (!canvases.length) return { ok: false, error: 'No drawing canvas found (are you on the Gartic Phone draw screen?)' };
+    canvases.sort((a, b) => {
+      const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
+      return (rb.width * rb.height) - (ra.width * ra.height);
+    });
+    const canvas = canvases[0];
+    const rect = canvas.getBoundingClientRect();
+
+    // Draw inside a padded box so nothing clips at the edges.
+    const pad = 0.08;
+    const x0 = rect.left + rect.width * pad;
+    const y0 = rect.top + rect.height * pad;
+    const w = rect.width * (1 - pad * 2);
+    const h = rect.height * (1 - pad * 2);
+    const map = (p) => ({
+      x: x0 + Math.max(0, Math.min(1, p[0])) * w,
+      y: y0 + Math.max(0, Math.min(1, p[1])) * h
+    });
+
+    let pid = 1;
+    function fire(type, pt, extra) {
+      const common = {
+        bubbles: true, cancelable: true, composed: true, view: window,
+        clientX: pt.x, clientY: pt.y, screenX: pt.x, screenY: pt.y,
+        button: 0, buttons: (extra && extra.buttons != null) ? extra.buttons : 1
+      };
+      // Pointer event (primary path for modern canvas apps)
+      try {
+        canvas.dispatchEvent(new PointerEvent('pointer' + type, Object.assign({
+          pointerId: pid, pointerType: 'mouse', isPrimary: true, pressure: type === 'up' ? 0 : 0.5,
+          width: 1, height: 1
+        }, common)));
+      } catch (e) {}
+      // Mouse event (fallback for apps that still listen on mouse*)
+      try { canvas.dispatchEvent(new MouseEvent('mouse' + type, common)); } catch (e) {}
+    }
+
+    // Densify a stroke so Gartic's line renderer gets enough intermediate points
+    // (big gaps between points can otherwise render as straight jumps).
+    function densify(points) {
+      const out = [];
+      for (let i = 0; i < points.length; i++) {
+        const a = map(points[i]);
+        out.push(a);
+        if (i < points.length - 1) {
+          const b = map(points[i + 1]);
+          const dist = Math.hypot(b.x - a.x, b.y - a.y);
+          const steps = Math.min(24, Math.max(1, Math.floor(dist / 6)));
+          for (let s = 1; s < steps; s++) {
+            out.push({ x: a.x + (b.x - a.x) * (s / steps), y: a.y + (b.y - a.y) * (s / steps) });
+          }
+        }
+      }
+      return out;
+    }
+
+    let drawn = 0;
+    for (const stroke of strokes) {
+      if (!Array.isArray(stroke) || stroke.length === 0) continue;
+      const pts = densify(stroke.length === 1 ? [stroke[0], stroke[0]] : stroke);
+      canvas.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, clientX: pts[0].x, clientY: pts[0].y }));
+      fire('down', pts[0], { buttons: 1 });
+      await sleep(8);
+      for (let i = 1; i < pts.length; i++) {
+        fire('move', pts[i], { buttons: 1 });
+        if (i % 3 === 0) await sleep(4); // let the render loop catch up
+      }
+      fire('up', pts[pts.length - 1], { buttons: 0 });
+      drawn++;
+      await sleep(40); // pen lift between strokes
+    }
+    return { ok: true, strokes: drawn, canvas: { w: Math.round(rect.width), h: Math.round(rect.height) } };
+  } catch (e) { return { ok: false, error: e.message }; }
+}
+
 // ── Central message router ──
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   (async () => {
@@ -592,6 +707,21 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             const w = await chrome.windows.create({ incognito: true, url });
             _incogWin = w.id; sendResponse({ ok: true });
           } catch (e) { sendResponse({ ok: false, error: e.message }); }
+          break;
+        }
+        case 'GARTIC_READ_PROMPT': {
+          const tab = await getActiveTab();
+          if (!tab) { sendResponse({ ok: false, error: 'No active tab' }); break; }
+          const r = await runInTab(tab.id, _pageGarticReadPrompt);
+          sendResponse(r || { ok: false, error: 'No result' });
+          break;
+        }
+        case 'GARTIC_DRAW': {
+          const tab = await getActiveTab();
+          if (!tab) { sendResponse({ ok: false, error: 'No active tab' }); break; }
+          broadcastControlled(tab);
+          const r = await runInTab(tab.id, _pageGarticDraw, [{ strokes: msg.strokes || [] }]);
+          sendResponse(r || { ok: false, error: 'No result' });
           break;
         }
         default:
