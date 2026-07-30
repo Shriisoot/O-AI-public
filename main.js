@@ -996,12 +996,48 @@ function _patchKokoroVoiceResolution() {
     };
   } catch (e) { log('[kokoro] could not patch voice file resolution: ' + e.message); }
 }
+// kokoro-js loads its ONNX model through @huggingface/transformers, whose DEFAULT model cache
+// is `node_modules/@huggingface/transformers/.cache/` — which lives INSIDE app.asar in a
+// packaged build and is therefore READ-ONLY. On any build that didn't happen to bundle the
+// model there (e.g. a fresh CI/Windows build), the first voice attempt tries to DOWNLOAD the
+// model into that read-only path and fails — that's the real "Kokoro doesn't work in the
+// installed app" bug. Fix: repoint the cache at a writable user-data dir. If the model shipped
+// inside the asar, copy it into the writable cache once so voice stays fully offline; otherwise
+// it downloads ~80MB on first use, then works offline forever.
+let _kokoroCacheReady = false;
+function _copyDirFromAsar(src, dst) {
+  // fs.cpSync is not reliably asar-aware; walk with the asar-patched sync fs calls instead.
+  fs.mkdirSync(dst, { recursive: true });
+  for (const name of fs.readdirSync(src)) {
+    const s = path.join(src, name), d = path.join(dst, name);
+    if (fs.statSync(s).isDirectory()) _copyDirFromAsar(s, d);
+    else fs.writeFileSync(d, fs.readFileSync(s));
+  }
+}
+function _prepareKokoroCache() {
+  if (_kokoroCacheReady) return;
+  _kokoroCacheReady = true;
+  try {
+    const tf = require('@huggingface/transformers');
+    const writable = path.join(MODELS_DIR, 'tts-cache');
+    fs.mkdirSync(writable, { recursive: true });
+    const bundled = path.join(__dirname, 'node_modules', '@huggingface', 'transformers', '.cache', 'onnx-community', 'Kokoro-82M-v1.0-ONNX');
+    const dest = path.join(writable, 'onnx-community', 'Kokoro-82M-v1.0-ONNX');
+    if (fs.existsSync(bundled) && !fs.existsSync(dest)) {
+      try { _copyDirFromAsar(bundled, dest); log('[kokoro] seeded voice model from bundle (offline-ready)'); }
+      catch (ce) { log('[kokoro] bundle seed skipped: ' + ce.message); }
+    }
+    tf.env.cacheDir = writable;
+    tf.env.allowRemoteModels = true;   // allow the one-time download if not seeded
+  } catch (e) { log('[kokoro] cache prep failed: ' + e.message); }
+}
 async function getKokoroTTS() {
   if (kokoroTTS) return kokoroTTS;
   if (kokoroLoading) { while (kokoroLoading) await new Promise(r => setTimeout(r, 200)); return kokoroTTS; }
   kokoroLoading = true;
   try {
     _patchKokoroVoiceResolution();
+    _prepareKokoroCache();
     // Load via require(), not `await import()`. Inside a packaged app, ESM dynamic import()
     // of a package bundled in app.asar is a known-unreliable path — Node's ESM resolver does
     // not get the same asar virtual-filesystem patch that require() gets, so `import('kokoro-js')`

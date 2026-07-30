@@ -8,10 +8,15 @@
   "scripts": {
     "start": "electron .",
     "test": "node test/run-all.js",
+    "warm-tts": "node scripts/warm-tts.js",
+    "predist": "npm run warm-tts",
     "dist": "electron-builder",
+    "predist:mac": "npm run warm-tts",
     "dist:mac": "electron-builder --mac",
+    "predist:win": "npm run warm-tts",
     "dist:win": "electron-builder --win",
     "pack": "electron-builder --dir",
+    "predist:all": "npm run warm-tts",
     "dist:all": "electron-builder -mw"
   },
   "build": {

@@ -8723,22 +8723,52 @@ function wakeVariants(w) {
   // Strip ALL punctuation/dashes — "O-AI" = "O AI" = "OAI" phonetically
   const base = w.toLowerCase().replace(/[^a-z0-9\s]/g,' ').replace(/\s+/g,' ').trim();
   const nospace = base.replace(/\s+/g,'');
-  const s = new Set([base, nospace]);
+  const s = new Set();
+  if (base) s.add(base);
+  // Only treat the joined form as a wake token if it's distinctive (3+ chars). A 1–2 char
+  // joined form (like "oa") would match far too much ordinary speech.
+  if (nospace.length >= 3) s.add(nospace);
 
-  // O-AI specific — every reasonable way someone might say it
+  // O-AI specific — the DISTINCTIVE ways Whisper tends to transcribe it. Deliberately EXCLUDES
+  // common English words/sounds it might also guess ("okay", "oy", "oa", "oh", a bare "o"/"a"),
+  // because matching those made the wake word fire constantly during normal conversation. We
+  // accept slightly lower recall (say it clearly / use Test Now) for far fewer false wakes.
   const isOAI = /^o\s*a\s*i$/i.test(nospace);
   if (isOAI) {
-    [
-      'o ai','o a i','oai','oh ai','oh a i','oh-ai','o-ai',
-      'okay','o.ai','owe ai','oh ay','oh ay eye','o ay eye',
-      'o ay i','oh ay i','oy','0ai','o.a.i','o a','oa'
-    ].forEach(v => s.add(v));
+    ['o ai','o a i','oh ai','oh a i','oh ay','oh eye','o eye','oh ay eye','o ay eye','oai']
+      .forEach(v => s.add(v));
   }
 
-  // Generic multi-word word — add individual words & joined versions
-  const words = base.split(' ').filter(Boolean);
-  if (words.length > 1) { words.forEach(w => s.add(w)); s.add(words.join('')); }
-  return [...s];
+  // For a CUSTOM multi-word phrase, require the whole phrase (added via `base` above). Do NOT
+  // add the individual words as triggers, or one common word ("hey", "computer") would wake it.
+  return [...s].filter(Boolean);
+}
+
+// Strict, token-based wake match. The wake variant must appear as a run of WHOLE words in the
+// transcript — no substring-in-the-concatenated-transcript matching (which fired on any word
+// that merely contained "oa"/"ai"), and near-miss fuzzing is only allowed on longer tokens.
+function wakeMatch(transcript, phrase) {
+  const t = String(transcript || '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!t) return false;
+  const tokens = t.split(' ');
+  const variants = wakeVariants(phrase || 'O-AI');
+  for (const variant of variants) {
+    const vw = variant.split(' ').filter(Boolean);
+    if (!vw.length) continue;
+    for (let i = 0; i + vw.length <= tokens.length; i++) {
+      let ok = true;
+      for (let j = 0; j < vw.length; j++) {
+        const tok = tokens[i + j], vt = vw[j];
+        if (tok === vt) continue;
+        // Allow a single typo only on reasonably long tokens (4+ chars) so short, common
+        // words can't fuzzy-match a short wake token.
+        if (vt.length >= 4 && tok.length >= 4 && Math.abs(tok.length - vt.length) <= 1 && levenshtein(tok, vt) <= 1) continue;
+        ok = false; break;
+      }
+      if (ok) return true;
+    }
+  }
+  return false;
 }
 
 function setWakeUI(on) {
@@ -8877,10 +8907,7 @@ async function checkWakeWord(samples){
   try{
     var r=await OAI.transcribeAudio({samples:_resampleTo16k(samples, AudioPipe.sampleRate),sampleRate:16000});
     if(r&&r.ok&&r.text){
-      var variants=wakeVariants(DATA.wakeWord||'O-AI');
-      var t=r.text.toLowerCase().replace(/[^a-z0-9 ]/g,' ').replace(/\s+/g,' ').trim();
-      var tc=t.replace(/\s+/g,'');
-      var hit=variants.some(function(v){var vc=v.replace(/\s+/g,'');return t.includes(v)||tc.includes(vc)||levenshtein(tc,vc)<=1;});
+      var hit=wakeMatch(r.text, DATA.wakeWord||'O-AI');
       if(hit){
         playWakeChime();
         var sd=document.getElementById('wake-status-desc');
@@ -9034,12 +9061,10 @@ async function testWakeWord() {
     if (!OAI || !OAI.transcribeAudio || buf.length < 1600) { box.innerHTML = '<span style="color:var(--red-c)">No speech captured.</span>'; return; }
     const r = await OAI.transcribeAudio({ samples: buf, sampleRate: 16000 });
     if (!r || !r.ok) { box.innerHTML = '<span style="color:var(--red-c)">Error: ' + (r && r.error || 'unknown') + '</span>'; return; }
-    const variants = wakeVariants(DATA.wakeWord || 'O-AI');
     const raw = r.text || '';
-    const t = raw.toLowerCase().replace(/[^a-z0-9 ]/g,' ').replace(/\s+/g,' ').trim();
-    const tc = t.replace(/\s+/g,'');
-    const hit = variants.some(v => { const vc=v.replace(/\s+/g,''); return t.includes(v)||tc.includes(vc)||levenshtein(tc,vc)<=1; });
-    box.innerHTML = '<b>Heard:</b><br>' + (hit?'\u2705 MATCH':'  ') + ' "' + esc(raw) + '"';
+    const hit = wakeMatch(raw, DATA.wakeWord || 'O-AI');
+    box.innerHTML = '<b>Heard:</b><br>' + (hit?'\u2705 MATCH':'\u274c no match') + ' "' + esc(raw) + '"'
+      + (hit ? '' : '<br><span style="color:var(--text3)">Tip: say it clearly as "oh-ay-eye". If it keeps missing, set a distinct custom wake phrase above.</span>');
   }, 5000);
 }
 
