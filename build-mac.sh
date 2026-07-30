@@ -51,8 +51,17 @@ ls -1 dist/*.dmg 2>/dev/null | sed 's/^/    /'
 echo ""
 echo "  Share the .dmg — users drag O-AI into Applications."
 echo ""
-echo "  Note: the app is ad-hoc signed, not Apple-notarized, so on a"
-echo "  new Mac the first launch needs right-click → Open (once)."
+echo "  Note: the app is ad-hoc signed, not Apple-notarized (that needs an Apple"
+echo "  Developer account, which this project doesn't have set up). On a new Mac,"
+echo "  the first launch needs right-click → Open (once) — a Developer-ID-signed"
+echo "  but non-notarized app is actually WORSE here, since macOS hard-blocks that"
+echo "  combination instead of offering the simple bypass, so this stays ad-hoc."
+echo ""
+echo "  If /Applications/O-AI.app already exists, strip the quarantine flag so"
+echo "  YOUR OWN rebuilt copy opens without the Gatekeeper prompt at all:"
+if [ -d "/Applications/O-AI.app" ]; then
+  xattr -dr com.apple.quarantine "/Applications/O-AI.app" 2>/dev/null && echo -e "  ${GREEN}[OK]${NC} Cleared quarantine on the installed /Applications/O-AI.app" || true
+fi
 echo ""
 
 open dist 2>/dev/null || true

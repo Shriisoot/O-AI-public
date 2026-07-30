@@ -18,6 +18,12 @@ class CoWorkEngine {
     this._planner = cfg.planner || null;
     this._execute = cfg.execute; if (typeof this._execute !== 'function') throw new Error('CoWorkEngine requires an execute() seam');
     this._maxSteps = cfg.maxSteps || 50; this._maxRetries = cfg.maxRetries || 2;
+    // A hung step (a shell command that never returns, a stuck automation click, a dead
+    // network call) used to freeze the whole session forever — step() awaited execute()
+    // with no timeout, and interrupt() only checked status before/after that await, never
+    // during it, so it couldn't break a stuck step either. This bounds every step so a hang
+    // surfaces as a normal, retryable failure instead of a silent freeze.
+    this._stepTimeoutMs = cfg.stepTimeoutMs || 90000;
     this._audit = cfg.audit || null; this._bus = cfg.bus || null; this._sessions = new Map();
   }
 
@@ -46,7 +52,13 @@ class CoWorkEngine {
     const task = s.tasks.shift(); s.step++;
     this._emit('cowork:step', { id, step: s.step, task: task.desc || task.type });
     let result, attempt = 0;
-    do { if (s.status === 'interrupted') return this._snapshot(s); try { result = await this._execute(task, s); } catch (e) { result = { ok: false, error: e.message }; } attempt++; if (!result.ok && attempt <= this._maxRetries) { task._retry = attempt; this._emit('cowork:retry', { id, step: s.step, attempt }); } } while (!result.ok && attempt <= this._maxRetries);
+    do {
+      if (s.status === 'interrupted') return this._snapshot(s);
+      try { result = await this._runWithTimeout(task, s); }
+      catch (e) { result = { ok: false, error: e.message, timedOut: e.timedOut || false }; }
+      attempt++;
+      if (!result.ok && attempt <= this._maxRetries) { task._retry = attempt; this._emit('cowork:retry', { id, step: s.step, attempt, timedOut: !!result.timedOut }); }
+    } while (!result.ok && attempt <= this._maxRetries);
     const entry = { step: s.step, task: task.desc || task.type, ok: !!result.ok, output: result.output || null, error: result.error || null, attempts: attempt };
     s.log.push(entry); s.done.push(task); s.lastResult = result;
     s.memory[task.id || ('t' + s.step)] = { ok: !!result.ok, output: result.output || null }; // task memory
@@ -65,6 +77,26 @@ class CoWorkEngine {
     const cap = opts.maxSteps || this._maxSteps;
     while (s.status === 'running' && s.step < cap) { await this.step(id); if (s.status !== 'running') break; }
     return this._snapshot(s);
+  }
+
+  // Races execute() against a timer so a hung step can't freeze the session forever.
+  // Note: this only stops WAITING on the step — if execute() spawned something real (a
+  // shell process, a browser action), that keeps running in the background; the session
+  // just stops blocking on it and treats it as a failed step, which the normal
+  // retry/replan path already handles.
+  _runWithTimeout(task, s) {
+    return new Promise((resolve) => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) return; settled = true;
+        resolve({ ok: false, error: 'Step timed out after ' + Math.round(this._stepTimeoutMs / 1000) + 's: ' + (task.desc || task.type), timedOut: true });
+      }, this._stepTimeoutMs);
+      Promise.resolve().then(() => this._execute(task, s)).then((r) => {
+        if (settled) return; settled = true; clearTimeout(timer); resolve(r || { ok: false, error: 'No result from step' });
+      }).catch((e) => {
+        if (settled) return; settled = true; clearTimeout(timer); resolve({ ok: false, error: e.message });
+      });
+    });
   }
 
   interrupt(id) { const s = this._sessions.get(id); if (!s) return { ok: false, error: 'unknown session' }; s.status = 'interrupted'; s.interruptedAt = Date.now(); this._emit('cowork:interrupt', { id }); this._log('cowork.interrupt', { id }); return { ok: true, ...this._snapshot(s) }; }

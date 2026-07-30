@@ -1,7 +1,7 @@
 {
   "name": "o-ai",
   "version": "1.0.0",
-  "description": "O-AI \u2014 a fully local AI desktop app, with a phone companion linked over Firebase.",
+  "description": "O-AI — a fully local AI desktop app, with a phone companion linked over Firebase.",
   "author": "O-AI",
   "main": "main.js",
   "type": "commonjs",
@@ -66,7 +66,8 @@
       "category": "public.app-category.productivity",
       "icon": "build/icon.png",
       "darkModeSupport": true,
-      "hardenedRuntime": true,
+      "identity": null,
+      "hardenedRuntime": false,
       "gatekeeperAssess": false,
       "artifactName": "O-AI-${version}-${arch}.${ext}"
     },

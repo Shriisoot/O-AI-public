@@ -3154,7 +3154,7 @@ function _kokoroWarm(announce){
   OAI.kokoroPreload().then(function(r){
     _kokoroPreloading=false; _kokoroReady=!!(r&&r.ok);
     if(_kokoroReady){ _setKokoroStatus('✓ Kokoro neural voice ready.','var(--green)'); if(announce){try{notify('Neural voice (Kokoro) ready.');}catch(_){}} }
-    else { var err=(r&&r.error)||'failed to load'; var hint=/install|module|find|cannot|resolve/i.test(err)?'  →  run "npm install kokoro-js" in the app folder, then restart':''; _setKokoroStatus('Kokoro unavailable: '+err+hint,'var(--red-c)'); if(announce){try{notify('Kokoro voice unavailable: '+err,'var(--red-c)');}catch(_){}} }
+    else { var err=(r&&r.error)||'failed to load'; _setKokoroStatus('Kokoro unavailable: '+err,'var(--red-c)'); if(announce){try{notify('Kokoro voice unavailable: '+err,'var(--red-c)');}catch(_){}} }
   }).catch(function(e){ _kokoroPreloading=false; _setKokoroStatus('Kokoro error: '+((e&&e.message)||e),'var(--red-c)'); });
 }
 function stopKokoro(){
@@ -3181,7 +3181,7 @@ async function _kokoroSpeak(txt){
       a.play().catch(function(){ _kokoroAudio=null; try{jarvisSetState('idle');}catch(_){} });
       return;
     }
-    if(r&&r.error){ _kokoroReady=false; _setKokoroStatus('Kokoro error: '+r.error+' — reinstall with "npm install kokoro-js" and restart.','var(--red-c)'); if(!window._kokErrShown){ window._kokErrShown=true; try{notify('Neural voice error: '+r.error,'var(--red-c)');}catch(_){} } }
+    if(r&&r.error){ _kokoroReady=false; _setKokoroStatus('Kokoro error: '+r.error,'var(--red-c)'); if(!window._kokErrShown){ window._kokErrShown=true; try{notify('Neural voice error: '+r.error,'var(--red-c)');}catch(_){} } }
   }catch(e){ _setKokoroStatus('Kokoro error: '+((e&&e.message)||e),'var(--red-c)'); }
   try{ jarvisSetState('idle'); }catch(_){} if(typeof onSpeakDone==='function')onSpeakDone();
 }
@@ -3262,8 +3262,9 @@ function _scheduleKokoroFlush(){
       // preload finished but not ready → retry a few times (model download can be slow), never MS
       if((window._kokoroRetries||0)<4){ window._kokoroRetries=(window._kokoroRetries||0)+1; _kokoroWarmAt=Date.now(); _kokoroWarm(); return; }
       clearInterval(window._kokoroFlushTimer); window._kokoroFlushTimer=null; _kokoroQueue.length=0;
-      _setKokoroStatus('Kokoro could not load — run "npm install kokoro-js" in the app folder and restart.','var(--red-c)');
-      if(!window._kokErrShown){ window._kokErrShown=true; try{notify('Neural voice failed to load. Reinstall kokoro-js and restart.','var(--red-c)');}catch(_){} }
+      // _kokoroWarm() already set the real error on the status line each retry — don't stomp it
+      // with a generic guess. Just surface a notification pointing at that line.
+      if(!window._kokErrShown){ window._kokErrShown=true; try{notify('Neural voice failed to load — see the reason in Settings → Neural voice.','var(--red-c)');}catch(_){} }
     }
   },500);
 }

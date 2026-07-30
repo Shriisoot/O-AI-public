@@ -163,16 +163,6 @@ let oaiToolhub = null; // M22: tool ecosystem service (library + MCP + VM + co-w
 let oaiGlobalMemory = null; // M23: unified memory shared by chat/agent/cowork/vm/toolrunner/mcp
 let oaiStudio = null; // M25: O-AI Studio service (AI creation platform)
 
-// ── Crash prevention: never let an unexpected error take the whole app down ──
-process.on('uncaughtException', (err) => {
-  try { fs.appendFileSync(path.join(__dirname, 'oai-debug.log'), '[FATAL-CAUGHT] ' + (err && err.stack || err) + '\n'); } catch {}
-  console.error('[uncaughtException]', err);
-});
-process.on('unhandledRejection', (reason) => {
-  try { fs.appendFileSync(path.join(__dirname, 'oai-debug.log'), '[UNHANDLED-REJECTION] ' + (reason && reason.stack || reason) + '\n'); } catch {}
-  console.error('[unhandledRejection]', reason);
-});
-
 const PLT      = process.platform;
 const HOME     = os.homedir();
 const DATA_DIR   = path.join(app.getPath('userData'), 'oai-data');
@@ -181,13 +171,28 @@ const USERS_FILE = path.join(DATA_DIR, 'users.json');
 const MODELS_DIR = path.join(app.getPath('userData'), 'oai-models');
 const TRAIN_DIR  = path.join(DATA_DIR, 'training');
 const IMG_DIR    = path.join(DATA_DIR, 'images');
+// __dirname sits inside the read-only app.asar in a packaged build, so a debug log can
+// never live there — every fs.appendFileSync to it was silently failing (swallowed by its
+// own try/catch) in every production install, leaving zero diagnostics. userData is always
+// a real, writable directory in dev AND packaged builds alike.
+const DEBUG_LOG_FILE = path.join(app.getPath('userData'), 'oai-debug.log');
+
+// ── Crash prevention: never let an unexpected error take the whole app down ──
+process.on('uncaughtException', (err) => {
+  try { fs.appendFileSync(DEBUG_LOG_FILE, '[FATAL-CAUGHT] ' + (err && err.stack || err) + '\n'); } catch {}
+  console.error('[uncaughtException]', err);
+});
+process.on('unhandledRejection', (reason) => {
+  try { fs.appendFileSync(DEBUG_LOG_FILE, '[UNHANDLED-REJECTION] ' + (reason && reason.stack || reason) + '\n'); } catch {}
+  console.error('[unhandledRejection]', reason);
+});
 
 // ── Logging ──────────────────────────────────────────────────────────
 function log(msg) {
   const ts = new Date().toISOString().slice(11,19);
   const line = '[' + ts + '] ' + String(msg);
   console.log(line);
-  try { fs.appendFileSync(path.join(__dirname, 'oai-debug.log'), line + '\n'); } catch {}
+  try { fs.appendFileSync(DEBUG_LOG_FILE, line + '\n'); } catch {}
 }
 
 function ensureDirs() {
@@ -997,12 +1002,28 @@ async function getKokoroTTS() {
   kokoroLoading = true;
   try {
     _patchKokoroVoiceResolution();
-    const { KokoroTTS } = await import('kokoro-js');
+    // Load via require(), not `await import()`. Inside a packaged app, ESM dynamic import()
+    // of a package bundled in app.asar is a known-unreliable path — Node's ESM resolver does
+    // not get the same asar virtual-filesystem patch that require() gets, so `import('kokoro-js')`
+    // can fail to resolve even when the package is genuinely installed and present. require() IS
+    // fully asar-aware, and kokoro-js ships a CJS build for exactly this reason. Falls back to
+    // dynamic import only as a last resort (e.g. an unusual dev setup where require() is blocked).
+    let KokoroTTS;
+    let notInstalled = false;
+    try {
+      KokoroTTS = require('kokoro-js').KokoroTTS;
+    } catch (reqErr) {
+      notInstalled = reqErr && reqErr.code === 'MODULE_NOT_FOUND';
+      const mod = await import('kokoro-js');
+      KokoroTTS = mod.KokoroTTS;
+    }
     kokoroTTS = await KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX', { dtype: 'q8' });
     kokoroError = null; log('[kokoro] ready');
   } catch (e) {
-    kokoroError = e.message; kokoroTTS = null;
-    log('[kokoro] load failed: ' + e.message + ' (run: npm install kokoro-js)');
+    const notInstalled = e && e.code === 'MODULE_NOT_FOUND';
+    kokoroError = notInstalled ? e.message + ' (run: npm install kokoro-js)' : e.message;
+    kokoroTTS = null;
+    log('[kokoro] load failed: ' + kokoroError);
   } finally { kokoroLoading = false; }
   return kokoroTTS;
 }
