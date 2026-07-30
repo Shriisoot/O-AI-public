@@ -1167,14 +1167,18 @@ button, .ni, .ibtn, .sbtn, .btn, .pi, .tb-dot,
           <div style="padding:7px 12px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:8px;">
             <button id="oc-tab-chat" class="oc-tab act">Chat</button>
             <button id="oc-tab-code" class="oc-tab">Code</button>
+            <button id="oc-tab-preview" class="oc-tab">Preview</button>
             <span id="oc-filename" style="font-size:12px;color:var(--text2);font-family:'JetBrains Mono',monospace;margin-left:4px;">No file</span>
             <span style="flex:1;"></span>
             <button id="oc-mcp" class="tr-btn" title="Connected MCP servers" style="font-size:11px;padding:6px 10px;">🔌 MCP</button>
             <button id="oc-save" class="tr-btn" style="font-size:11px;padding:6px 12px;">💾 Save</button>
+            <button id="oc-preview" class="tr-btn" title="Preview the site in a live pane" style="font-size:11px;padding:6px 12px;">👁 Preview</button>
             <button id="oc-run" class="tr-btn" style="font-size:11px;padding:6px 12px;background:#10b981;color:#fff;">▶ Run</button>
           </div>
           <!-- Editor (shown when a file is open or via the Code tab) -->
           <textarea id="oc-editor" spellcheck="false" placeholder="Open a file, or ask O-Code below and it will create/edit files here…" style="display:none;flex:1;min-height:0;background:#0d1117;color:#e6edf3;border:none;outline:none;resize:none;padding:14px 16px;font-family:'JetBrains Mono','Consolas',monospace;font-size:12.5px;line-height:1.6;"></textarea>
+          <!-- Live preview pane (shown via the Preview tab / button) -->
+          <iframe id="oc-preview-frame" title="O-Code preview" style="display:none;flex:1;min-height:0;border:none;background:#fff;"></iframe>
           <!-- Chat thread -->
           <div id="oc-chat" style="flex:1;min-height:0;overflow-y:auto;padding:18px 20px;display:flex;flex-direction:column;gap:16px;">
             <div id="oc-welcome" style="color:var(--text3);font-size:13px;line-height:1.7;max-width:640px;margin:auto;text-align:center;">
@@ -1185,15 +1189,9 @@ button, .ni, .ibtn, .sbtn, .btn, .pi, .tb-dot,
           <!-- Composer -->
           <div style="border-top:1px solid var(--border);padding:12px 14px;background:var(--s1);">
             <div style="position:relative;">
-              <textarea id="oc-prompt" rows="3" placeholder="Ask O‑Code anything — “build a REST API in FastAPI with auth”, “explain this file”, “fix the bug in the open file”…  (Enter to send, Shift+Enter for newline)" style="width:100%;box-sizing:border-box;min-height:64px;max-height:260px;background:var(--s2);border:1px solid var(--border2);border-radius:10px;color:var(--bright);font-size:14px;line-height:1.55;padding:12px 14px 44px;resize:none;font-family:inherit;outline:none;"></textarea>
+              <textarea id="oc-prompt" rows="3" placeholder="Ask O‑Code anything — say hi, ask a question, or “build a portfolio website”, “clone this landing page”, “fix the bug in the open file”. It figures out what you need and creates the files for you.  (Enter to send, Shift+Enter for newline)" style="width:100%;box-sizing:border-box;min-height:64px;max-height:260px;background:var(--s2);border:1px solid var(--border2);border-radius:10px;color:var(--bright);font-size:14px;line-height:1.55;padding:12px 14px 44px;resize:none;font-family:inherit;outline:none;"></textarea>
               <div style="position:absolute;left:10px;bottom:8px;display:flex;gap:6px;align-items:center;">
-                <select id="oc-mode" style="background:var(--bg);border:1px solid var(--border2);border-radius:7px;color:var(--text);font-size:11px;padding:5px 7px;">
-                  <option value="chat">💬 Chat</option>
-                  <option value="generate">✨ Generate file</option>
-                  <option value="edit">✏️ Edit file</option>
-                  <option value="explain">📖 Explain</option>
-                  <option value="index">🗂 Index repo</option>
-                </select>
+                <button id="oc-index" title="Index the open repo so O-Code understands your codebase" style="background:var(--bg);border:1px solid var(--border2);border-radius:7px;color:var(--text2);font-size:11px;padding:5px 9px;cursor:pointer;">🗂 Index repo</button>
               </div>
               <button id="oc-go" title="Send" style="position:absolute;right:9px;bottom:8px;width:30px;height:30px;padding:0;display:flex;align-items:center;justify-content:center;background:#7c3aed;border:none;border-radius:8px;color:#fff;cursor:pointer;font-size:15px;">➤</button>
             </div>
@@ -8245,12 +8243,17 @@ function main(){
     var _ocHist=[]; // conversation history for the coding agent
     var _ocCodeStore={};
     function _ocShow(which){
-      var chat=O('oc-chat'), ed=O('oc-editor'), tc=O('oc-tab-chat'), tk=O('oc-tab-code');
-      if(which==='code'){ if(ed)ed.style.display='block'; if(chat)chat.style.display='none'; tc&&tc.classList.remove('act'); tk&&tk.classList.add('act'); }
-      else { if(ed)ed.style.display='none'; if(chat)chat.style.display='flex'; tk&&tk.classList.remove('act'); tc&&tc.classList.add('act'); }
+      var chat=O('oc-chat'), ed=O('oc-editor'), pv=O('oc-preview-frame'),
+          tc=O('oc-tab-chat'), tk=O('oc-tab-code'), tp=O('oc-tab-preview');
+      [tc,tk,tp].forEach(function(t){t&&t.classList.remove('act');});
+      if(chat)chat.style.display='none'; if(ed)ed.style.display='none'; if(pv)pv.style.display='none';
+      if(which==='code'){ if(ed)ed.style.display='block'; tk&&tk.classList.add('act'); }
+      else if(which==='preview'){ if(pv)pv.style.display='block'; tp&&tp.classList.add('act'); }
+      else { if(chat)chat.style.display='flex'; tc&&tc.classList.add('act'); }
     }
     O('oc-tab-chat')&&O('oc-tab-chat').addEventListener('click',function(){_ocShow('chat');});
     O('oc-tab-code')&&O('oc-tab-code').addEventListener('click',function(){_ocShow('code');});
+    O('oc-tab-preview')&&O('oc-tab-preview').addEventListener('click',function(){ _ocPreview(); });
     function _ocE(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
     function _ocInline(s){
       s=_ocE(s);
@@ -8293,6 +8296,72 @@ function main(){
       }
       return null;
     }
+    // Figure out what the user actually wants — so "hi" chats instead of dumping code,
+    // and "build/clone a website" scaffolds real files. Replaces the old manual mode dropdown.
+    function _ocDetectIntent(pr){
+      var p=String(pr||'').trim().toLowerCase();
+      if(!p) return 'chat';
+      if(p.length<=3) return 'chat';
+      // Greetings / smalltalk / meta questions → just talk back, never write code
+      if(/^(hi+|hey+|hello+|yo+|sup|hola|greetings|good\s+(morning|evening|afternoon|night)|thanks|thank\s*you|ty|thx|ok(ay)?|cool|nice|great|awesome|lol|bye|how\s+are\s+you|how'?s\s+it\s+going|what'?s\s+up|whats\s+up|who\s+are\s+you|what\s+can\s+you\s+do|what\s+do\s+you\s+do|help)\b[\s!.?]*$/.test(p)) return 'chat';
+      var projectNoun=/\b(website|web\s?site|web\s?app|webapp|web\s?page|webpage|site|page|landing|portfolio|app|application|game|dashboard|form|ui|frontend|front-?end|project|calculator|to-?do|todo|blog|store|shop|clone|homepage|spa)\b/;
+      // Explicit clone / recreate → always a build
+      if(/^(clone|recreate|copy|rebuild)\b/.test(p)) return 'build';
+      // "build/create/make/... <project noun>" → build a real, multi-file project on disk
+      if(/\b(build|create|make|generate|scaffold|design|develop|bootstrap|set\s?up|start|code\s?up|put\s+together)\b/.test(p) && projectNoun.test(p)) return 'build';
+      if(/\b(build|make|create|generate)\s+me\s+(a|an|the)\b/.test(p) && projectNoun.test(p)) return 'build';
+      // Edit / fix the open file
+      if(/\b(fix|edit|change|update|refactor|rename|remove|modify|improve|optimi[sz]e|rewrite|add)\b/.test(p) && curFile) return 'edit';
+      // Explain / review
+      if(/\b(explain|what\s+does|how\s+does|what\s+is|walk\s+me\s+through|describe|review|understand)\b/.test(p)) return 'explain';
+      // Otherwise conversational
+      return 'chat';
+    }
+    // Parse a multi-file answer. Primary format is "=== FILE: path ===" then a fenced block.
+    function _ocParseFiles(out){
+      var files=[], m;
+      var re=/(?:^|\n)===\s*FILE:\s*([^\n=]+?)\s*===\s*\n+```[a-zA-Z0-9_+.\-]*\n([\s\S]*?)```/g;
+      while((m=re.exec(out))){ files.push({path:m[1].trim().replace(/^["'`]+|["'`]+$/g,''), code:m[2].replace(/\n$/,'')}); }
+      if(!files.length){
+        // Fallback: a filename line (heading/bold/plain) immediately before a fenced block
+        var re2=/(?:^|\n)(?:#{1,6}\s*|\*\*\s*|`)?([\w./\-]+\.(?:html?|css|js|mjs|cjs|jsx|ts|tsx|json|svg|md|txt|py))`?\s*\*?\*?\s*:?\s*\n+```[a-zA-Z0-9_+.\-]*\n([\s\S]*?)```/gi, m2;
+        while((m2=re2.exec(out))){ files.push({path:m2[1].trim(), code:m2[2].replace(/\n$/,'')}); }
+      }
+      return files;
+    }
+    // Write generated files into the open folder (fs-write auto-creates css/, js/ subfolders).
+    async function _ocWriteFiles(files){
+      var written=[], failed=[];
+      for(var i=0;i<files.length;i++){
+        var f=files[i];
+        var rel=String(f.path||'').replace(/^[\\/]+/,'').replace(/\.\.[\\/]/g,''); // block path traversal
+        if(!rel){ continue; }
+        var fp=folder.replace(/[\\/]+$/,'')+'/'+rel;
+        var wr=await OAI.fsWrite(fp, f.code);
+        if(wr&&wr.ok) written.push(rel); else failed.push(rel+' ('+((wr&&wr.error)||'?')+')');
+      }
+      return { written:written, failed:failed };
+    }
+    // Live preview: prefer the folder's index.html (so linked css/js resolve), else editor HTML.
+    async function _ocPreview(){
+      var pv=O('oc-preview-frame'); if(!pv) return;
+      var target='';
+      if(folder){
+        var idx=folder.replace(/[\\/]+$/,'')+'/index.html';
+        try{ var ex=await OAI.fsExists(idx); if(ex&&ex.exists) target=idx; }catch(_){}
+      }
+      if(!target && curFile && /\.html?$/i.test(curFile)) target=curFile;
+      if(target){
+        pv.removeAttribute('srcdoc');
+        pv.src='file:///'+target.replace(/\\/g,'/').replace(/^\/+/,'');
+        _ocShow('preview'); st('Previewing '+target.split(/[\\/]/).pop(),'#10b981'); return;
+      }
+      var code=(O('oc-editor')&&O('oc-editor').value)||'';
+      if(/<html|<!doctype|<body|<div|<section|<main/i.test(code)){
+        pv.removeAttribute('src'); pv.srcdoc=code; _ocShow('preview'); st('Previewing editor content','#10b981'); return;
+      }
+      st('Nothing to preview yet — build a site or open an .html file first','#fbbf24');
+    }
     async function _ocMcpNote(){
       try{ if(!OAI.mcpList)return ''; var r=await OAI.mcpList(); var servers=(r&&r.servers)||[]; if(!servers.length)return ''; return '\n\nConnected MCP servers you may use: '+servers.map(function(s){return s.name+(s.enabled===false?' (disabled)':'');}).join(', ')+'. If a task needs one, tell the user which MCP tool to run.'; }catch(_){ return ''; }
     }
@@ -8320,6 +8389,7 @@ function main(){
       st('Running…','#a78bfa'); var r=await OAI.shell(cmd,folder);
       st((r&&r.ok?'✓ ':'✗ ')+(((r&&(r.stdout||r.stderr))||'done').slice(0,140)),r&&r.ok?'#10b981':'#f87171');
     });
+    O('oc-preview')&&O('oc-preview').addEventListener('click',function(){ _ocPreview(); });
     // M4: recursively gather text files from the open folder (bounded) for indexing.
     async function _ocWalk(dir, depth, acc){
       if(depth>4 || acc.length>400) return acc;
@@ -8343,77 +8413,113 @@ function main(){
     O('oc-prompt')&&O('oc-prompt').addEventListener('keydown',function(e){ if(e.key==='Enter'&&!e.shiftKey){ e.preventDefault(); O('oc-go').click(); } });
     O('oc-prompt')&&O('oc-prompt').addEventListener('input',function(){ var t=O('oc-prompt'); t.style.height='auto'; t.style.height=Math.min(260,t.scrollHeight)+'px'; });
 
+    // ── Index repo — builds the repo map + symbol list, shown in chat ──
+    async function _ocIndexRepo(){
+      if(!folder){ st('Open a folder first','#fbbf24'); return; }
+      if(!window.OAIRepoIndex){ st('Indexer not loaded','#f87171'); return; }
+      var go=O('oc-go'); go.disabled=true; st('Indexing repository…','#a78bfa'); _ocShow('chat');
+      try{
+        var paths=await _ocWalk(folder,0,[]);
+        var files=[];
+        for(var p of paths.slice(0,250)){ var fr=await OAI.fsRead(p); if(fr&&fr.ok) files.push({path:p.replace(folder,'').replace(/^[\\/]/,''), content:fr.content}); }
+        var idx=OAIRepoIndex.indexRepo(files);
+        var top={}; idx.symbols.forEach(function(s){ top[s.kind]=(top[s.kind]||0)+1; });
+        _ocAdd('ai','<b>Repository indexed</b><ul><li>Type: '+_ocE(idx.projectType)+'</li><li>Languages: '+_ocE(idx.languages.join(', ')||'—')+'</li><li>'+idx.fileCount+' files, '+idx.symbolCount+' symbols ('+Object.entries(top).map(function(x){return x[1]+' '+x[0];}).join(', ')+')</li></ul>Ask me anything about this codebase now.');
+        window._ocRepoIdx=idx; st('Indexed '+idx.fileCount+' files','#10b981');
+      }catch(e){ _ocAdd('ai','Index failed: '+_ocE(e.message)); st('Index failed','#f87171'); }
+      go.disabled=false;
+    }
+    O('oc-index')&&O('oc-index').addEventListener('click',_ocIndexRepo);
+
     O('oc-go')&&O('oc-go').addEventListener('click',async function(){
-      var mode=O('oc-mode').value, cur=O('oc-editor').value, go=O('oc-go');
+      var cur=(O('oc-editor')&&O('oc-editor').value)||'', go=O('oc-go');
       var pr=O('oc-prompt').value.trim();
-
-      // ── Index repo — builds the repo map + symbol list, shown in chat ──
-      if(mode==='index'){
-        if(!folder){ st('Open a folder first','#fbbf24'); return; }
-        if(!window.OAIRepoIndex){ st('Indexer not loaded','#f87171'); return; }
-        go.disabled=true; st('Indexing repository…','#a78bfa'); _ocShow('chat');
-        try{
-          var paths=await _ocWalk(folder,0,[]);
-          var files=[];
-          for(var p of paths.slice(0,250)){ var fr=await OAI.fsRead(p); if(fr&&fr.ok) files.push({path:p.replace(folder,'').replace(/^[\\/]/,''), content:fr.content}); }
-          var idx=OAIRepoIndex.indexRepo(files);
-          var top={}; idx.symbols.forEach(function(s){ top[s.kind]=(top[s.kind]||0)+1; });
-          _ocAdd('ai','<b>Repository indexed</b><ul><li>Type: '+_ocE(idx.projectType)+'</li><li>Languages: '+_ocE(idx.languages.join(', ')||'—')+'</li><li>'+idx.fileCount+' files, '+idx.symbolCount+' symbols ('+Object.entries(top).map(function(x){return x[1]+' '+x[0];}).join(', ')+')</li></ul>Ask me anything about this codebase now.');
-          window._ocRepoIdx=idx; st('Indexed '+idx.fileCount+' files','#10b981');
-        }catch(e){ _ocAdd('ai','Index failed: '+_ocE(e.message)); st('Index failed','#f87171'); }
-        go.disabled=false; return;
-      }
-
       if(!pr){ st('Type something to send','#fbbf24'); return; }
       if(!aiReady()||!OAI||!OAI.chat){ st('Pick a brain first — load a local model or add an API key in Settings','#fbbf24'); return; }
+
+      var intent=_ocDetectIntent(pr);
+
+      // A build request needs a folder to write real files into.
+      if(intent==='build' && !folder){
+        _ocShow('chat'); _ocAdd('usr', _ocInline(pr)); O('oc-prompt').value=''; O('oc-prompt').style.height='auto';
+        _ocAdd('ai','To build that I need somewhere to put the files. Click <b>📁 Open Folder</b> on the left and pick (or create) a folder for this project, then ask me again and I\'ll create all the files for you.');
+        st('Pick a folder first — then I\'ll create the files','#fbbf24');
+        return;
+      }
+
       _ocShow('chat'); _ocAdd('usr', _ocInline(pr)); O('oc-prompt').value=''; O('oc-prompt').style.height='auto';
       go.disabled=true; var thinking=_ocThinking(); st('O‑Code is working…','#a78bfa');
 
       var repoNote=window._ocRepoIdx?('\n\nOpen repo: '+window._ocRepoIdx.projectType+', languages '+window._ocRepoIdx.languages.join(', ')):'';
       var fileNote=(curFile&&cur)?('\n\nThe user has this file open ('+curFile.split(/[\\/]/).pop()+'):\n```\n'+cur.slice(0,5000)+'\n```'):'';
       var mcpNote=await _ocMcpNote();
-      var sys='You are O‑Code, an elite software‑engineering pair‑programmer in the style of Claude Code / Codex. '
-        +'Think like a senior engineer: briefly explain your approach and key decisions in clear prose, THEN give complete, correct, runnable code in fenced ```language blocks. '
-        +'Never truncate code with "...". Prefer minimal, idiomatic solutions. If editing the open file, show only what changes and why. '
-        +'You can read/write files in the open folder and run code via the Run button.'+repoNote+mcpNote;
+
+      // Adaptive system prompt — conversational by default, only builds when actually asked.
+      var sys='You are O‑Code, an elite software‑engineering pair‑programmer in the style of Claude Code / Codex. ';
+      if(intent==='chat'){
+        sys+='Right now the user is just talking to you — a greeting, a question, or small talk. Reply naturally, warmly and briefly, like a helpful teammate. Do NOT write code, files or command blocks unless they explicitly ask you to build, fix or change something.';
+      } else if(intent==='explain'){
+        sys+='Explain clearly and concisely in plain prose. Include small code snippets only if they genuinely aid understanding. Do not scaffold whole files.';
+      } else if(intent==='edit'){
+        sys+='The user wants to change the file that is open. Briefly say what you will change and why, then give SEARCH/REPLACE blocks in exactly this format, one per change:\n<<<<<<< SEARCH\n(exact existing lines)\n=======\n(new lines)\n>>>>>>> REPLACE';
+      } else { // build
+        sys+='The user wants you to BUILD a real, working project. First, in 2–4 sentences, say what you are making. Then output EVERY file the project needs, each in EXACTLY this format so it can be written straight to disk:\n\n=== FILE: index.html ===\n```html\n<complete file contents>\n```\n=== FILE: css/style.css ===\n```css\n<complete file contents>\n```\n=== FILE: js/app.js ===\n```js\n<complete file contents>\n```\n\nRules: use relative paths; put HTML, CSS and JS in separate files and link them correctly; write COMPLETE files with no "..." or "rest of code" placeholders; make it polished and genuinely runnable. If asked to clone a website, faithfully recreate its layout, sections and styling as a static site.';
+      }
+      sys+=' You can read and write files in the open folder and preview the result with the Preview button.'+repoNote+mcpNote;
 
       var msgs=[{role:'system',content:sys}];
       _ocHist.slice(-6).forEach(function(h){ msgs.push(h); });
+      var umsg = intent==='build' ? (pr+repoNote) : (pr+fileNote);
+      msgs.push({role:'user',content:umsg});
 
-      if(mode==='edit' && cur){
-        msgs.push({role:'user',content:'Edit the open file as requested, using SEARCH/REPLACE blocks in this exact format for each change:\n<<<<<<< SEARCH\n(exact existing lines)\n=======\n(new lines)\n>>>>>>> REPLACE\nBriefly explain each change first. Request: '+pr+fileNote});
-      } else if(mode==='explain'){
-        msgs.push({role:'user',content:'Explain clearly'+(cur?' the open file':'')+': '+pr+fileNote});
-      } else if(mode==='generate'){
-        msgs.push({role:'user',content:'Build this as complete working code in fenced blocks (one file per block, note the filename above each). Briefly explain the design first. Request: '+pr+repoNote});
-      } else {
-        msgs.push({role:'user',content:pr+fileNote});
-      }
-
-      // Deterministic templates for common apps → always a complete, WORKING result,
-      // even on a weak local model (fixes "wrong code" for things like a calculator).
-      if(mode!=='edit' && mode!=='explain'){
+      // Deterministic templates for common single-file apps → a guaranteed-working result,
+      // even on a weak local model. In build mode they get written straight to the folder.
+      if(intent==='build'){
         var _tpl=_ocKnownTemplate(pr);
         if(_tpl){
+          var wt=await _ocWriteFiles([{path:_tpl.file, code:_tpl.code}]);
           if(thinking)thinking.remove(); go.disabled=false;
-          O('oc-editor').value=_tpl.code; O('oc-filename').textContent=_tpl.file+' (unsaved — hit Save)';
-          _ocAdd('ai', _ocMd('Here\'s a complete, working **'+_tpl.name+'** — clean modern UI, self-contained in one file, keyboard support included. Hit **Save as file** or the **Code** tab to keep it.\n\n```html\n'+_tpl.code+'\n```'));
-          st('Generated '+_tpl.name+' (built-in template — guaranteed to work)');
-          _ocHist.push({role:'user',content:pr}); _ocHist.push({role:'assistant',content:'[generated '+_tpl.name+' from template]'});
+          curFile=folder.replace(/[\\/]+$/,'')+'/'+_tpl.file; O('oc-editor').value=_tpl.code; O('oc-filename').textContent=_tpl.file;
+          loadFiles();
+          _ocAdd('ai', _ocMd('Built a complete, working **'+_tpl.name+'** and saved it as `'+_tpl.file+'`. Hit **👁 Preview** to see it live.'));
+          st('Created '+_tpl.file+' ✓','#10b981');
+          _ocHist.push({role:'user',content:pr}); _ocHist.push({role:'assistant',content:'[built '+_tpl.name+']'});
+          setTimeout(function(){ _ocPreview(); }, 150);
           return;
         }
       }
-      var r=await OAI.chat({messages:msgs,maxTokens:mode==='generate'?6000:3500});
+
+      var r=await OAI.chat({messages:msgs,maxTokens:intent==='build'?7000:3500});
       if(thinking)thinking.remove();
       go.disabled=false;
       if(!r||!r.ok){ _ocAdd('ai','⚠️ '+_ocE((r&&r.error)||'No brain available. Load a model or add an API key in Settings.')); st('Error','#f87171'); return; }
       var out=(r.content||'').trim();
       _ocHist.push({role:'user',content:pr}); _ocHist.push({role:'assistant',content:out.slice(0,4000)});
+
+      // Build: parse the file blocks and write them to disk automatically.
+      if(intent==='build'){
+        var built=_ocParseFiles(out);
+        if(built.length){
+          var res=await _ocWriteFiles(built);
+          var prose=out.replace(/(?:^|\n)===\s*FILE:[\s\S]*$/,'').trim();
+          _ocAdd('ai', _ocMd((prose||'Done.')+'\n\n**Created '+res.written.length+' file'+(res.written.length===1?'':'s')+':** '+res.written.map(function(x){return '`'+x+'`';}).join(', ')+(res.failed.length?('\n\n⚠️ Failed: '+res.failed.join(', ')):'')));
+          loadFiles();
+          var main=res.written.filter(function(x){return /index\.html?$/i.test(x);})[0]||res.written[0];
+          if(main){ var fp=folder.replace(/[\\/]+$/,'')+'/'+main; var fr=await OAI.fsRead(fp); if(fr&&fr.ok){ curFile=fp; O('oc-editor').value=fr.content; O('oc-filename').textContent=main; } }
+          st('Created '+res.written.length+' file(s) ✓','#10b981');
+          setTimeout(function(){ _ocPreview(); }, 200);
+          return;
+        }
+        _ocAdd('ai', _ocMd(out));
+        st('Done — but I couldn\'t detect files to save, so the code is shown above','#fbbf24');
+        return;
+      }
+
       _ocAdd('ai', _ocMd(out));
       st('Done'+(r.via==='remote'?' · remote':''));
 
-      // Edit mode: try to auto-apply SEARCH/REPLACE blocks to the open file.
-      if(mode==='edit' && cur && window.OAIDiff){
+      // Edit: auto-apply SEARCH/REPLACE blocks to the open file.
+      if(intent==='edit' && cur && window.OAIDiff){
         var blocks=OAIDiff.parseSearchReplace(out);
         if(blocks.length){ var ap=OAIDiff.applySearchReplace(cur, blocks);
           if(ap.applied>0){ var ds=OAIDiff.diffStats(cur, ap.content); O('oc-editor').value=ap.content; _ocAdd('ai','✅ Applied '+ap.applied+' change(s) to the editor (+'+ds.added+'/-'+ds.removed+'). Review and 💾 Save.'+(ap.errors.length?(' '+ap.errors.length+' block(s) did not match.'):'')); }
