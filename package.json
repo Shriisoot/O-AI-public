@@ -141,8 +141,6 @@
     "onnxruntime-node@1.14.0": true,
     "protobufjs@7.6.5": true,
     "protobufjs@6.11.6": true,
-    "sharp@0.34.5": true,
-    "sharp@0.32.6": true,
     "electron@31.7.7": true,
     "node-llama-cpp@3.18.1": true
   }
