@@ -38,9 +38,28 @@ function extractFn(name) {
 }
 
 const isConversationalTask   = extractFn('isConversationalTask');
-const _planSane              = extractFn('_planSane');
 const summariseAgentOutcome  = extractFn('summariseAgentOutcome');
 const expandAgentPath        = extractFn('expandAgentPath');
+
+// _planSane calls isVagueValue, which needs the _VAGUE_RX regex — under 'use strict'
+// eval declarations don't leak to scope, so (like _resolveAgentUrl below) bundle all
+// three into ONE eval and return _planSane as the trailing expression.
+const _planSane = (function () {
+  const vagueRxLine = SRC.split('\n').find(l => /^\s*var _VAGUE_RX\s*=/.test(l));
+  if (!vagueRxLine) throw new Error('_VAGUE_RX not found in source!');
+  const isVagueSrc = (function () {
+    const start = SRC.indexOf('function isVagueValue(');
+    let i = SRC.indexOf('{', start), depth = 0, end = -1;
+    for (; i < SRC.length; i++) { if (SRC[i] === '{') depth++; else if (SRC[i] === '}') { depth--; if (depth === 0) { end = i + 1; break; } } }
+    return SRC.slice(start, end);
+  })();
+  const start = SRC.indexOf('function _planSane(');
+  let i = SRC.indexOf('{', start), depth = 0, end = -1;
+  for (; i < SRC.length; i++) { if (SRC[i] === '{') depth++; else if (SRC[i] === '}') { depth--; if (depth === 0) { end = i + 1; break; } } }
+  const planSaneSrc = SRC.slice(start, end);
+  // eslint-disable-next-line no-eval
+  return eval(vagueRxLine + '\n' + isVagueSrc + '\n' + planSaneSrc + '\n;_planSane');
+})();
 
 // _resolveAgentUrl needs _AGENT_SITES + _looksLikeDomain + _isPlaceholderUrl.
 // Eval the whole block and return the function as the trailing expression so

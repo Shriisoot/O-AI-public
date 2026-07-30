@@ -15,18 +15,30 @@ const path = require('path');
 
 const SRC = fs.readFileSync(path.join(__dirname, '..', 'src', 'index.html'), 'utf8');
 
-// ── Extract the live _planSane function from the source ──────────────────
-function extractPlanSane(){
-  const start = SRC.indexOf('function _planSane(');
-  if(start === -1) throw new Error('_planSane not found in source!');
-  // Walk braces to find the matching close
-  let i = SRC.indexOf('{', start);
-  let depth = 0, end = -1;
+// Grabs one `function name(...){...}` block's exact source via brace-matching.
+function _extractSrc(name){
+  const start = SRC.indexOf('function '+name+'(');
+  if(start === -1) throw new Error(name+' not found in source!');
+  let i = SRC.indexOf('{', start), depth = 0, end = -1;
   for(; i < SRC.length; i++){
     if(SRC[i] === '{') depth++;
     else if(SRC[i] === '}'){ depth--; if(depth === 0){ end = i+1; break; } }
   }
-  const fnSrc = SRC.slice(start, end);
+  return SRC.slice(start, end);
+}
+// _planSane calls isVagueValue as a free variable (both live in the renderer's
+// shared scope), and isVagueValue itself needs the _VAGUE_RX regex it's built on —
+// eval both into THIS module's scope first so _planSane resolves the whole chain.
+const _vagueRxLine = SRC.split('\n').find(l => /^\s*var _VAGUE_RX\s*=/.test(l));
+if (!_vagueRxLine) throw new Error('_VAGUE_RX not found in source!');
+// eslint-disable-next-line no-eval
+eval(_vagueRxLine);
+// eslint-disable-next-line no-eval
+eval(_extractSrc('isVagueValue'));
+
+// ── Extract the live _planSane function from the source ──────────────────
+function extractPlanSane(){
+  const fnSrc = _extractSrc('_planSane');
   // eslint-disable-next-line no-eval
   return eval('('+fnSrc+')');
 }
