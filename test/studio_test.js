@@ -124,6 +124,26 @@ suite.run(async (s) => {
   studio.registerApi({ register: (m) => registered.push(m.name) });
   s.ok('registerApi exposes studio.* methods', ['studio.analyze', 'studio.blueprint', 'studio.build', 'studio.create', 'studio.list', 'studio.templates'].every(m => registered.includes(m)));
   s.ok('service stats aggregate the library', studio.stats().count >= 1 && Array.isArray(studio.stats().folders));
+
+  // ═══ 10. Training must actually SUCCEED — no "says done but isn't" ═══
+  // A prompt that genuinely needs fine-tuning must NOT certify as production-ready if the
+  // training didn't really happen (crashed, or no trainer configured). Regression guard.
+  const trainPrompt = 'Fine-tune a custom model that is an expert for pharmacy — train a model on drug interactions in our own style.';
+  const bpTrain = studio.blueprint(trainPrompt); bpTrain.approved = true;
+  s.ok('training-needed prompt is classified as requiring training', bpTrain.training.required === true);
+
+  const failBuild = await studio.build(bpTrain, { autoApprove: true, trainer: async () => ({ ok: false, error: 'simulated trainer crash' }) });
+  s.ok('FAILED training → not production-ready (no false success)', failBuild.productionReady === false && failBuild.certification === 'experimental');
+  s.ok('FAILED training → build stage records the failure', failBuild.package.buildSummary.stages.some(x => x.stage === 'training' && x.ok === false));
+
+  const bpTrain2 = studio.blueprint(trainPrompt); bpTrain2.approved = true;
+  const noTrainer = await studio.build(bpTrain2, { autoApprove: true }); // trainer NOT configured
+  s.ok('training needed but NO trainer configured → not production-ready', noTrainer.productionReady === false && noTrainer.certification === 'experimental');
+  s.ok('no-trainer case explains how to fix it', noTrainer.package.buildSummary.stages.some(x => x.stage === 'training' && /no trainer is configured/i.test(x.error || '')));
+
+  const bpTrain3 = studio.blueprint(trainPrompt); bpTrain3.approved = true;
+  const okBuild = await studio.build(bpTrain3, { autoApprove: true, trainer: async () => ({ ok: true, files: ['OAI.gguf'] }) });
+  s.ok('SUCCESSFUL training → production-ready again', okBuild.productionReady === true);
 });
 
 function dplanLocal(p) { return p.target === 'local-cpu' || p.target === 'local-gpu'; }

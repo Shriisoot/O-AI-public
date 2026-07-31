@@ -127,6 +127,15 @@ class AIValidationEngine {
     stages.workflows = { ok: Array.isArray(bp.workflows) && bp.workflows.length > 0 };
     stages.deployment = { ok: !!(bp.deployment && bp.deployment.target) };
     stages.security = { ok: true, detail: 'permissions + tool/VM isolation + audit enforced' };
+    // The stages above only check the BLUEPRINT's shape (does it have a name, a knowledge
+    // strategy, a tools array...) — none of them ask whether the actual BUILD stages
+    // (buildSummary.stages, from builder.js) really succeeded. Without this, a training run
+    // that crashed on the remote worker still passed every check above (the blueprint still
+    // "has" a training strategy, a name, etc.) and certified as production-ready — a real
+    // "says done but isn't" bug. Fold the real build outcome in.
+    const buildStages = (pkg.buildSummary && pkg.buildSummary.stages) || [];
+    const failedBuildStages = buildStages.filter(s => s && s.ok === false);
+    stages.build = { ok: failedBuildStages.length === 0, failed: failedBuildStages.map(s => ({ stage: s.stage, error: s.error || (s.detail && s.detail.error) })) };
 
     // Capability verification (reuse M21 when a runner is supplied; else estimate)
     let capabilityResults = [], capabilityScore = 0.72;

@@ -80,8 +80,17 @@ class AIBuilderEngine {
     stages.push({ stage: 'memory-init', ok: true, type: blueprint.memory && blueprint.memory.type });
     stages.push({ stage: 'tools', ok: true, count: (blueprint.tools || []).length });
     stages.push({ stage: 'agents', ok: true, count: (blueprint.agents || []).length });
-    if (blueprint.training && blueprint.training.required && opts.trainer) { try { const r = await opts.trainer(blueprint.training); stages.push({ stage: 'training', ok: !!(r && r.ok), detail: r }); } catch (e) { stages.push({ stage: 'training', ok: false, error: e.message }); } }
-    else stages.push({ stage: 'training', ok: true, skipped: !(blueprint.training && blueprint.training.required), strategy: blueprint.training && blueprint.training.strategy });
+    const trainingRequired = !!(blueprint.training && blueprint.training.required);
+    if (trainingRequired && opts.trainer) { try { const r = await opts.trainer(blueprint.training); stages.push({ stage: 'training', ok: !!(r && r.ok), detail: r }); } catch (e) { stages.push({ stage: 'training', ok: false, error: e.message }); } }
+    else if (trainingRequired) {
+      // The planner decided this AI genuinely needs fine-tuning, but no trainer is wired
+      // up (e.g. Remote Training / Kaggle isn't configured) — this is NOT the same as
+      // "training wasn't needed" and must NOT report success. Silently marking this ok:true
+      // was exactly the "says done but isn't" bug: an AI that needs training but never got
+      // it would still certify as production-ready.
+      stages.push({ stage: 'training', ok: false, skipped: true, error: 'This AI needs fine-tuning (' + blueprint.training.strategy + ') but no trainer is configured — set up Remote Training (Kaggle) in Settings, or approve the RAG/prompt-grounded fallback instead.' });
+    }
+    else stages.push({ stage: 'training', ok: true, skipped: true, notRequired: true, strategy: blueprint.training && blueprint.training.strategy });
 
     // Package
     const buildSummary = { stages, indexedDocs };
