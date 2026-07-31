@@ -578,10 +578,15 @@ def train(data_path, base_id, out_dir, epochs, lr, maxlen, budget, batch=2, gpu_
             return control
 
     grad_accum = max(1, 16 // max(1, batch))                             # keep effective batch ~16
+    # bf16 needs Ampere+ (A100, RTX 30xx+) — Trainer raises a hard error requesting it on
+    # older cards (T4/Turing, P100/Pascal, common on Kaggle/Colab free tiers). Detect and
+    # fall back to fp16 instead of assuming the A100 this was originally tuned for.
+    _use_bf16 = torch.cuda.is_bf16_supported()
     cfg_kw = dict(output_dir=out_dir, num_train_epochs=epochs, per_device_train_batch_size=batch,
                   per_device_eval_batch_size=1, gradient_accumulation_steps=grad_accum, learning_rate=lr,
                   lr_scheduler_type="cosine", warmup_ratio=0.05, logging_steps=5,
-                  save_strategy="steps", save_steps=step_every, save_total_limit=2, bf16=True,
+                  save_strategy="steps", save_steps=step_every, save_total_limit=2,
+                  bf16=_use_bf16, fp16=not _use_bf16,
                   max_seq_length=maxlen, packing=False, dataset_text_field="text",
                   optim="paged_adamw_8bit",                              # paged 8-bit optimizer: memory-safe
                   gradient_checkpointing=True, neftune_noise_alpha=5, report_to="none")  # NEFTune: free quality boost
