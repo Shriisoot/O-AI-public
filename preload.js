@@ -58,6 +58,10 @@ contextBridge.exposeInMainWorld('oai', {
   remoteGet:          ()=>ipcRenderer.invoke('remote-get'),
   remoteSet:          o=>ipcRenderer.invoke('remote-set',o),
   remoteTest:         o=>ipcRenderer.invoke('remote-test',o||{}),
+  // Remote TRAINING (O-AI Studio builds routed to a Kaggle GPU worker)
+  remoteTrainingGet:  ()=>ipcRenderer.invoke('remote-training-get'),
+  remoteTrainingSet:  o=>ipcRenderer.invoke('remote-training-set',o),
+  remoteTrainingTest: o=>ipcRenderer.invoke('remote-training-test',o||{}),
   // Cloud AI providers (bring your own API key — Claude/GPT/Gemini/…)
   providersGet:       ()=>ipcRenderer.invoke('providers-get'),
   providersSet:       o=>ipcRenderer.invoke('providers-set',o),
@@ -113,6 +117,7 @@ contextBridge.exposeInMainWorld('oai', {
   onModelLoading:     cb=>ipcRenderer.on('model-loading',     (_,d)=>cb(d)),
   onDownloadProgress: cb=>ipcRenderer.on('download-progress', (_,d)=>cb(d)),
   onTrainingProgress: cb=>ipcRenderer.on('training-progress', (_,d)=>cb(d)),
+  onStudioTrainingProgress: cb=>ipcRenderer.on('studio-training-progress', (_,d)=>cb(d)),
   onScanProgress:     cb=>ipcRenderer.on('scan-progress',     (_,d)=>cb(d)),
   onWebAnalysis:      cb=>ipcRenderer.on('web-analysis-progress',(_,d)=>cb(d)),
   onExternalAgentTask:cb=>ipcRenderer.on('external-agent-task',(_,d)=>cb(d)), // extension → desktop app handoff

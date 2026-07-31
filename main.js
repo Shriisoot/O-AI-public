@@ -403,6 +403,12 @@ ipcMain.handle('studio-create',    async (_, { description, opts }) => {
     const o = Object.assign({ autoApprove:true }, opts || {});
     const files = Array.isArray(o.datasetFiles) ? o.datasetFiles : [];
     delete o.datasetFiles;   // plain data for OUR indexing step, not meant for the builder itself
+    // Only inject a real trainer when the user has set up a Kaggle worker — otherwise
+    // leave it undefined and build() keeps its existing honest "planned, not trained" path.
+    const rtc = remoteTrainingConfig();
+    if (rtc.enabled && rtc.url) {
+      o.trainer = (trainingPlan) => _kaggleTrainer(trainingPlan, { task: description || '', preset: o.trainingPreset, deadlineHours: o.trainingDeadlineHours });
+    }
     const r = await oaiStudio.createAI(description || '', o);
     if (r && r.ok && files.length) r.datasetIndexed = await _studioIndexDataset(r.aiId, files);
     return r;
@@ -414,6 +420,11 @@ ipcMain.handle('studio-build',     async (_, { blueprint, opts }) => {
     const o = Object.assign({ autoApprove:true }, opts || {});
     const files = Array.isArray(o.datasetFiles) ? o.datasetFiles : [];
     delete o.datasetFiles;
+    const rtc = remoteTrainingConfig();
+    if (rtc.enabled && rtc.url) {
+      const task = (blueprint && (blueprint.purpose || blueprint.name)) || '';
+      o.trainer = (trainingPlan) => _kaggleTrainer(trainingPlan, { task, preset: o.trainingPreset, deadlineHours: o.trainingDeadlineHours });
+    }
     const r = await oaiStudio.build(blueprint, o);
     if (r && r.ok && files.length) r.datasetIndexed = await _studioIndexDataset(r.aiId, files);
     return r;
@@ -2804,6 +2815,7 @@ const MAIN_OWNED_KEYS = [
   'integrations',    // Firebase: apiKey, projectId, uid, rotated refreshTokenEnc, phoneLink, deviceId
   'aiProviders',     // cloud provider API keys (encrypted)
   'remoteCompute',   // remote compute URL + token (encrypted)
+  'remoteTraining',  // Kaggle training worker URL + token (encrypted)
   'externalModels',  // GGUF files loaded from outside the models dir
   'petPosition',
   'savedSession',    // written through its own save-session/clear-session IPC
@@ -4449,6 +4461,110 @@ ipcMain.handle('remote-test', async (_, { url, token }) => {
   if (r && (r.ok || r.app)) return { ok: true, app: r.app || 'worker', modelLoaded: !!r.modelLoaded, model: r.model || null };
   return { ok: false, error: (r && r.error) || 'unreachable' };
 });
+
+// ── Remote TRAINING: O-AI Studio's "type a prompt, build an AI" routed to a Kaggle
+// GPU notebook instead of running locally. The notebook runs training/kaggle_server.py
+// (Flask + a cloudflared quick tunnel — no account needed, unlike ngrok) and the user
+// pastes its public URL + a shared token here. Same encrypted-token-at-rest pattern as
+// remote compute above, but for the /build /status /download contract instead of /chat.
+function remoteTrainingConfig() { const s = readStore() || {}; return s.remoteTraining || { enabled: false, url: '', tokenEnc: null }; }
+function saveRemoteTrainingConfig(cfg) { const s = readStore() || {}; s.remoteTraining = cfg; writeStore(s); flushStoreSync(); }
+ipcMain.handle('remote-training-get', () => { const c = remoteTrainingConfig(); return { ok: true, enabled: !!c.enabled, url: c.url || '', hasToken: !!c.tokenEnc }; });
+ipcMain.handle('remote-training-set', (_, { enabled, url, token }) => {
+  const cur = remoteTrainingConfig();
+  const cfg = { enabled: !!enabled, url: String(url || '').trim(), tokenEnc: cur.tokenEnc || null };
+  if (token != null && String(token).length) cfg.tokenEnc = _encSecret(String(token));
+  if (token === '') cfg.tokenEnc = null;
+  saveRemoteTrainingConfig(cfg);
+  return { ok: true, enabled: cfg.enabled, url: cfg.url, hasToken: !!cfg.tokenEnc };
+});
+ipcMain.handle('remote-training-test', async (_, { url, token }) => {
+  const rc = remoteTrainingConfig();
+  const target = String(url || rc.url || '').trim(); if (!target) return { ok: false, error: 'no URL set' };
+  const tok = (token != null && String(token).length) ? String(token) : _decSecret(rc.tokenEnc);
+  const r = await _getJson(target.replace(/\/$/, '') + '/health', tok, 8000);
+  if (r && r.ok) return { ok: true, app: r.app || 'kaggle-worker' };
+  return { ok: false, error: (r && r.error) || 'unreachable' };
+});
+
+// Stream a (potentially multi-GB) file from the worker straight to disk — never buffer
+// the whole GGUF in memory like _getJson does for small JSON responses.
+function _downloadToFile(targetUrl, token, destPath, onProgress) {
+  return new Promise((resolve) => {
+    let u; try { u = new URL(targetUrl); } catch (e) { return resolve({ ok: false, error: 'bad remote URL' }); }
+    const lib = u.protocol === 'https:' ? https : http;
+    const headers = {}; if (token) headers['Authorization'] = 'Bearer ' + token;
+    const req = lib.request({ hostname: u.hostname, port: u.port || (u.protocol === 'https:' ? 443 : 80), path: u.pathname + (u.search || ''), method: 'GET', headers, timeout: 0 }, (res) => {
+      if (res.statusCode !== 200) { res.resume(); return resolve({ ok: false, error: 'download failed: HTTP ' + res.statusCode }); }
+      const total = Number(res.headers['content-length'] || 0);
+      let got = 0;
+      const out = fs.createWriteStream(destPath);
+      res.on('data', (c) => { got += c.length; if (onProgress) try { onProgress(got, total); } catch (_) {} });
+      res.pipe(out);
+      out.on('finish', () => out.close(() => resolve({ ok: true, bytes: got })));
+      out.on('error', (e) => resolve({ ok: false, error: e.message }));
+      res.on('error', (e) => resolve({ ok: false, error: e.message }));
+    });
+    req.on('error', (e) => resolve({ ok: false, error: e.message }));
+    req.end();
+  });
+}
+// Where the finished .gguf files land — user explicitly wants them at the E: drive
+// root (not buried in a folder). Falls back to the models dir if E: isn't present
+// (e.g. a single-drive machine), so this doesn't hard-crash elsewhere.
+function _kaggleOutputDir() {
+  try { if (process.platform === 'win32' && fs.existsSync('E:\\')) return 'E:\\'; } catch (_) {}
+  return MODELS_DIR;
+}
+// The actual trainer seam injected into O-AI Studio's build() (see core/studio/builder.js:
+// `opts.trainer(blueprint.training)`, only called when the planner decided training is
+// genuinely required). POSTs the task to the Kaggle worker's /build, polls /status,
+// streams the finished GGUFs down, and reports honest progress the whole way — the same
+// "never claim success it didn't earn" standard as the rest of this app.
+async function _kaggleTrainer(trainingPlan, ctx) {
+  const rc = remoteTrainingConfig();
+  if (!rc.enabled || !rc.url) return { ok: false, error: 'Remote training (Kaggle) is not set up — configure it in Settings → Remote Training.' };
+  const base = rc.url.replace(/\/$/, '');
+  const tok = _decSecret(rc.tokenEnc);
+  const task = (ctx && ctx.task) || 'a helpful general-purpose AI';
+  const preset = (ctx && ctx.preset) || 'balanced';
+  const deadlineHours = (ctx && ctx.deadlineHours) || 6;
+  const emit = (d) => { try { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('studio-training-progress', d); } catch (_) {} };
+
+  emit({ state: 'starting', msg: 'Sending task to your Kaggle GPU worker…' });
+  const started = await _postJson(base + '/build', { task, preset, deadlineHours }, tok, 20000);
+  if (!started || !started.ok || !started.jobId) return { ok: false, error: (started && started.error) || 'Kaggle worker did not accept the job — check it is running and the URL/token are correct.' };
+  const jobId = started.jobId;
+  emit({ state: 'running', msg: 'Training started on Kaggle (job ' + jobId + ')…' });
+
+  const deadlineMs = Date.now() + (deadlineHours + 2) * 3600 * 1000;   // +2h safety margin over the job's own deadline
+  let last = null;
+  while (Date.now() < deadlineMs) {
+    await new Promise((r) => setTimeout(r, 20000));   // poll every 20s — a training run is hours, no need to hammer it
+    last = await _getJson(base + '/status?jobId=' + encodeURIComponent(jobId), tok, 15000);
+    if (!last || !last.ok) { emit({ state: 'running', msg: 'Worker unreachable, retrying…' }); continue; }
+    emit({ state: last.state, msg: 'Elapsed ' + Math.round((last.elapsedSec || 0) / 60) + ' min — ' + (last.tail || '').split('\n').filter(Boolean).slice(-1)[0] });
+    if (last.state === 'done' || last.state === 'error') break;
+  }
+  if (!last || last.state !== 'done') {
+    return { ok: false, error: (last && last.state === 'error') ? 'Training failed on Kaggle — check the notebook log.\n' + (last.tail || '') : 'Training did not finish before the deadline.' };
+  }
+
+  const outDir = _kaggleOutputDir();
+  try { fs.mkdirSync(outDir, { recursive: true }); } catch (_) {}
+  const wantFiles = (last.files || []).filter(f => /\.gguf$/i.test(f));
+  const saved = [];
+  for (const fname of wantFiles) {
+    const dest = require('path').join(outDir, fname);
+    emit({ state: 'downloading', msg: 'Downloading ' + fname + '…' });
+    const dl = await _downloadToFile(base + '/download?jobId=' + encodeURIComponent(jobId) + '&file=' + encodeURIComponent(fname), tok, dest,
+      (got, total) => emit({ state: 'downloading', msg: 'Downloading ' + fname + '… ' + (total ? Math.round(got / total * 100) + '%' : Math.round(got / 1e6) + ' MB') }));
+    if (dl.ok) saved.push(dest); else emit({ state: 'downloading', msg: 'Failed to download ' + fname + ': ' + dl.error });
+  }
+  if (!saved.length) return { ok: false, error: 'Training finished but no GGUF could be downloaded.' };
+  emit({ state: 'complete', msg: 'Saved: ' + saved.join(', ') });
+  return { ok: true, files: saved, jobId };
+}
 ipcMain.handle('chat', async(_,{messages, maxTokens}) => {
   return llmChat(messages, maxTokens);
 });
