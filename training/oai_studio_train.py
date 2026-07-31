@@ -35,6 +35,32 @@
 # ══════════════════════════════════════════════════════════════════════════════
 import argparse, os, sys, json, time, gc, re, random, subprocess
 
+# ── Compatibility shim: bitsandbytes 0.43.3's triton-based modules unconditionally
+# import triton.ops.matmul_perf_model — a submodule newer triton releases (bundled
+# with recent torch on Kaggle/Colab, e.g. torch 2.10 pulls in a triton that dropped
+# triton.ops entirely) removed. That path is an OPTIONAL triton-accelerated int8
+# matmul kernel bitsandbytes tries to import eagerly even though this script's
+# actual QLoRA 4-bit loading never calls into it — so a stub is enough to let the
+# real import succeed instead of crashing training before a single example is made.
+def _patch_triton_ops_compat():
+    try:
+        import triton.ops  # noqa: F401 — already present, nothing to patch
+    except ImportError:
+        import types
+        fake_ops = types.ModuleType("triton.ops")
+        fake_mm = types.ModuleType("triton.ops.matmul_perf_model")
+        fake_mm.early_config_prune = lambda *a, **k: []
+        fake_mm.estimate_matmul_time = lambda *a, **k: 0
+        fake_ops.matmul_perf_model = fake_mm
+        sys.modules["triton.ops"] = fake_ops
+        sys.modules["triton.ops.matmul_perf_model"] = fake_mm
+        try:
+            import triton
+            triton.ops = fake_ops
+        except ImportError:
+            pass  # no triton at all — bitsandbytes' own import will fail on something else, unrelated to this shim
+_patch_triton_ops_compat()
+
 START = time.time()
 def log(msg):
     el = time.time() - START
