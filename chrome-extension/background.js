@@ -430,11 +430,16 @@ function _pageGarticReadPrompt() {
 // Runs IN the page (isolated world). `payload.strokes` is an array of strokes,
 // each stroke an array of [x,y] points in NORMALIZED 0..1 space. We map them into
 // the real canvas rect (with padding) and replay them as pointer + mouse events so
-// Gartic's own drawing code paints them. Honest note: these are synthetic events —
-// this works because Gartic (like almost every canvas drawing app) does not gate on
-// event.isTrusted; if a future version does, native input would be required instead.
+// Gartic's own drawing code paints them. These are synthetic events — most canvas
+// drawing apps accept them, but we do NOT just assume it worked: we snapshot the
+// canvas (toDataURL, which works for both 2D and WebGL contexts) before and after
+// drawing and compare. If the pixels never changed, we report an HONEST failure
+// instead of a false "drew successfully" — this was the actual bug: the old code
+// reported ok:true purely because dispatching events didn't throw, regardless of
+// whether Gartic's canvas visibly responded to them.
 async function _pageGarticDraw(payload) {
   const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+  const snapshot = (c) => { try { return c.toDataURL(); } catch (e) { return null; } };
   try {
     const strokes = (payload && payload.strokes) || [];
     if (!strokes.length) return { ok: false, error: 'No strokes to draw' };
@@ -451,6 +456,10 @@ async function _pageGarticDraw(payload) {
     });
     const canvas = canvases[0];
     const rect = canvas.getBoundingClientRect();
+    const before = snapshot(canvas);
+    // Some drawing apps only accept pointer input while the canvas/window has focus.
+    try { canvas.tabIndex = canvas.tabIndex || 0; canvas.focus({ preventScroll: true }); } catch (e) {}
+    window.focus();
 
     // Draw inside a padded box so nothing clips at the edges.
     const pad = 0.08;
@@ -514,6 +523,19 @@ async function _pageGarticDraw(payload) {
       fire('up', pts[pts.length - 1], { buttons: 0 });
       drawn++;
       await sleep(40); // pen lift between strokes
+    }
+    // Give the canvas's own render loop a moment to actually paint the last
+    // strokes before we snapshot it — some apps draw a frame or two behind.
+    await sleep(120);
+    const after = snapshot(canvas);
+    const changed = before !== null && after !== null && before !== after;
+    if (!changed && drawn > 0) {
+      return {
+        ok: false,
+        strokes: drawn,
+        canvas: { w: Math.round(rect.width), h: Math.round(rect.height) },
+        error: "Sent " + drawn + " stroke(s) but the canvas pixels never changed — Gartic's drawing surface isn't responding to synthetic input (make sure a pen/color tool is selected and you're on the actual draw screen, not a menu)."
+      };
     }
     return { ok: true, strokes: drawn, canvas: { w: Math.round(rect.width), h: Math.round(rect.height) } };
   } catch (e) { return { ok: false, error: e.message }; }

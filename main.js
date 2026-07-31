@@ -1023,8 +1023,18 @@ function _prepareKokoroCache() {
     fs.mkdirSync(writable, { recursive: true });
     const bundled = path.join(__dirname, 'node_modules', '@huggingface', 'transformers', '.cache', 'onnx-community', 'Kokoro-82M-v1.0-ONNX');
     const dest = path.join(writable, 'onnx-community', 'Kokoro-82M-v1.0-ONNX');
-    if (fs.existsSync(bundled) && !fs.existsSync(dest)) {
-      try { _copyDirFromAsar(bundled, dest); log('[kokoro] seeded voice model from bundle (offline-ready)'); }
+    // Guard on a marker written only AFTER the copy fully succeeds, not on dest's mere
+    // existence — a run killed mid-copy (e.g. app closed while seeding) would otherwise
+    // leave a partial dest that every future launch treats as "already seeded" and skips,
+    // silently loading a truncated/corrupt model from then on.
+    const doneMarker = dest + '.complete';
+    if (fs.existsSync(bundled) && !fs.existsSync(doneMarker)) {
+      try {
+        if (fs.existsSync(dest)) fs.rmSync(dest, { recursive: true, force: true });
+        _copyDirFromAsar(bundled, dest);
+        fs.writeFileSync(doneMarker, '');
+        log('[kokoro] seeded voice model from bundle (offline-ready)');
+      }
       catch (ce) { log('[kokoro] bundle seed skipped: ' + ce.message); }
     }
     tf.env.cacheDir = writable;
