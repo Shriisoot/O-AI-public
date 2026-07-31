@@ -4509,11 +4509,17 @@ function _downloadToFile(targetUrl, token, destPath, onProgress) {
     req.end();
   });
 }
-// Where the finished .gguf files land — user explicitly wants them at the E: drive
-// root (not buried in a folder). Falls back to the models dir if E: isn't present
-// (e.g. a single-drive machine), so this doesn't hard-crash elsewhere.
+// Where the finished .gguf files land — user wants them collected under a dedicated
+// "E:\Custom Models" folder (created on demand). Falls back to the models dir if E:
+// isn't present (e.g. a single-drive machine), so this doesn't hard-crash elsewhere.
 function _kaggleOutputDir() {
-  try { if (process.platform === 'win32' && fs.existsSync('E:\\')) return 'E:\\'; } catch (_) {}
+  try {
+    if (process.platform === 'win32' && fs.existsSync('E:\\')) {
+      const dir = 'E:\\Custom Models';
+      fs.mkdirSync(dir, { recursive: true });
+      return dir;
+    }
+  } catch (_) {}
   return MODELS_DIR;
 }
 // The actual trainer seam injected into O-AI Studio's build() (see core/studio/builder.js:
