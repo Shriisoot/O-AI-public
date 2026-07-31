@@ -35,6 +35,19 @@
 # ══════════════════════════════════════════════════════════════════════════════
 import argparse, os, sys, json, time, gc, re, random, subprocess
 
+# This script is pure PyTorch — never uses TensorFlow or JAX. But transformers' generic
+# type-checking helpers (is_tensor(), used deep inside .generate()) probe ALL installed
+# frameworks, including TF, if the tensorflow package happens to be present (it is, on
+# Kaggle/Colab's default image) — and that probe imports tensorflow, which pulls in a
+# `google.protobuf.runtime_version` symbol our pinned older protobuf (needed elsewhere in
+# this exact dependency set) doesn't have, crashing mid-generation with an ImportError that
+# has nothing to do with anything this script actually does. Telling transformers up front
+# that TF/JAX aren't in play skips that probe entirely — must be set before transformers
+# (or anything that imports it) is first imported anywhere in this process.
+os.environ.setdefault('USE_TF', 'NO')
+os.environ.setdefault('USE_JAX', 'NO')
+os.environ.setdefault('USE_TORCH', 'YES')
+
 # ── Compatibility shim: bitsandbytes 0.43.3's triton-based modules unconditionally
 # import triton.ops.matmul_perf_model — a submodule newer triton releases (bundled
 # with recent torch on Kaggle/Colab, e.g. torch 2.10 pulls in a triton that dropped
