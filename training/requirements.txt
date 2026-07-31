@@ -4,7 +4,12 @@
 transformers==4.44.2
 trl==0.9.6
 peft==0.12.0
-bitsandbytes==0.43.3
+# Left un-pinned (>=) deliberately: bitsandbytes ships prebuilt CUDA binaries per CUDA
+# version, and older exact pins (e.g. 0.43.3) don't have one for newer CUDA (12.8+, what
+# Kaggle/Colab's default torch build uses as of late 2026) — it silently falls back to a
+# CPU-only .so that's MISSING the GPU quantize symbol entirely, crashing with
+# "undefined symbol: cquantize_blockwise_fp16_nf4" the first time a 4-bit layer loads.
+bitsandbytes>=0.46.1
 accelerate==0.33.0
 datasets==2.21.0
 huggingface_hub==0.24.6
