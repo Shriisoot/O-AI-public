@@ -720,11 +720,19 @@ def export_gguf(merged_dir, out_gguf, quant="Q4_K_M"):
         subprocess.run(["git", "clone", "--depth", "1", "https://github.com/ggerganov/llama.cpp"], check=False)
         subprocess.run([sys.executable, "-m", "pip", "install", "-q", "-r", "llama.cpp/requirements.txt"], check=False)
     import shutil as _shutil
+    def _dir_size(d):
+        total = 0
+        for root, _, files in os.walk(d):
+            for fn in files:
+                try: total += os.path.getsize(os.path.join(root, fn))
+                except OSError: pass
+        return total
     free_gb = _shutil.disk_usage(os.path.dirname(os.path.abspath(out_gguf)) or ".").free / (1024**3)
     log(f"export: {free_gb:.1f} GB free disk before conversion")
+    merged_size = _dir_size(merged_dir) if os.path.isdir(merged_dir) else 0
     f16 = out_gguf.replace(".gguf", "") + ".f16.gguf"
     log("export: converting to f16 GGUF…")
-    subprocess.run([sys.executable, "llama.cpp/convert_hf_to_gguf.py", merged_dir, "--outfile", f16, "--outtype", "f16"], check=False)
+    conv_result = subprocess.run([sys.executable, "llama.cpp/convert_hf_to_gguf.py", merged_dir, "--outfile", f16, "--outtype", "f16"], check=False)
     # The merged HF checkpoint (merged_dir) and the f16 GGUF just written are two full
     # copies of the same ~2x-model-size weights sitting on disk at once — on top of the
     # base model's own download cache still present from training/eval. On a typical
@@ -734,16 +742,30 @@ def export_gguf(merged_dir, out_gguf, quant="Q4_K_M"):
     # disk — both silently swallowed by check=False, so the run "succeeded" with only an
     # f16 file and no visible error). Once f16 conversion succeeds, merged_dir is dead
     # weight — nothing downstream reads it — so free it before quantizing needs the space.
-    if os.path.exists(f16) and os.path.getsize(f16) > 100 * 1024 * 1024:
+    #
+    # IMPORTANT: verifying "f16 exists and is > 100MB" is NOT enough — a disk-full write
+    # that dies partway still leaves a large-but-truncated file that passes that check.
+    # Hit live: a 4.03GB truncated f16 (from a write that died at 26% of 15.2GB) passed the
+    # old >100MB check, merged_dir got deleted, and only then did llama-quantize reveal the
+    # truth ("tensor data is not within the file bounds, model is corrupted or incomplete")
+    # — by which point the merged checkpoint needed to redo the conversion was already gone.
+    # Require BOTH a clean subprocess exit AND a size close to the source checkpoint's own
+    # size (f16 GGUF and fp16 safetensors hold the same precision, so they should be close).
+    f16_ok = (conv_result.returncode == 0 and os.path.exists(f16)
+              and merged_size > 0 and os.path.getsize(f16) >= merged_size * 0.85)
+    if f16_ok:
         try:
             _shutil.rmtree(merged_dir, ignore_errors=True)
-            log(f"export: freed {merged_dir} (no longer needed now that f16 GGUF exists) — "
+            log(f"export: freed {merged_dir} (f16 conversion verified complete: "
+                f"{_human_size(f16)} vs {merged_size/(1024**3):.1f} GB source) — "
                 f"{_shutil.disk_usage(os.path.dirname(os.path.abspath(out_gguf)) or '.').free / (1024**3):.1f} GB free now")
         except Exception as e:
             log(f"export: could not free {merged_dir}: {e}")
     else:
-        log(f"export: ⚠ f16 conversion did not produce a plausible file — not freeing {merged_dir} "
-            f"(nothing to quantize from anyway; check the free-disk number above against the traceback)")
+        got = os.path.getsize(f16)/(1024**3) if os.path.exists(f16) else 0
+        log(f"export: ⚠ f16 conversion looks incomplete (rc={conv_result.returncode}, "
+            f"got {got:.1f} GB vs {merged_size/(1024**3):.1f} GB expected) — NOT freeing {merged_dir}, "
+            f"keeping it so a re-run can retry the conversion instead of losing the checkpoint.")
     # build + run quantizer (best-effort; f16 already usable if this fails)
     log(f"export: quantizing to {quant}…")
     subprocess.run(["cmake", "-S", "llama.cpp", "-B", "llama.cpp/build", "-DGGML_NATIVE=OFF"], check=False)
