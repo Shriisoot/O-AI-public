@@ -657,10 +657,18 @@ def train(data_path, base_id, out_dir, epochs, lr, maxlen, budget, batch=2, gpu_
     base = AutoModelForCausalLM.from_pretrained(base_id, torch_dtype=torch.float16,
                                                 device_map="cpu", trust_remote_code=True)
     merged = PeftModel.from_pretrained(base, adapter_dir).merge_and_unload()
-    merged_dir = os.path.join(out_dir, "merged")
+    # On Kaggle, /kaggle/working has its own small (~20GB) session-output quota enforced by
+    # Kaggle itself — NOT a real filesystem boundary (confirmed live: `df -h` shows it's part
+    # of the root overlay, which has 1TB+ free). A 7B+ merged checkpoint alone can eat most of
+    # that quota, leaving no room for the f16 GGUF export right after — hit live: a disk-full
+    # crash mid-export, twice. /tmp lives on that same large overlay but isn't subject to the
+    # working-dir quota, so put the big intermediate checkpoint there instead; only the small
+    # final quantized GGUF needs to land back in out_dir for the app to serve/download.
+    import tempfile
+    merged_dir = tempfile.mkdtemp(prefix="oai_merged_")
     merged.save_pretrained(merged_dir, safe_serialization=True); tok.save_pretrained(merged_dir)
     del base, merged; _reclaim_gpu()
-    log(f"train: ✅ merged model → {merged_dir}")
+    log(f"train: ✅ merged model → {merged_dir} (outside the working-dir quota, on purpose)")
     return merged_dir
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -730,7 +738,12 @@ def export_gguf(merged_dir, out_gguf, quant="Q4_K_M"):
     free_gb = _shutil.disk_usage(os.path.dirname(os.path.abspath(out_gguf)) or ".").free / (1024**3)
     log(f"export: {free_gb:.1f} GB free disk before conversion")
     merged_size = _dir_size(merged_dir) if os.path.isdir(merged_dir) else 0
-    f16 = out_gguf.replace(".gguf", "") + ".f16.gguf"
+    # Write the (large) f16 intermediate next to merged_dir — i.e. outside out_dir/Kaggle's
+    # working-dir quota, same reasoning as train()'s merged_dir placement. Only the small
+    # final quantized file below actually needs to land in the app-visible out_dir.
+    import tempfile as _tempfile
+    f16_dir = os.path.dirname(merged_dir.rstrip(os.sep)) if os.path.isdir(merged_dir) else _tempfile.gettempdir()
+    f16 = os.path.join(f16_dir, os.path.basename(out_gguf).replace(".gguf", "") + ".f16.gguf")
     log("export: converting to f16 GGUF…")
     conv_result = subprocess.run([sys.executable, "llama.cpp/convert_hf_to_gguf.py", merged_dir, "--outfile", f16, "--outtype", "f16"], check=False)
     # The merged HF checkpoint (merged_dir) and the f16 GGUF just written are two full
@@ -781,8 +794,26 @@ def export_gguf(merged_dir, out_gguf, quant="Q4_K_M"):
         if sz < 100 * 1024 * 1024:   # a real quantized LLM is always > ~1 GB; <100 MB = something broke
             log(f"export: ⚠ {final} is only {_human_size(final)} — that's suspiciously small; the convert step "
                 f"likely failed. Check the log above; the merged HF model in {merged_dir} is still usable.")
-        else:
+        elif final == out_gguf:
             log(f"export: ✅ GGUF ready → {final} ({_human_size(final)})  (download this → O-AI app's oai-models/ folder)")
+            # Quantization succeeded, so the f16 intermediate (living outside out_dir on
+            # purpose, see above) is no longer needed — clean it up rather than leaving
+            # multi-GB files accumulating in /tmp across runs.
+            try: os.remove(f16)
+            except OSError: pass
+        else:
+            # Quantize failed/unavailable — f16 IS the only usable result, but it currently
+            # lives outside out_dir (by design, to dodge the working-dir quota during
+            # conversion). The app's /download only looks inside out_dir, so copy it in now
+            # as the deliberate fallback — this is the one case where using quota is correct,
+            # since it's the actual deployable artifact, not a throwaway intermediate.
+            try:
+                _shutil.copy2(f16, out_gguf.replace(".gguf", "") + ".f16.gguf")
+                final = out_gguf.replace(".gguf", "") + ".f16.gguf"
+                log(f"export: quantize unavailable — copied f16 fallback → {final} ({_human_size(final)})  "
+                    f"(download this → O-AI app's oai-models/ folder)")
+            except Exception as e:
+                log(f"export: ⚠ could not copy f16 fallback into out_dir: {e} — it's still at {f16}")
     else:
         log(f"export: ⚠ no GGUF produced — the merged HF model in {merged_dir} is still usable; retry export later.")
     return final
