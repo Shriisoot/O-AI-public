@@ -719,9 +719,31 @@ def export_gguf(merged_dir, out_gguf, quant="Q4_K_M"):
         log("export: cloning llama.cpp…")
         subprocess.run(["git", "clone", "--depth", "1", "https://github.com/ggerganov/llama.cpp"], check=False)
         subprocess.run([sys.executable, "-m", "pip", "install", "-q", "-r", "llama.cpp/requirements.txt"], check=False)
+    import shutil as _shutil
+    free_gb = _shutil.disk_usage(os.path.dirname(os.path.abspath(out_gguf)) or ".").free / (1024**3)
+    log(f"export: {free_gb:.1f} GB free disk before conversion")
     f16 = out_gguf.replace(".gguf", "") + ".f16.gguf"
     log("export: converting to f16 GGUF…")
     subprocess.run([sys.executable, "llama.cpp/convert_hf_to_gguf.py", merged_dir, "--outfile", f16, "--outtype", "f16"], check=False)
+    # The merged HF checkpoint (merged_dir) and the f16 GGUF just written are two full
+    # copies of the same ~2x-model-size weights sitting on disk at once — on top of the
+    # base model's own download cache still present from training/eval. On a typical
+    # Kaggle ~20GB free disk this reliably runs out mid-write for anything 7B+ (hit live:
+    # "OSError: Not enough free space" at 26% through a 15GB f16 write, then the quantize
+    # step's cmake also failed because ITS OWN working dir couldn't be created on a full
+    # disk — both silently swallowed by check=False, so the run "succeeded" with only an
+    # f16 file and no visible error). Once f16 conversion succeeds, merged_dir is dead
+    # weight — nothing downstream reads it — so free it before quantizing needs the space.
+    if os.path.exists(f16) and os.path.getsize(f16) > 100 * 1024 * 1024:
+        try:
+            _shutil.rmtree(merged_dir, ignore_errors=True)
+            log(f"export: freed {merged_dir} (no longer needed now that f16 GGUF exists) — "
+                f"{_shutil.disk_usage(os.path.dirname(os.path.abspath(out_gguf)) or '.').free / (1024**3):.1f} GB free now")
+        except Exception as e:
+            log(f"export: could not free {merged_dir}: {e}")
+    else:
+        log(f"export: ⚠ f16 conversion did not produce a plausible file — not freeing {merged_dir} "
+            f"(nothing to quantize from anyway; check the free-disk number above against the traceback)")
     # build + run quantizer (best-effort; f16 already usable if this fails)
     log(f"export: quantizing to {quant}…")
     subprocess.run(["cmake", "-S", "llama.cpp", "-B", "llama.cpp/build", "-DGGML_NATIVE=OFF"], check=False)
