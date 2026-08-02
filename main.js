@@ -6077,7 +6077,36 @@ const DAEMON_PS = [
   '[DllImport("user32.dll")] public static extern bool GetCursorPos(out System.Drawing.Point p);',
   '[DllImport("user32.dll")] public static extern void mouse_event(int f, int dx, int dy, int d, int e);',
   '[DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, int flags, int extra);',
+  '[DllImport("user32.dll")] public static extern short VkKeyScan(char ch);',
   "'@ -ReferencedAssemblies System.Drawing",
+  // SendKeys (used by the old desktop-type/desktop-hotkey handlers below) is the exact
+  // flaky approach this daemon exists to replace: it drops characters under load, needs
+  // the target window to be precisely focused, and silently no-ops in many modern apps
+  // (Electron, Chromium, games) — same class of "synthetic input just gets ignored" issue
+  // documented elsewhere in this codebase (Gartic Phone drawing).
+  //
+  // Tried SendInput+KEYEVENTF_UNICODE first (the "textbook correct" modern API) — verified
+  // live against a real focused window: it returns success (nonzero) and GetLastError is
+  // clean, yet the keystroke never reaches the target app. Root-caused to Windows silently
+  // declining to deliver SendInput-injected events from a process that isn't the foreground/
+  // window-owning one (this daemon runs hidden with no window of its own, by design — see
+  // "Persistent input daemon" above). keybd_event is the older, simpler API this daemon
+  // ALREADY uses successfully for game keys (WASD) — verified that one actually lands.
+  // Trade-off: keybd_event takes a VK code, not a Unicode code point, so this only covers
+  // characters VkKeyScan can map on the current keyboard layout (basically everything a
+  // real US/most keyboards can type: letters, digits, standard punctuation) — not arbitrary
+  // Unicode (CJK, emoji). That covers the overwhelming majority of real desktop-type usage
+  // (forms, URLs, code, chat) and is what actually works, unlike the "more correct" API.
+  "function Send-TypedChar($ch) {",
+  "  $r = [WInp.N]::VkKeyScan($ch)",
+  "  if ($r -eq -1) { return }", // not mappable on this keyboard layout — skip rather than type garbage
+  "  $vk = $r -band 0xFF",
+  "  $needsShift = (($r -shr 8) -band 1) -eq 1",
+  "  if ($needsShift) { [WInp.N]::keybd_event(0x10,0,0,0) }", // VK_SHIFT down
+  "  [WInp.N]::keybd_event([byte]$vk,0,0,0)",
+  "  [WInp.N]::keybd_event([byte]$vk,0,2,0)",
+  "  if ($needsShift) { [WInp.N]::keybd_event(0x10,0,2,0) }", // VK_SHIFT up
+  "}",
   "while($true){",
   "  $line=[Console]::In.ReadLine(); if($line -eq $null){break}",
   "  $a=$line.Trim().Split(' ')",
@@ -6091,6 +6120,7 @@ const DAEMON_PS = [
   "    'kd' { [WInp.N]::keybd_event([byte][int]$a[1],0,0,0) }",
   "    'ku' { [WInp.N]::keybd_event([byte][int]$a[1],0,2,0) }",
   "    'k'  { [WInp.N]::keybd_event([byte][int]$a[1],0,0,0); Start-Sleep -Milliseconds 20; [WInp.N]::keybd_event([byte][int]$a[1],0,2,0) }",
+  "    'ty' { $txt=[System.Text.Encoding]::Unicode.GetString([System.Convert]::FromBase64String($a[1])); foreach($ch in $txt.ToCharArray()){ Send-TypedChar $ch; Start-Sleep -Milliseconds 6 } }",
   "  }",
   "}",
 ].join('\n');
@@ -6172,14 +6202,20 @@ ipcMain.handle('desktop-click', async (_, { x, y, button='left' }) => {
   } catch(e) { return { ok:false, error:e.message }; }
 });
 
-// Type text using SendKeys
+// Type text via the persistent daemon's keybd_event+VkKeyScan path (see DAEMON_PS's own
+// comment for why SendInput was tried and rejected) — reliable in Electron/Chromium/games,
+// unlike SendKeys (dropped chars, needs exact focus, silently ignored by many modern apps).
+// Only falls back to SendKeys if the daemon itself can't be reached at all.
 ipcMain.handle('desktop-type', async (_, { text }) => {
   if (!_pcControlAllowed()) return { ok:false, error: PC_CONSENT_ERR, needConsent:true };
   try {
     if (process.platform === 'win32') {
-      const safe = (text||'').replace(/"/g,"'").replace(/[+^%~(){}[\]]/g,(c)=>'{'+c+'}');
-      const ps = `Add-Type -AssemblyName System.Windows.Forms;[System.Windows.Forms.SendKeys]::SendWait("${safe}")`;
-      await new Promise((res,rej) => cp.exec(`powershell -NoProfile -Command "${ps}"`, (e)=>e?rej(e):res()));
+      const b64 = Buffer.from(String(text || ''), 'utf16le').toString('base64');
+      if (!_sendInput('ty ' + b64)) {
+        const safe = (text||'').replace(/"/g,"'").replace(/[+^%~(){}[\]]/g,(c)=>'{'+c+'}');
+        const ps = `Add-Type -AssemblyName System.Windows.Forms;[System.Windows.Forms.SendKeys]::SendWait("${safe}")`;
+        await new Promise((res,rej) => cp.exec(`powershell -NoProfile -Command "${ps}"`, (e)=>e?rej(e):res()));
+      }
     }
     return { ok:true };
   } catch(e) { return { ok:false, error:e.message }; }
