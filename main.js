@@ -4530,15 +4530,21 @@ function _kaggleOutputDir() {
 async function _kaggleTrainer(trainingPlan, ctx) {
   const rc = remoteTrainingConfig();
   if (!rc.enabled || !rc.url) return { ok: false, error: 'Remote training (Kaggle) is not set up — configure it in Settings → Remote Training.' };
-  const base = rc.url.replace(/\/$/, '');
+  const workerUrl = rc.url.replace(/\/$/, '');
   const tok = _decSecret(rc.tokenEnc);
   const task = (ctx && ctx.task) || 'a helpful general-purpose AI';
   const preset = (ctx && ctx.preset) || 'balanced';
   const deadlineHours = (ctx && ctx.deadlineHours) || 6;
+  // Optional: use a pre-built dataset file already sitting on the Kaggle worker (e.g. a
+  // curated real dataset, bypassing discover+synthesize) and/or a specific base model,
+  // overriding the preset — set by callers that built something better than synthesis.
+  const buildBody = { task, preset, deadlineHours };
+  if (ctx && ctx.dataset) buildBody.dataset = ctx.dataset;
+  if (ctx && ctx.base) buildBody.base = ctx.base;
   const emit = (d) => { try { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('studio-training-progress', d); } catch (_) {} };
 
   emit({ state: 'starting', msg: 'Sending task to your Kaggle GPU worker…' });
-  const started = await _postJson(base + '/build', { task, preset, deadlineHours }, tok, 20000);
+  const started = await _postJson(workerUrl + '/build', buildBody, tok, 20000);
   if (!started || !started.ok || !started.jobId) return { ok: false, error: (started && started.error) || 'Kaggle worker did not accept the job — check it is running and the URL/token are correct.' };
   const jobId = started.jobId;
   emit({ state: 'running', msg: 'Training started on Kaggle (job ' + jobId + ')…' });
@@ -4547,7 +4553,7 @@ async function _kaggleTrainer(trainingPlan, ctx) {
   let last = null;
   while (Date.now() < deadlineMs) {
     await new Promise((r) => setTimeout(r, 20000));   // poll every 20s — a training run is hours, no need to hammer it
-    last = await _getJson(base + '/status?jobId=' + encodeURIComponent(jobId), tok, 15000);
+    last = await _getJson(workerUrl + '/status?jobId=' + encodeURIComponent(jobId), tok, 15000);
     if (!last || !last.ok) { emit({ state: 'running', msg: 'Worker unreachable, retrying…' }); continue; }
     emit({ state: last.state, msg: 'Elapsed ' + Math.round((last.elapsedSec || 0) / 60) + ' min — ' + (last.tail || '').split('\n').filter(Boolean).slice(-1)[0] });
     if (last.state === 'done' || last.state === 'error') break;
@@ -4563,7 +4569,7 @@ async function _kaggleTrainer(trainingPlan, ctx) {
   for (const fname of wantFiles) {
     const dest = require('path').join(outDir, fname);
     emit({ state: 'downloading', msg: 'Downloading ' + fname + '…' });
-    const dl = await _downloadToFile(base + '/download?jobId=' + encodeURIComponent(jobId) + '&file=' + encodeURIComponent(fname), tok, dest,
+    const dl = await _downloadToFile(workerUrl + '/download?jobId=' + encodeURIComponent(jobId) + '&file=' + encodeURIComponent(fname), tok, dest,
       (got, total) => emit({ state: 'downloading', msg: 'Downloading ' + fname + '… ' + (total ? Math.round(got / total * 100) + '%' : Math.round(got / 1e6) + ' MB') }));
     if (dl.ok) saved.push(dest); else emit({ state: 'downloading', msg: 'Failed to download ' + fname + ': ' + dl.error });
   }

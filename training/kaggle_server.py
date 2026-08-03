@@ -94,6 +94,9 @@ def build():
     preset = str(body.get("preset") or "balanced")
     deadline = float(body.get("deadlineHours") or 6)
     n = body.get("n")
+    dataset = body.get("dataset")  # optional: filename of a pre-built dataset in WORK_DIR,
+                                    # bypasses discover+synthesize entirely (real data instead)
+    base = body.get("base")        # optional: override the preset's base model
 
     job_id = uuid.uuid4().hex[:12]
     out_dir = os.path.join(WORK_DIR, "oai-model-" + job_id)
@@ -103,11 +106,19 @@ def build():
     cmd = [sys.executable, SCRIPT, "auto",
            "--task", task, "--preset", preset,
            "--out", out_dir, "--deadline-hours", str(deadline)]
-    seed = os.path.join(WORK_DIR, "oai_seed.jsonl")
-    if os.path.exists(seed):
-        cmd += ["--seed-file", seed]
-    if n:
-        cmd += ["--n", str(int(n))]
+    if dataset:
+        dataset_path = os.path.join(WORK_DIR, dataset)
+        if not os.path.isfile(dataset_path):
+            return jsonify({"ok": False, "error": "dataset file not found: " + dataset_path}), 404
+        cmd += ["--dataset", dataset_path]   # --seed-file is ignored by the script in this mode
+    else:
+        seed = os.path.join(WORK_DIR, "oai_seed.jsonl")
+        if os.path.exists(seed):
+            cmd += ["--seed-file", seed]
+        if n:
+            cmd += ["--n", str(int(n))]
+    if base:
+        cmd += ["--base", base]
 
     log_f = open(log_path, "w", encoding="utf-8")
     proc = subprocess.Popen(cmd, stdout=log_f, stderr=subprocess.STDOUT, cwd=WORK_DIR)
