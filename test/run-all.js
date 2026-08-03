@@ -39,6 +39,7 @@ const SUITES = [
   { id: 'extension', file: 'extension_routing_test.js', area: 'Browser extension routing' },
   { id: 'desktop', file: 'agent_routing_test.js', area: 'Desktop agent routing + _planSane' },
   { id: 'features', file: 'feature_tasks_test.js', area: 'Feature tasks: routing/sanity/URL/path/verdict (live-extracted)' },
+  { id: 'reactive', file: 'reactive_agent_test.js', area: 'Reactive agent: next-action parse + loop guards (live-extracted)' },
   { id: 'backend_fetch', file: 'backend_fetch_test.js', area: 'Backend fetchUrl: bounded redirects (live-extracted)' },
   { id: 'integrations', file: 'integrations_test.js', area: 'Integrations: Firebase sync typed-values/rules + Search Console date math' },
 ];

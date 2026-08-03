@@ -6757,6 +6757,109 @@ async function _retryStepSmart(step, num, total){
   return {ok:false};
 }
 
+// ═══════════════════════════════════════════════════════════════════════════
+// REACTIVE AGENT LOOP — observe → decide → act, one step at a time.
+// The static planner writes the whole plan up front, blind. A real agent SEES the
+// result of each action (the screen, an error) and picks the NEXT step accordingly —
+// that's what lets it recover, adapt, and chain long tasks even on a weak local model.
+// The two pure helpers below (reactiveParseNext / reactiveShouldStop) are unit-tested
+// in test/reactive_agent_test.js so their logic is verified without launching Electron.
+// ═══════════════════════════════════════════════════════════════════════════
+function reactiveParseNext(content){
+  if(!content) return null;
+  var c=String(content).replace(/```(?:json)?/gi,'').trim();
+  var jm=c.match(/\{[\s\S]*\}/); var raw=jm?jm[0]:c;
+  var obj=null;
+  try{ obj=JSON.parse(raw); }catch(_){
+    try{ obj=JSON.parse(raw.replace(/,\s*([}\]])/g,'$1').replace(/[“”]/g,'"').replace(/[‘’]/g,"'")); }catch(__){ return null; }
+  }
+  if(!obj||typeof obj!=='object'||Array.isArray(obj)) return null;
+  if(obj.done===true||/^(done|complete|completed|finished)$/i.test(String(obj.status||''))) return {done:true,summary:String(obj.summary||obj.message||'')};
+  if(obj.give_up===true||obj.giveUp===true||obj.stuck===true) return {give_up:true,reason:String(obj.reason||obj.error||'')};
+  if(!obj.type||typeof obj.type!=='string') return null; // not a valid action
+  return obj;
+}
+function reactiveShouldStop(sigs){
+  // Loop guards so a confused model can't spin forever: same action 3× total, or an
+  // A,B,A,B oscillation in the last four. sigs = array of action signature strings.
+  if(sigs.length>=3){
+    var last=sigs[sigs.length-1];
+    if(sigs.filter(function(s){return s===last;}).length>=3) return {stop:true,reason:'repeating the same action'};
+  }
+  if(sigs.length>=4){
+    var n=sigs.length;
+    if(sigs[n-1]===sigs[n-3]&&sigs[n-2]===sigs[n-4]&&sigs[n-1]!==sigs[n-2]) return {stop:true,reason:'oscillating between two actions'};
+  }
+  return {stop:false};
+}
+function _reactiveObserveNeeded(task,history){
+  var uiRx=/open|click|type|navigate|url|screen|window|button|field|fill|form|game|draw|play|tab|scroll|menu/i;
+  if(uiRx.test(task||'')) return true;
+  var lastT=history.length?String(history[history.length-1].type||''):'';
+  return uiRx.test(lastT);
+}
+async function _reactiveObserve(task,history){
+  // Prefer real vision (OCR) when the task/last action is UI-driven; otherwise a cheap
+  // title-only query (no window hide, no flicker) is enough context for file/shell/web work.
+  try{
+    if(_reactiveObserveNeeded(task,history) && OAI.readScreenText){
+      var r=await Promise.race([OAI.readScreenText({excludeSelf:true}),
+        new Promise(function(_,rej){setTimeout(function(){rej(new Error('obs timeout'));},15000);})]);
+      if(r&&(r.ok||r.windowTitle||r.text)) return 'Active window: '+(r.windowTitle||'?')+(r.processName?' ('+r.processName+')':'')+'\nVisible text:\n'+String(r.text||'').replace(/\s+\n/g,'\n').substring(0,1200);
+    }
+    if(OAI.screenWindow){
+      var w=await OAI.screenWindow();
+      if(w&&(w.windowTitle||w.processName)) return 'Active window: '+(w.windowTitle||'?')+(w.processName?' ('+w.processName+')':'')+' (no screen text read)';
+    }
+  }catch(_){}
+  return '(could not read the screen)';
+}
+// Runs the observe→decide→act loop. `toolsPrompt` is the planner's STEP-TYPES system prompt
+// (reused verbatim so the model knows the exact same tools). Returns
+// {ok, done, summary, gaveUp, reason, steps:[{type,ok,detail}]}.
+async function runReactiveAgent(task, toolsPrompt, opts){
+  opts=opts||{};
+  var MAX=Math.max(1,Math.min(opts.maxSteps||8,14));
+  var _bb=(typeof __cloudActive!=='undefined'&&__cloudActive)||(typeof __remoteActive!=='undefined'&&__remoteActive);
+  var _decSys=String(toolsPrompt||'')+'\n\n━━ REACTIVE MODE ━━\n'+
+    'You are executing ONE step at a time and you SEE the result after each. Given the task, the '+
+    'actions already taken, and the CURRENT SCREEN, decide the SINGLE next action.\n'+
+    'Output ONLY one JSON object, exactly one of:\n'+
+    '  {"type":"<step type>","description":"...",...fields}  — the next action to take\n'+
+    '  {"done":true,"summary":"what was accomplished"}       — the task is fully complete\n'+
+    '  {"give_up":true,"reason":"why you are stuck"}          — genuinely cannot proceed\n'+
+    'Rules: take the SMALLEST sensible next step. After open/navigate, verify by reading the screen before acting further. '+
+    'Never repeat an action that already succeeded. If the screen shows the goal is met, output {"done":true}. No prose, JSON only.';
+  var history=[], sigs=[], lastSummary='';
+  agentLog('Reactive mode: acting step-by-step, watching the result of each…','info');
+  for(var i=0;i<MAX && !agentStopReq;i++){
+    var obs=await _reactiveObserve(task,history);
+    if(agentStopReq)break;
+    var histText=history.length?history.map(function(h,idx){return (idx+1)+'. '+h.type+' — '+(h.ok?'ok':'FAILED')+(h.detail?(' ('+String(h.detail).substring(0,80)+')'):'');}).join('\n'):'(none yet)';
+    var decUser='TASK: '+task+'\n\nACTIONS TAKEN SO FAR:\n'+histText+'\n\nCURRENT SCREEN:\n'+obs+'\n\nWhat is the single next action? Output one JSON object only.';
+    var dr;
+    try{ dr=await OAI.chat({messages:[{role:'system',content:_decSys},{role:'user',content:decUser}],maxTokens:_bb?2000:900}); }
+    catch(e){ dr={ok:false,error:e.message}; }
+    if(!dr||!dr.ok){ agentLog('Reactive: brain error — '+((dr&&dr.error)||'?'),'warn'); break; }
+    var next=reactiveParseNext(dr.content);
+    if(!next){ agentLog('Reactive: couldn\'t read the next action from the model — stopping.','warn'); break; }
+    if(next.done){ lastSummary=next.summary||'Task complete'; agentLog('✓ '+lastSummary,'ok'); return {ok:true,done:true,summary:lastSummary,steps:history}; }
+    if(next.give_up){ agentLog('Reactive: stuck — '+(next.reason||'no reason given'),'warn'); return {ok:history.some(function(h){return h.ok;}),done:false,gaveUp:true,reason:next.reason||'',steps:history}; }
+    var sig=(next.type||'')+':'+JSON.stringify(next).replace(/\s+/g,'').substring(0,120);
+    var sc=reactiveShouldStop(sigs.concat([sig]));
+    if(sc.stop){ agentLog('Reactive: '+sc.reason+' — stopping to avoid a loop.','warn'); break; }
+    sigs.push(sig);
+    var res;
+    try{
+      res=await Promise.race([executeAgentStep(next,i+1,MAX),
+        new Promise(function(_,rej){setTimeout(function(){rej(new Error('Step timed out (25s)'));},25000);})]);
+    }catch(e){ res={ok:false,error:e.message}; }
+    history.push({type:next.type||'?',ok:!!(res&&res.ok),detail:(res&&res.error)||''});
+    if(res&&res.stopped)break;
+  }
+  return {ok:history.some(function(h){return h.ok;}),done:false,summary:lastSummary,steps:history};
+}
+
 // Handoff from the browser extension: open Agent mode, drop in the goal, and run it.
 function startAgentFromExternal(goal){
   goal=String(goal||'').trim(); if(!goal)return;
@@ -8106,8 +8209,22 @@ async function runAgentTask(){
         var _fbO=await executeAgentStep({type:'open',app:_fbOpen[1].trim(),description:'Open '+_fbOpen[1]},1,1);
         if(_fbO&&_fbO.ok){ agentProgress(100,'Done'); agentRunning=false; agentProgress(0,''); if(OAI)try{OAI.setTrayStatus('idle');}catch{} return; }
       }
-      // 3. File/save/write task with no clear plan → research+save or note it
-      // (browser-history & research+save already have fast-paths; this catches the rest)
+      // 3. Actionable task the planner couldn't lay out up front → hand it to the REACTIVE
+      //    agent, which figures it out step-by-step by watching the screen. This is where a
+      //    real agent earns its keep: no valid static plan, but it can still get it done by
+      //    observing and adapting. Only for tasks that ask to DO something (not pure questions).
+      var _actionable=/\b(open|launch|start|run|send|e-?mail|mail|type|click|create|make|write|delete|remove|play|search|find|go to|navigate|visit|fill|download|install|close|kill|screenshot|read|control|move|drag|press|copy|paste|save|rename|record|draw)\b/i.test(task)
+        && !/^\s*(who|what|why|when|where|how|is|are|do|does|can|could|should|tell me|explain|define)\b/i.test(task);
+      if(_actionable){
+        agentLog('No fixed plan — switching to reactive mode (figure it out live)…','info');
+        agentProgress(20,'Working it out live…');
+        var _reac=await runReactiveAgent(task, sysPrompt, {maxSteps: _bigBrain?12:8});
+        _stepResults=(_reac.steps||[]).map(function(h){return {ok:!!h.ok,type:h.type,desc:h.type,error:h.detail||''};});
+        var _rElapsed=((Date.now()-_taskStart)/1000).toFixed(1);
+        if(_reac.done||_reac.ok){ _smGo('Completed'); var _rv=summariseAgentOutcome(_stepResults,task,_rElapsed); agentLog(_reac.summary||_rv.log, 'ok'); agentProgress(100,'Done'); if(typeof speak==='function'){try{speak(_reac.summary||_rv.speak);}catch(_){}} }
+        else { _smGo('Failed'); agentLog(_reac.gaveUp?('Couldn\'t finish: '+(_reac.reason||'got stuck')):'Couldn\'t complete this task — try breaking it into smaller steps.','err'); agentProgress(0,'Failed'); }
+        return;
+      }
       // 4. Otherwise answer as a direct question — covers greetings, info questions,
       //    and anything conversational the planner mis-handled.
       agentLog('Could not make an action plan — answering directly instead…','warn');
@@ -8182,6 +8299,26 @@ async function runAgentTask(){
       // complete/speak steps are cosmetic and excluded from the verdict.
       _smGo('Verifying');
       var _verdict=summariseAgentOutcome(_stepResults, task, _elapsed);
+      // ── Reactive recovery ──────────────────────────────────────────
+      // The static plan failed. Rather than just report it, let the reactive agent try to
+      // finish the job by watching the screen and adapting — this is exactly the case a
+      // blind up-front plan can't handle (a dialog appeared, a click missed, a page differed).
+      if(_verdict.level==='err' && !agentStopReq){
+        var _recActionable=/\b(open|launch|start|run|send|e-?mail|mail|type|click|create|make|write|play|search|find|go to|navigate|visit|fill|download|install|close|kill|control|move|drag|press|save|rename|draw)\b/i.test(task);
+        if(_recActionable){
+          agentLog('Static plan fell short — trying reactive recovery (watch & adapt)…','info');
+          _smGo('Recovering');
+          try{
+            var _rec=await runReactiveAgent(task, sysPrompt, {maxSteps:_bigBrain?10:6});
+            if(_rec&&(_rec.steps||[]).length){
+              (_rec.steps||[]).forEach(function(h){ _stepResults.push({ok:!!h.ok,type:h.type,desc:h.type,error:h.detail||''}); });
+              _elapsed=((Date.now()-_taskStart)/1000).toFixed(1);
+              _verdict=summariseAgentOutcome(_stepResults, task, _elapsed);
+              if(_rec.done && _verdict.level==='err'){ _verdict.level='warn'; } // model asserts done but steps were thin — soften, don't fake success
+            }
+          }catch(_){}
+        }
+      }
       _smGo(_verdict.level==='err' ? 'Failed' : 'Completed');
       agentLog(_verdict.log, _verdict.level);
       agentProgress(_verdict.level==='err'?0:100, _verdict.progress);
