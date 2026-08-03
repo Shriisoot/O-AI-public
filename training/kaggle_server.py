@@ -54,6 +54,15 @@
 #
 # The .gguf files are downloaded by O-AI automatically once training finishes —
 # you don't need to manually pull them from the Kaggle Output panel.
+#
+# CHAT INFERENCE (running the trained model on Kaggle's GPU, for local machines
+# that can't run it themselves): this same server also exposes /chat and
+# /load-model, speaking O-AI's EXISTING "Remote Compute" protocol — just copy
+# your trained model to /kaggle/working/OAI.gguf, then in O-AI go to
+# Settings -> Remote Compute (not Remote Training) and enter this SAME worker
+# URL/token. No new settings needed. Requires `pip install llama-cpp-python`
+# in the notebook first (not in requirements.txt — only needed if you want
+# chat, not training).
 # ══════════════════════════════════════════════════════════════════════════════
 import argparse, os, subprocess, sys, threading, time, uuid, glob
 from flask import Flask, request, jsonify, send_file, abort
@@ -142,6 +151,12 @@ def _tail(path, n=60):
 @app.route("/status", methods=["GET"])
 def status():
     job_id = request.args.get("jobId", "")
+    # No jobId: this is O-AI's EXISTING "Remote Compute" connection test hitting this
+    # same worker for chat, not a training-job query (main.js's remote-test calls plain
+    # GET /status) — answer with worker/model health instead of a training job's status.
+    if not job_id:
+        return jsonify({"ok": True, "app": "oai-kaggle-worker",
+                         "modelLoaded": _llm is not None, "model": _llm_path})
     with _lock:
         job = _jobs.get(job_id)
     if not job:
@@ -186,6 +201,77 @@ def download():
     if not os.path.isfile(path):
         return jsonify({"ok": False, "error": "file not found: " + safe_name}), 404
     return send_file(path, as_attachment=True, download_name=safe_name)
+
+
+# ── Chat inference: runs the TRAINED model's actual GGUF on Kaggle's GPU, so it's
+# usable from O-AI even on a PC that can't run a 7B+ model locally. Speaks the
+# exact protocol O-AI's EXISTING "Remote Compute" feature already expects
+# (main.js: POST /chat {messages, maxTokens} -> {ok:true, content:"..."}) — so no
+# new settings UI is needed, just point Settings -> Remote Compute at this same
+# worker URL/token (can be the same one used for Remote Training above).
+_llm = None
+_llm_path = None
+_llm_lock = threading.Lock()
+
+
+def _default_model_path():
+    # Convention: the user copies whichever trained model they want served here.
+    # /kaggle/working/OAI.gguf is the simplest fixed spot; falls back to the most
+    # recently modified OAI.gguf under any job's out_dir if that doesn't exist.
+    fixed = os.path.join(WORK_DIR, "OAI.gguf")
+    if os.path.isfile(fixed):
+        return fixed
+    candidates = glob.glob(os.path.join(WORK_DIR, "oai-model-*", "OAI.gguf"))
+    if candidates:
+        return max(candidates, key=os.path.getmtime)
+    return None
+
+
+def _ensure_llm(model_path=None):
+    global _llm, _llm_path
+    path = model_path or _default_model_path()
+    if not path or not os.path.isfile(path):
+        return None, "no model found — copy a trained OAI.gguf to /kaggle/working/OAI.gguf, or pass modelPath"
+    with _llm_lock:
+        if _llm is not None and _llm_path == path:
+            return _llm, None
+        try:
+            from llama_cpp import Llama
+        except ImportError:
+            return None, "llama-cpp-python not installed — run: !pip install -q llama-cpp-python"
+        try:
+            _llm = Llama(model_path=path, n_ctx=4096, n_gpu_layers=-1, verbose=False)
+            _llm_path = path
+            return _llm, None
+        except Exception as e:
+            _llm = None
+            return None, "failed to load model: " + str(e)
+
+
+@app.route("/load-model", methods=["POST"])
+def load_model():
+    body = request.get_json(force=True, silent=True) or {}
+    model_path = body.get("modelPath")
+    llm, err = _ensure_llm(model_path)
+    if err:
+        return jsonify({"ok": False, "error": err}), 500
+    return jsonify({"ok": True, "modelPath": _llm_path})
+
+
+@app.route("/chat", methods=["POST"])
+def chat():
+    body = request.get_json(force=True, silent=True) or {}
+    messages = body.get("messages") or []
+    max_tokens = int(body.get("maxTokens") or 1024)
+    llm, err = _ensure_llm()
+    if err:
+        return jsonify({"ok": False, "error": err}), 503
+    try:
+        result = llm.create_chat_completion(messages=messages, max_tokens=max_tokens)
+        content = result["choices"][0]["message"]["content"]
+        return jsonify({"ok": True, "content": content})
+    except Exception as e:
+        return jsonify({"ok": False, "error": "inference failed: " + str(e)}), 500
 
 
 if __name__ == "__main__":
