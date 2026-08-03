@@ -3825,7 +3825,7 @@ async function initRemoteCompute(){
   async function save(){
     const r=await OAI.remoteSet({enabled:$('tog-remote').classList.contains('on'),url:(url.value||'').trim(),token:tok.value});
     if(tok)tok.value='';
-    if(r&&r.ok){ if(tok)tok.placeholder=r.hasToken?'•••••• (saved — blank keeps it)':'leave blank if none'; notify('Remote compute settings saved.'); if(stEl)stEl.textContent=r.enabled?(r.url?'Enabled → '+r.url:'Enabled (set a URL)'):'Off.'; }
+    if(r&&r.ok){ __remoteActive=!!(r.enabled&&r.url); if(tok)tok.placeholder=r.hasToken?'•••••• (saved — blank keeps it)':'leave blank if none'; notify('Remote compute settings saved.'); if(stEl)stEl.textContent=r.enabled?(r.url?'Enabled → '+r.url:'Enabled (set a URL)'):'Off.'; }
     return r;
   }
   $('remote-save-btn')?.addEventListener('click',save);
