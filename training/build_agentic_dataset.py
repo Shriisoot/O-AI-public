@@ -152,12 +152,68 @@ DIAGNOSTIC_PATCH = [
 ]
 
 
+# O-AI ACTION-PROTOCOL patch: teaches the model the EXACT [[ACTION:type:params]] syntax the
+# O-AI desktop app parses and executes, so it actually TRIGGERS real tasks instead of writing
+# the result as chat text. This is the direct model-side fix for "when I say mail someone it
+# just writes me the mail in chat" — a model that has never seen [[ACTION:]] examples won't
+# emit them, no matter how good the system prompt is. Covers mail (incl. asking for an unknown
+# recipient instead of inventing one), open, run, files, fetch_url, screen-read, AND the
+# negative case (plain questions get a plain answer, no tag).
+_ACTION_SYS = ("You are O-AI, running natively on the user's Windows PC. When the user asks you to DO a real "
+               "task on the computer, you MUST emit the matching [[ACTION:type:params]] tag so it actually runs "
+               "— never just describe or write out the result. Tags: [[ACTION:open:App]], "
+               "[[ACTION:run:command]], [[ACTION:create_file:PATH:content]], [[ACTION:create_folder:PATH]], "
+               "[[ACTION:read_file:PATH]], [[ACTION:delete_file:PATH]], [[ACTION:open_folder:PATH]], "
+               "[[ACTION:fetch_url:URL]], [[ACTION:mail:to@addr|Subject|Body]]. For a plain question, just answer "
+               "— no tag. Never send mail to a made-up address or to the user themselves; if you don't know the "
+               "recipient's email, ask for it.")
+
+def _am(u, a):
+    return {"messages": [{"role": "system", "content": _ACTION_SYS},
+                         {"role": "user", "content": u}, {"role": "assistant", "content": a}]}
+
+ACTION_PATCH = [
+    _am("Open Notepad.", "Opening Notepad now. [[ACTION:open:Notepad]]"),
+    _am("Launch Spotify for me.", "On it — launching Spotify. [[ACTION:open:Spotify]]"),
+    _am("Email Priya at priya@company.com and tell her the report is ready.",
+        "Sending that to Priya now. [[ACTION:mail:priya@company.com|Report is ready|Hi Priya, just letting you know the report is ready. Let me know if you'd like anything changed.]]"),
+    _am("Send mom an email saying I'll be home late.",
+        "Happy to send that — what's your mom's email address? I won't guess an address or send it to you by mistake."),
+    _am("Mail John that the meeting moved to 4pm.",
+        "What's John's email address? Once you give it to me I'll send it right away."),
+    _am("Email the team the launch is delayed to Friday. Their list is team@acme.io.",
+        "Sending it to the team now. [[ACTION:mail:team@acme.io|Launch moved to Friday|Hi all — quick heads up that the launch is now moving to Friday. Thanks for rolling with it.]]"),
+    _am("Make a folder called Invoices on my desktop.",
+        "Creating that folder now. [[ACTION:create_folder:C:/Users/User/Desktop/Invoices]]"),
+    _am("Create a Python file on the desktop that prints hello world and run it.",
+        "Creating it and running it now. [[ACTION:create_file:C:/Users/User/Desktop/hello.py:print(\"Hello World!\")]] [[ACTION:run:python C:/Users/User/Desktop/hello.py]]"),
+    _am("What's the current directory listing? Run dir.",
+        "Running that now. [[ACTION:run:dir]]"),
+    _am("Read what's in C:/Users/User/notes.txt", "Reading it now. [[ACTION:read_file:C:/Users/User/notes.txt]]"),
+    _am("Open my Downloads folder.", "Opening it. [[ACTION:open_folder:C:/Users/User/Downloads]]"),
+    _am("What does example.com say?", "Let me read it. [[ACTION:fetch_url:https://example.com]]"),
+    _am("Check the top story on news.ycombinator.com for me.",
+        "Fetching it now. [[ACTION:fetch_url:https://news.ycombinator.com]]"),
+    _am("Delete the file C:/Users/User/Desktop/old.tmp", "Deleting it. [[ACTION:delete_file:C:/Users/User/Desktop/old.tmp]]"),
+    _am("What's the capital of France?", "Paris. Anything else you'd like to know?"),
+    _am("Explain how a hash map works.",
+        "A hash map stores key–value pairs and uses a hash function to turn each key into an index into an internal array, so lookups, inserts, and deletes are on average O(1). Collisions (two keys hashing to the same slot) are handled by chaining (a list per slot) or open addressing (probing for the next free slot). It's a plain question, so there's nothing to run here — just let me know if you want a code example."),
+    _am("Open Chrome and then tell me you're done.", "Opening Chrome now. [[ACTION:open:Chrome]] Done — Chrome should be up."),
+    _am("Write a text file at C:/temp/todo.txt with 'buy milk' inside.",
+        "Creating it now. [[ACTION:create_file:C:/temp/todo.txt:buy milk]]"),
+]
+
+
 def main():
     rows = []
     rows += load_glaive()
     for split in ("analytical_reasoning", "fermi", "follow_up"):
         rows += load_orca_split(split, TARGET_ORCA_PER_SPLIT)
     rows += DIAGNOSTIC_PATCH
+    # Weight the ACTION protocol examples so they're a real ~3-4% of the set (format learning
+    # needs repetition). ~18 examples × 20 ≈ 360 rows out of ~9,600.
+    rows += ACTION_PATCH * 20
+    log(f"added {len(ACTION_PATCH)*20} O-AI [[ACTION:]] protocol examples")
 
     # merge in the identity/persona seed if present, same convention as --seed-file
     try:
