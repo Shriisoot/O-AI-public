@@ -4447,7 +4447,9 @@ ipcMain.handle('providers-models', async (_, { provider, key } = {}) => {
 ipcMain.handle('remote-get', () => { const c = remoteConfig(); return { ok: true, enabled: !!c.enabled, url: c.url || '', hasToken: !!c.tokenEnc, encBackend: (safeStorage && safeStorage.isEncryptionAvailable && safeStorage.isEncryptionAvailable()) ? 'os-keystore' : 'obfuscated' }; });
 ipcMain.handle('remote-set', (_, { enabled, url, token }) => {
   const cur = remoteConfig();
-  const cfg = { enabled: !!enabled, url: String(url || '').trim(), tokenEnc: cur.tokenEnc || null };
+  let cleanUrl = String(url || '').trim();
+  if (cleanUrl && !/^https?:\/\//i.test(cleanUrl)) cleanUrl = 'https://' + cleanUrl; // tolerate a pasted URL missing the scheme
+  const cfg = { enabled: !!enabled, url: cleanUrl, tokenEnc: cur.tokenEnc || null };
   if (token != null && String(token).length) cfg.tokenEnc = _encSecret(String(token)); // only replace when a new token is supplied
   if (token === '') cfg.tokenEnc = null;                                                // explicit clear
   saveRemoteConfig(cfg);
