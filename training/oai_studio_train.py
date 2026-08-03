@@ -651,12 +651,30 @@ def train(data_path, base_id, out_dir, epochs, lr, maxlen, budget, batch=2, gpu_
     log(f"train: adapter saved → {adapter_dir}")
     del model, trainer; _reclaim_gpu()
 
-    # merge to fp16 on CPU (safe on limited VRAM) so it converts to GGUF cleanly
-    log("train: merging adapter into fp16 weights…")
+    # Merge to fp16. Loading a 14B model in fp16 is ~28GB — on CPU that's tight-to-over
+    # Kaggle's ~29GB system RAM (with the base weights AND the LoRA delta briefly resident
+    # together during merge_and_unload, it OOMed and killed the whole session — hit live on
+    # a 14B run). The 2x T4 GPUs Kaggle actually gave us have 32GB of VRAM sitting unused at
+    # this point (the training model was already freed above) — merge THERE instead: spread
+    # the base across both cards with device_map="auto", and low_cpu_mem_usage so transformers
+    # streams weights onto the GPUs as it loads instead of fully materializing on CPU first.
+    log("train: merging adapter into fp16 weights (on GPU, to avoid CPU-RAM OOM on large bases)…")
     from transformers import AutoModelForCausalLM
-    base = AutoModelForCausalLM.from_pretrained(base_id, torch_dtype=torch.float16,
-                                                device_map="cpu", trust_remote_code=True)
+    n_gpu = torch.cuda.device_count() if torch.cuda.is_available() else 0
+    if n_gpu:
+        base = AutoModelForCausalLM.from_pretrained(base_id, torch_dtype=torch.float16,
+                                                     device_map="auto", low_cpu_mem_usage=True,
+                                                     trust_remote_code=True)
+    else:
+        base = AutoModelForCausalLM.from_pretrained(base_id, torch_dtype=torch.float16,
+                                                     device_map="cpu", low_cpu_mem_usage=True,
+                                                     trust_remote_code=True)
     merged = PeftModel.from_pretrained(base, adapter_dir).merge_and_unload()
+    # Deliberately NOT moving merged back to CPU with .to("cpu") — that would force the full
+    # model to materialize in system RAM all at once, the exact OOM this is meant to avoid.
+    # save_pretrained() on an accelerate-dispatched (device_map="auto") model saves shard by
+    # shard without ever needing the whole model resident on one device at once — this is the
+    # standard pattern for merging/saving models too large for a single machine's RAM.
     # On Kaggle, /kaggle/working has its own small (~20GB) session-output quota enforced by
     # Kaggle itself — NOT a real filesystem boundary (confirmed live: `df -h` shows it's part
     # of the root overlay, which has 1TB+ free). A 7B+ merged checkpoint alone can eat most of
