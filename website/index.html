@@ -4,159 +4,131 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>O-AI — Your AI. Running on your PC.</title>
-<meta name="description" content="O-AI is a local-first AI agent that controls your computer, talks back, and builds custom AIs for you. Get early access.">
+<meta name="description" content="O-AI is a local-first AI agent that controls your computer, verifies its own work, and talks back. Get early access.">
 <link rel="icon" href="assets/logo.png">
+<link rel="preconnect" href="https://api.fontshare.com">
+<link href="https://api.fontshare.com/v2/css?f[]=cabinet-grotesk@800,700,500&f[]=general-sans@600,500,400&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 
-<!-- SVG filter definitions for liquid-glass distortion (no visible output, used via CSS filter:url()) -->
-<svg class="svg-defs" aria-hidden="true">
-  <defs>
-    <filter id="liquid-distort" x="-20%" y="-20%" width="140%" height="140%">
-      <feTurbulence type="fractalNoise" baseFrequency="0.012 0.018" numOctaves="2" seed="7" result="noise">
-        <animate attributeName="baseFrequency" values="0.012 0.018;0.016 0.022;0.012 0.018" dur="8s" repeatCount="indefinite"/>
-      </feTurbulence>
-      <feDisplacementMap in="SourceGraphic" in2="noise" scale="0" id="liquid-scale">
-        <animate attributeName="scale" values="0;0" dur="0.01s" fill="freeze" id="liquid-scale-anim"/>
-      </feDisplacementMap>
-    </filter>
-    <filter id="shatter-noise">
-      <feTurbulence type="turbulence" baseFrequency="0.9" numOctaves="1" seed="3" result="n"/>
-      <feDisplacementMap in="SourceGraphic" in2="n" scale="30"/>
-    </filter>
-  </defs>
-</svg>
-
-<!-- Ambient particle / neural-field background -->
-<canvas id="bg-canvas"></canvas>
-
-<!-- Cursor glow orb -->
-<div id="cursor-orb"></div>
-
-<!-- Nav -->
+<!-- Nav — minimal, one CTA -->
 <header class="nav">
   <div class="nav-inner">
     <div class="nav-logo">
-      <span class="nav-logo-mark" id="nav-logo-mark"></span>
+      <span class="nav-logo-mark"></span>
       <span class="nav-logo-text">O-AI</span>
     </div>
-    <a href="#waitlist" class="nav-cta">Get Early Access</a>
+    <a href="#access" class="nav-cta">Early Access</a>
   </div>
 </header>
 
-<!-- Hero -->
-<section class="hero">
-  <div class="hero-glass-stage">
-    <canvas id="logo-3d"></canvas>
-  </div>
-
-  <div class="hero-content">
-    <div class="eyebrow glass-chip">
-      <span class="pulse-dot"></span> Private beta &mdash; early access opening soon
-    </div>
-    <h1 class="hero-title">
-      Your AI.<br><span class="grad-text">Running on your PC.</span>
-    </h1>
-    <p class="hero-sub">
-      O-AI sees your screen, controls your computer, talks back in a real voice,
-      and builds custom AIs for you &mdash; entirely local, entirely yours.
-    </p>
-    <div class="hero-actions">
-      <a href="#waitlist" class="btn btn-primary liquid-btn">
-        <span>Request Early Access</span>
-      </a>
-      <a href="#features" class="btn btn-ghost liquid-btn">
-        <span>See what it does</span>
-      </a>
-    </div>
-  </div>
-
-  <!-- Live fake agent terminal -->
-  <div class="hero-terminal glass-panel liquid-btn" id="hero-terminal">
-    <div class="terminal-bar">
-      <span class="dot r"></span><span class="dot y"></span><span class="dot g"></span>
-      <span class="terminal-title">O-AI &mdash; Agent Mode</span>
-    </div>
-    <div class="terminal-body" id="terminal-body"></div>
-  </div>
-
-  <div class="scroll-hint">
-    <span>Scroll</span>
-    <div class="scroll-line"></div>
-  </div>
+<!-- ── Chapter 1: Open — quiet, almost nothing ─────────────────────── -->
+<section class="chapter chapter-open">
+  <p class="eyebrow reveal">Private beta</p>
+  <h1 class="open-line reveal">
+    Your AI.<br>Running on your PC.
+  </h1>
+  <p class="open-sub reveal">
+    Not a chat window into someone else's server. An agent that actually
+    finishes what you ask — and never leaves this machine unless you say so.
+  </p>
+  <div class="scroll-cue reveal"><span></span></div>
 </section>
 
-<!-- Features -->
-<section class="features" id="features">
-  <h2 class="section-title blur-reveal">Built to actually <em>do</em> things.</h2>
-  <p class="section-sub blur-reveal">Not another chatbot. A real agent, running where your files already live.</p>
-
-  <div class="feature-grid">
-    <article class="feature-card glass-panel tilt-card liquid-btn">
-      <div class="feature-icon agent-icon"><span></span></div>
-      <h3>Agent Mode</h3>
-      <p>Watches your screen, moves your mouse, types for you, and verifies its own work &mdash; instead of just guessing and hoping.</p>
-    </article>
-    <article class="feature-card glass-panel tilt-card liquid-btn">
-      <div class="feature-icon voice-icon"><span></span><span></span><span></span></div>
-      <h3>Real Voice Chat</h3>
-      <p>Talk to it like a person. It listens, thinks, and talks back &mdash; fully offline, no cloud round-trip.</p>
-    </article>
-    <article class="feature-card glass-panel tilt-card liquid-btn">
-      <div class="feature-icon lock-icon"><span></span></div>
-      <h3>Local-First, Private</h3>
-      <p>Your model runs on your machine. Nothing leaves your PC unless you explicitly say so.</p>
-    </article>
-    <article class="feature-card glass-panel tilt-card liquid-btn">
-      <div class="feature-icon studio-icon"><span></span><span></span><span></span><span></span></div>
-      <h3>O-AI Studio</h3>
-      <p>Describe the AI you want. O-AI builds, trains, and packages it for you &mdash; no ML experience required.</p>
-    </article>
-  </div>
-</section>
-
-<!-- Waitlist -->
-<section class="waitlist" id="waitlist">
-  <div class="waitlist-glass glass-panel">
-    <h2 class="blur-reveal">Ready when you are.</h2>
-    <p class="blur-reveal">Activate to join the list &mdash; we'll let you in as spots open up.</p>
-
-    <div class="activate-wrap" id="activate-wrap">
-      <button class="agent-toggle-btn liquid-btn" id="activate-btn">
-        <span class="agent-toggle-dot"></span>
-        <span>Activate</span>
-      </button>
-
-      <form class="waitlist-form" id="waitlist-form" hidden>
-        <input type="email" id="waitlist-email" placeholder="you@email.com" required autocomplete="email">
-        <button type="submit" class="btn btn-primary liquid-btn"><span>Join</span></button>
-      </form>
-
-      <div class="waitlist-success" id="waitlist-success" hidden>
-        <div class="counter" id="waitlist-counter">0</div>
-        <div class="counter-label">people on the list &mdash; you're in.</div>
+<!-- ── Chapter 2: Watch it work — real product mockup, scroll-zoom ─── -->
+<section class="chapter chapter-demo">
+  <div class="demo-stage" id="demo-stage">
+    <div class="device-frame" id="device-frame">
+      <div class="device-bar">
+        <span class="dot r"></span><span class="dot y"></span><span class="dot g"></span>
+        <span class="device-title">O-AI — Agent Mode</span>
       </div>
+      <div class="device-body" id="device-body">
+        <div class="d-line d-user">open the invoice spreadsheet and total column C</div>
+        <div class="d-line d-sys" data-step="1">reading screen — Invoices.xlsx is not yet open</div>
+        <div class="d-line d-sys" data-step="2">opening Invoices.xlsx</div>
+        <div class="d-line d-verify" data-step="3">verifying: file actually opened, not just assumed <span class="check">✓</span></div>
+        <div class="d-line d-sys" data-step="4">reading column C, 214 rows</div>
+        <div class="d-line d-result" data-step="5">total: <strong>$48,213.06</strong> — done in 4.2s</div>
+      </div>
+    </div>
+  </div>
+  <div class="demo-caption">
+    <p class="reveal">It doesn't say "done."<br>It checks — then says done.</p>
+  </div>
+</section>
+
+<!-- ── Chapter 3: Capabilities — asymmetric, one at a time ──────────── -->
+<section class="chapter chapter-caps" id="capabilities">
+  <div class="cap-row">
+    <div class="cap-num reveal">01</div>
+    <div class="cap-copy reveal">
+      <h3>Agent Mode</h3>
+      <p>Watches the screen, moves the mouse, types for you — and verifies every action against what actually happened, not what it assumed happened.</p>
+    </div>
+  </div>
+  <div class="cap-row cap-reverse">
+    <div class="cap-num reveal">02</div>
+    <div class="cap-copy reveal">
+      <h3>A voice that talks back</h3>
+      <p>Fully offline speech, in and out. No cloud round-trip between you finishing a sentence and it answering.</p>
+    </div>
+  </div>
+  <div class="cap-row">
+    <div class="cap-num reveal">03</div>
+    <div class="cap-copy reveal">
+      <h3>Runs on your machine</h3>
+      <p>The model lives on your PC. Nothing leaves it — not your files, not your screen, not your conversations — unless you explicitly turn that on.</p>
+    </div>
+  </div>
+  <div class="cap-row cap-reverse">
+    <div class="cap-num reveal">04</div>
+    <div class="cap-copy reveal">
+      <h3>O-AI Studio</h3>
+      <p>Describe the AI you want. O-AI builds it, trains it, and packages it — you don't need to know what a GPU is.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ── Chapter 4: Honest, specific — no fake trust badges ──────────── -->
+<section class="chapter chapter-honest">
+  <p class="honest-line reveal">
+    Built by one person who got tired of assistants<br>that only ever <em>talk</em>.
+  </p>
+</section>
+
+<!-- ── Chapter 5: Early access — the one earned flourish ─────────────── -->
+<section class="chapter chapter-access" id="access">
+  <h2 class="reveal">Ready when you are.</h2>
+  <p class="reveal">Activate to join the list — we'll let you in as spots open up.</p>
+
+  <div class="activate-wrap reveal" id="activate-wrap">
+    <button class="activate-btn" id="activate-btn">
+      <span class="activate-dot"></span><span>Activate</span>
+    </button>
+
+    <form class="access-form" id="access-form" hidden>
+      <input type="email" id="access-email" placeholder="you@email.com" required autocomplete="email">
+      <button type="submit" class="join-btn"><span>Join</span></button>
+    </form>
+
+    <div class="access-success" id="access-success" hidden>
+      <div class="counter" id="access-counter">0</div>
+      <div class="counter-label">on the list — you're in.</div>
     </div>
   </div>
 </section>
 
 <footer class="footer">
-  <div class="footer-logo" id="footer-logo-mark"></div>
-  <p>O-AI &mdash; built by Sankalp Kulkarni.</p>
+  <span class="footer-logo"></span>
+  <p>O-AI — built by Sankalp Kulkarni.</p>
 </footer>
 
-<!-- Agent-border overlay (reuses the exact look from the real O-AI app) -->
+<!-- Agent-border overlay — reused verbatim from the real O-AI app, fired ONCE on Activate -->
 <div id="agent-border-overlay"></div>
 
-<script type="importmap">
-{
-  "imports": {
-    "three": "https://unpkg.com/three@0.180.0/build/three.module.js",
-    "three/addons/": "https://unpkg.com/three@0.180.0/examples/jsm/"
-  }
-}
-</script>
 <script type="module" src="script.js"></script>
 </body>
 </html>
