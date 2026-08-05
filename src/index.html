@@ -5340,27 +5340,56 @@ async function gmailComposeSend(to,subject,body,autoSend,from,chromeProfile){
   agentLog('Focusing Chrome to send…','info');
   try{ await OAI.focusWindow('chrome'); }catch(_){}
   await new Promise(r=>setTimeout(r,700));
-  // Sending needs real mouse/keyboard. Report HONESTLY whether it actually went.
-  var _gmailSent=false, _blocked=false;
+  // Sending needs real mouse/keyboard. IMPORTANT: "the OS accepted the keystroke" is NOT the
+  // same thing as "Gmail actually sent the email" — if focus silently landed on the wrong
+  // window, or the compose modal hadn't finished rendering yet, Ctrl+Enter goes nowhere but
+  // hotkey() still reports ok:true, and this used to trust that blindly ("thinks it sent it"
+  // when it didn't). We now READ THE SCREEN AFTER SENDING and only claim success if the
+  // compose form is actually gone — the same principle a real coding-agent uses: verify the
+  // real resulting state, never trust "no error was thrown" as proof the action worked.
+  var _attemptedSend=false, _blocked=false;
   try{
     var _scb=await OAI.clickByName('Send');
-    if(_scb&&_scb.ok){ _gmailSent=true; agentLog('Clicked Send button in Gmail','ok'); }
+    if(_scb&&_scb.ok){ _attemptedSend=true; agentLog('Clicked Send button in Gmail','ok'); }
     else if(_scb&&_scb.needConsent){ _blocked=true; }
   }catch(_){}
-  if(!_gmailSent){
+  if(!_attemptedSend&&!_blocked){
     // Ctrl+Enter — Gmail's keyboard send shortcut. If control is off, this is refused.
     agentLog('Sending via Ctrl+Enter…','info');
     var _hk=null; try{ _hk=await OAI.hotkey('^{ENTER}'); }catch(_){}
     if(_hk&&_hk.needConsent){ _blocked=true; }
-    else if(_hk&&_hk.ok!==false){ _gmailSent=true; }
+    else if(_hk&&_hk.ok!==false){ _attemptedSend=true; }
     await new Promise(r=>setTimeout(r,800));
-    if(!_gmailSent&&!_blocked){ try{ var _hk2=await OAI.hotkey('{TAB}{TAB}{TAB}{TAB}{TAB}{TAB}{ENTER}'); if(_hk2&&_hk2.ok!==false)_gmailSent=true; }catch(_){} }
+    if(!_attemptedSend&&!_blocked){ try{ var _hk2=await OAI.hotkey('{TAB}{TAB}{TAB}{TAB}{TAB}{TAB}{ENTER}'); if(_hk2&&_hk2.ok!==false)_attemptedSend=true; }catch(_){} }
   }
-  await new Promise(r=>setTimeout(r,1200));
   if(_blocked){ agentLog('Compose is open but I could NOT press Send — mouse/keyboard control is off (Settings → Privacy). Turn it on so I can send.','err'); return{ok:false,sent:false,needConsent:true,error:'PC control off — could not press Send'}; }
-  if(_gmailSent){ agentLog('Send triggered for '+to+'.','ok'); return{ok:true,sent:true}; }
-  agentLog('Compose is open but Send may not have registered — review the Gmail window.','warn');
-  return{ok:false,sent:false,error:'send keystroke did not register'};
+  if(!_attemptedSend){ agentLog('Compose is open but I could not trigger Send at all — review the Gmail window.','err'); return{ok:false,sent:false,error:'could not trigger send'}; }
+  // ── Verify the send actually happened ────────────────────────────────
+  await new Promise(r=>setTimeout(r,1400));
+  var _gmailSent=false, _verified=false;
+  try{
+    if(OAI.readScreenText){
+      var _vr=await OAI.readScreenText({excludeSelf:true});
+      var _vtxt=((_vr&&_vr.text)||'').toLowerCase();
+      if(_vtxt){
+        _verified=true;
+        // Gmail shows a "Message sent" toast right after a real send, and the compose
+        // form's own fields ("To", "Subject", the "Send" button) disappear from screen.
+        var _sawSentToast=/message sent|email sent|\bsent\b.{0,20}undo/i.test(_vtxt);
+        var _stillComposing=/\bto\b[\s\S]{0,60}\bsubject\b/i.test(_vtxt)&&/\bsend\b/i.test(_vtxt);
+        _gmailSent=_sawSentToast||!_stillComposing;
+      }
+    }
+  }catch(_){}
+  if(!_verified){
+    // No OCR available (e.g. no Windows language pack) — fall back to the keystroke signal,
+    // but say plainly that it's unverified rather than asserting a clean success.
+    agentLog('Sent Ctrl+Enter to Gmail — could not visually confirm the send (screen reading unavailable), so this is not fully verified.','warn');
+    return{ok:true,sent:true,unverified:true};
+  }
+  if(_gmailSent){ agentLog('Confirmed: the email to '+to+' was actually sent.','ok'); return{ok:true,sent:true}; }
+  agentLog('Send did not go through — compose is still open with the draft. Not marking this as sent.','err');
+  return{ok:false,sent:false,error:'compose is still open after the send attempt — the email was NOT actually sent'};
 }
 // Expand Windows env vars like %USERNAME%, %USERPROFILE%, %DESKTOP%, %TEMP% in agent-supplied paths.
 // Node.js fs operations don't expand these — we do it here so create_file, create_folder etc. work.
