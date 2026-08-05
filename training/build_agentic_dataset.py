@@ -30,6 +30,9 @@ random.seed(7)
 
 TARGET_GLAIVE = 6000
 TARGET_ORCA_PER_SPLIT = 1200   # x3 splits = ~3600
+TARGET_MAGICODER = 2500        # real code (instruction → code + explanation)
+TARGET_NO_ROBOTS = 2000        # broad instruction-following (summaries/rewrites/etc.)
+TARGET_INDIC_HI = 1500         # Hindi conversations (chrF++ >= 45 for quality)
 OUT_PATH = "oai_agentic_dataset.jsonl"
 
 
@@ -112,6 +115,98 @@ def load_orca_split(split_name, target):
     if len(out) > target:
         out = random.sample(out, target)
     log(f"  {split_name}: kept {len(out)}")
+    return out
+
+
+def load_magicoder():
+    """ise-uiuc/Magicoder-Evol-Instruct-110K: {instruction, response} — real code with
+    explanations. Fills the coding-quality gap since we picked the general Qwen2.5-14B
+    base (broader knowledge/conversation) instead of the code-specialized Coder-14B."""
+    from datasets import load_dataset
+    log("loading ise-uiuc/Magicoder-Evol-Instruct-110K …")
+    try:
+        ds = load_dataset("ise-uiuc/Magicoder-Evol-Instruct-110K", split="train")
+    except Exception as e:
+        log(f"  skipped magicoder: {e}"); return []
+    out = []
+    for row in ds:
+        instr = (row.get("instruction") or "").strip()
+        resp = (row.get("response") or "").strip()
+        if not instr or not resp:
+            continue
+        # Only keep rows that produce actual code, not vague chatter — a triple-backtick
+        # block in the response is a reliable signal of a code answer.
+        if "```" not in resp:
+            continue
+        out.append({"messages": [
+            {"role": "user", "content": instr},
+            {"role": "assistant", "content": resp},
+        ]})
+        if len(out) >= TARGET_MAGICODER * 3:
+            break
+    log(f"magicoder: {len(out)} usable code examples found")
+    if len(out) > TARGET_MAGICODER:
+        out = random.sample(out, TARGET_MAGICODER)
+    log(f"magicoder: kept {len(out)}")
+    return out
+
+
+def load_no_robots():
+    """HuggingFaceH4/no_robots: {messages:[{role, content}]} — high-quality, human-written
+    instruction-following across summarize/rewrite/extract/classify/reason/etc. Fills the
+    'general breadth' gap so the model isn't ONLY a tool-use specialist."""
+    from datasets import load_dataset
+    log("loading HuggingFaceH4/no_robots …")
+    try:
+        ds = load_dataset("HuggingFaceH4/no_robots", split="train")
+    except Exception as e:
+        log(f"  skipped no_robots: {e}"); return []
+    out = []
+    for row in ds:
+        msgs = row.get("messages") or []
+        msgs = [m for m in msgs if (m.get("content") or "").strip()]
+        if len(msgs) < 2:
+            continue
+        out.append({"messages": [{"role": m["role"], "content": m["content"]} for m in msgs]})
+        if len(out) >= TARGET_NO_ROBOTS * 3:
+            break
+    log(f"no_robots: {len(out)} usable rows found")
+    if len(out) > TARGET_NO_ROBOTS:
+        out = random.sample(out, TARGET_NO_ROBOTS)
+    log(f"no_robots: kept {len(out)}")
+    return out
+
+
+def load_indic_hindi():
+    """ai4bharat/indic-instruct-data-v0.1 [lm_sys/hi]: real Hindi conversations with a
+    chrF++ quality score. Filter to chrF++ >= 45 to drop the noisiest back-translation
+    artefacts. The model's system prompt already promises Hindi fluency — this makes it
+    genuinely true instead of hoping the base model's Hindi carries over post-fine-tune."""
+    from datasets import load_dataset
+    log("loading ai4bharat/indic-instruct-data-v0.1 [lm_sys/hi] …")
+    try:
+        ds = load_dataset("ai4bharat/indic-instruct-data-v0.1", "lm_sys", split="hi")
+    except Exception as e:
+        log(f"  skipped indic-hi: {e}"); return []
+    out = []
+    for row in ds:
+        try:
+            score = float((row.get("quality_metrics") or {}).get("chrF++") or 0)
+        except Exception:
+            score = 0
+        if score < 45:  # drop lowest-quality translations
+            continue
+        msgs = row.get("messages") or []
+        msgs = [{"role": m["role"], "content": (m.get("content") or "").strip()} for m in msgs if (m.get("content") or "").strip()]
+        if len(msgs) < 2:
+            continue
+        out.append({"messages": msgs})
+        if len(out) >= TARGET_INDIC_HI * 3:
+            break
+    log(f"indic-hi: {len(out)} usable rows found (chrF++ >= 45)")
+    if len(out) > TARGET_INDIC_HI:
+        out = random.sample(out, TARGET_INDIC_HI)
+    log(f"indic-hi: kept {len(out)}")
     return out
 
 
@@ -206,6 +301,7 @@ ACTION_PATCH = [
 
 def main():
     rows = []
+    # ── Agentic core (unchanged) ────────────────────────────────────────
     rows += load_glaive()
     for split in ("analytical_reasoning", "fermi", "follow_up"):
         rows += load_orca_split(split, TARGET_ORCA_PER_SPLIT)
@@ -214,6 +310,16 @@ def main():
     # needs repetition). ~18 examples × 20 ≈ 360 rows out of ~9,600.
     rows += ACTION_PATCH * 20
     log(f"added {len(ACTION_PATCH)*20} O-AI [[ACTION:]] protocol examples")
+
+    # ── Breadth ─────────────────────────────────────────────────────────
+    # For "good in all model factors" — not just tool-use. Each of these fills a specific
+    # gap the general Qwen2.5-14B base is otherwise mediocre at after a tool-focused SFT:
+    #   • magicoder: real coding ability (base is general, not Coder-specialized)
+    #   • no_robots: human-written instruction breadth (summarize/rewrite/reason across topics)
+    #   • indic-hindi: honours the identity prompt's Hindi promise with actual Hindi conversation data
+    rows += load_magicoder()
+    rows += load_no_robots()
+    rows += load_indic_hindi()
 
     # merge in the identity/persona seed if present, same convention as --seed-file
     try:

@@ -936,7 +936,12 @@ PRESETS = {
     # generation (chat_generate_batch) this is what makes the 14B target reliably fit the slot
     # instead of racing the clock. Override with --teacher Qwen/Qwen2.5-32B-Instruct if you have
     # confidence in your time budget (e.g. re-running §E2 after the first 14B is already banked).
-    "max":      dict(base="Qwen/Qwen2.5-Coder-14B-Instruct",  teacher="Qwen/Qwen2.5-14B-Instruct",  n=3500, epochs=3.0, maxlen=2048, batch=2, gpu_mem_gib=None),
+    # Base is Qwen2.5-14B-Instruct (general) — not the Coder-specialized 14B — because O-AI
+    # needs to be strong at chat, general knowledge, Hindi/Marathi, AND agentic/coding, and
+    # the general 14B is a better all-round starting point. Coding ability is added back via
+    # the Magicoder examples in build_agentic_dataset.py, and multilingual via the indic-hi
+    # slice — so nothing is lost on code/lang, and general breadth is gained.
+    "max":      dict(base="Qwen/Qwen2.5-14B-Instruct",         teacher="Qwen/Qwen2.5-14B-Instruct",  n=3500, epochs=3.0, maxlen=2048, batch=2, gpu_mem_gib=None),
     # LONG-SHOT, not "slow but works": bitsandbytes 0.43.3 has no real CPU execution path for
     # 4-bit layers, so forcing offload here can OOM, hard-crash, or silently corrupt the offloaded
     # layers' output. The evaluate() step's pass-rate will expose corruption before you download it.

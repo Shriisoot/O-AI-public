@@ -5507,9 +5507,18 @@ async function executeAgentStep(step,num,total){
       var _ouUrl=_resolveAgentUrl(step.url||step.address||step.site||'');
       if(!_ouUrl){ agentLog('open_url: no URL given','err'); return{ok:false}; }
       if(_ouUrl!==(step.url||'')) agentLog('Opening: '+_ouUrl,'info');
-      if(OAI.openUrl)await OAI.openUrl(_ouUrl);
-      else await OAI.shell('start "" "'+_ouUrl+'"');
-      await new Promise(r=>setTimeout(r,1500)); return{ok:true,url:_ouUrl};
+      // Honor the real IPC result — silently claiming ok:true when openUrl or the shell fallback
+      // actually failed (browser not installed, malformed URL, blocked) is the same "says done
+      // but isn't" pattern that hid the Gmail bug.
+      var _ouR=null;
+      try{
+        if(OAI.openUrl) _ouR=await OAI.openUrl(_ouUrl);
+        else _ouR=await OAI.shell('start "" "'+_ouUrl+'"');
+      }catch(e){ _ouR={ok:false,error:e.message}; }
+      var _ouOk=!_ouR || _ouR.ok!==false;
+      await new Promise(r=>setTimeout(r,1500));
+      if(!_ouOk) agentLog('Could not open URL: '+((_ouR&&_ouR.error)||'unknown'),'err');
+      return{ok:_ouOk,url:_ouUrl,error:_ouR&&_ouR.error};
 
     } else if(step.type==='open_incognito'||step.type==='incognito'||step.type==='private_window'){
       var _icUrl=step.url||step.page||'about:blank';
@@ -5747,21 +5756,36 @@ async function executeAgentStep(step,num,total){
       agentLog(cbn.ok?('Clicked "'+nm+'"'):('Could not click "'+nm+'" (tried variations) — '+( cbn.error||'not found')),cbn.ok?'ok':'warn');
       await new Promise(r=>setTimeout(r,400)); return cbn;
     } else if(step.type==='click'){
-      if(OAI.mouseMove&&step.x!==undefined){await OAI.mouseMove(step.x,step.y);await new Promise(r=>setTimeout(r,200));}
-      if(OAI.mouseClick&&step.x!==undefined)await OAI.mouseClick(step.x,step.y,step.button||'left');
-      await new Promise(r=>setTimeout(r,400)); return{ok:true};
+      // Pixel click: reject junk (no coords, or needConsent from the IPC layer meaning PC
+      // control is off in Settings → Privacy) instead of confidently returning ok:true.
+      if(step.x===undefined||step.y===undefined){ agentLog('click: no (x,y) given — cannot pixel-click','err'); return{ok:false,error:'no coordinates'}; }
+      var _clkOk=true, _clkErr='';
+      try{
+        if(OAI.mouseMove){ var _cmv=await OAI.mouseMove(step.x,step.y); if(_cmv&&_cmv.ok===false){ _clkOk=false; _clkErr=_cmv.error||'mouseMove failed'; } await new Promise(r=>setTimeout(r,200)); }
+        if(_clkOk && OAI.mouseClick){ var _cmc=await OAI.mouseClick(step.x,step.y,step.button||'left'); if(_cmc&&_cmc.ok===false){ _clkOk=false; _clkErr=_cmc.error||'mouseClick failed'; } if(_cmc&&_cmc.needConsent){ _clkErr='PC control is off (Settings → Privacy)'; return{ok:false,needConsent:true,error:_clkErr}; } }
+      }catch(e){ _clkOk=false; _clkErr=e.message; }
+      await new Promise(r=>setTimeout(r,400));
+      if(!_clkOk) agentLog('Click at ('+step.x+','+step.y+') failed: '+_clkErr,'err');
+      return{ok:_clkOk,error:_clkErr};
 
     } else if(step.type==='move_cursor'||step.type==='cursor_move'||step.type==='cursor_to'||step.type==='mouse_move'){
       var _mcx=step.x!=null?step.x:(step.screenX!=null?step.screenX:0);
       var _mcy=step.y!=null?step.y:(step.screenY!=null?step.screenY:0);
-      if(OAI.mouseMove){
-        await OAI.mouseMove(_mcx,_mcy);
-      } else {
-        // PowerShell fallback — works even without robot.js
-        await OAI.shell('powershell -NoProfile -NonInteractive -Command "Add-Type -AssemblyName System.Windows.Forms;[System.Windows.Forms.Cursor]::Position=New-Object System.Drawing.Point('+_mcx+','+_mcy+')"');
-      }
-      agentLog('Cursor → ('+_mcx+','+_mcy+')','ok');
-      await new Promise(r=>setTimeout(r,150)); return{ok:true};
+      var _mvOk=true, _mvErr='';
+      try{
+        if(OAI.mouseMove){
+          var _mvR=await OAI.mouseMove(_mcx,_mcy);
+          if(_mvR&&_mvR.ok===false){ _mvOk=false; _mvErr=_mvR.error||'mouseMove failed'; }
+          if(_mvR&&_mvR.needConsent) return{ok:false,needConsent:true,error:'PC control is off (Settings → Privacy)'};
+        } else {
+          // PowerShell fallback — works even without robot.js
+          var _mvS=await OAI.shell('powershell -NoProfile -NonInteractive -Command "Add-Type -AssemblyName System.Windows.Forms;[System.Windows.Forms.Cursor]::Position=New-Object System.Drawing.Point('+_mcx+','+_mcy+')"');
+          if(_mvS&&_mvS.ok===false){ _mvOk=false; _mvErr=_mvS.stderr||'PowerShell cursor move failed'; }
+        }
+      }catch(e){ _mvOk=false; _mvErr=e.message; }
+      if(_mvOk) agentLog('Cursor → ('+_mcx+','+_mcy+')','ok');
+      else agentLog('Cursor move failed: '+_mvErr,'warn');
+      await new Promise(r=>setTimeout(r,150)); return{ok:_mvOk,error:_mvErr};
 
     } else if(step.type==='get_cursor_pos'||step.type==='cursor_position'){
       var _cpR=await OAI.shell('powershell -NoProfile -NonInteractive -Command "Add-Type -AssemblyName System.Windows.Forms;$p=[System.Windows.Forms.Cursor]::Position;Write-Output ($p.X.ToString()+\',\'+$p.Y.ToString())"');
@@ -5771,18 +5795,38 @@ async function executeAgentStep(step,num,total){
       return{ok:true,position:_cpPos};
 
     } else if(step.type==='double_click'||step.type==='dblclick'){
-      var _dcx=step.x||0, _dcy=step.y||0;
-      if(OAI.mouseMove)await OAI.mouseMove(_dcx,_dcy);
-      await new Promise(r=>setTimeout(r,100));
-      if(OAI.mouseClick){await OAI.mouseClick(_dcx,_dcy,'left');await new Promise(r=>setTimeout(r,80));await OAI.mouseClick(_dcx,_dcy,'left');}
-      await new Promise(r=>setTimeout(r,400)); return{ok:true};
+      // Same honest-result pattern as `click` — need real coords, and any IPC failure /
+      // needConsent must surface instead of a fake ok:true.
+      if(step.x==null||step.y==null){ agentLog('double_click: no (x,y) given','err'); return{ok:false,error:'no coordinates'}; }
+      var _dcx=step.x, _dcy=step.y, _dcOk=true, _dcErr='';
+      try{
+        if(OAI.mouseMove){ var _dcm=await OAI.mouseMove(_dcx,_dcy); if(_dcm&&_dcm.needConsent) return{ok:false,needConsent:true,error:'PC control off (Settings → Privacy)'}; if(_dcm&&_dcm.ok===false){ _dcOk=false; _dcErr=_dcm.error||'mouseMove failed'; } }
+        await new Promise(r=>setTimeout(r,100));
+        if(_dcOk && OAI.mouseClick){
+          var _dcc1=await OAI.mouseClick(_dcx,_dcy,'left');
+          if(_dcc1&&_dcc1.needConsent) return{ok:false,needConsent:true,error:'PC control off (Settings → Privacy)'};
+          if(_dcc1&&_dcc1.ok===false){ _dcOk=false; _dcErr=_dcc1.error||'first click failed'; }
+          await new Promise(r=>setTimeout(r,80));
+          if(_dcOk){ var _dcc2=await OAI.mouseClick(_dcx,_dcy,'left'); if(_dcc2&&_dcc2.ok===false){ _dcOk=false; _dcErr=_dcc2.error||'second click failed'; } }
+        } else if(_dcOk && !OAI.mouseClick){ _dcOk=false; _dcErr='mouseClick IPC not available'; }
+      }catch(e){ _dcOk=false; _dcErr=e.message; }
+      await new Promise(r=>setTimeout(r,400));
+      if(!_dcOk) agentLog('Double-click at ('+_dcx+','+_dcy+') failed: '+_dcErr,'err');
+      return{ok:_dcOk,error:_dcErr};
 
     } else if(step.type==='right_click'||step.type==='context_menu'){
-      var _rcx=step.x||0, _rcy=step.y||0;
-      if(OAI.mouseMove)await OAI.mouseMove(_rcx,_rcy);
-      await new Promise(r=>setTimeout(r,100));
-      if(OAI.mouseClick)await OAI.mouseClick(_rcx,_rcy,'right');
-      await new Promise(r=>setTimeout(r,400)); return{ok:true};
+      // Right-click: same honest-result pattern as click/double_click.
+      if(step.x==null||step.y==null){ agentLog('right_click: no (x,y) given','err'); return{ok:false,error:'no coordinates'}; }
+      var _rcx=step.x, _rcy=step.y, _rcOk=true, _rcErr='';
+      try{
+        if(OAI.mouseMove){ var _rcm=await OAI.mouseMove(_rcx,_rcy); if(_rcm&&_rcm.needConsent) return{ok:false,needConsent:true,error:'PC control off (Settings → Privacy)'}; if(_rcm&&_rcm.ok===false){ _rcOk=false; _rcErr=_rcm.error||'mouseMove failed'; } }
+        await new Promise(r=>setTimeout(r,100));
+        if(_rcOk && OAI.mouseClick){ var _rcc=await OAI.mouseClick(_rcx,_rcy,'right'); if(_rcc&&_rcc.needConsent) return{ok:false,needConsent:true,error:'PC control off (Settings → Privacy)'}; if(_rcc&&_rcc.ok===false){ _rcOk=false; _rcErr=_rcc.error||'right-click failed'; } }
+        else if(!OAI.mouseClick){ _rcOk=false; _rcErr='mouseClick IPC not available'; }
+      }catch(e){ _rcOk=false; _rcErr=e.message; }
+      await new Promise(r=>setTimeout(r,400));
+      if(!_rcOk) agentLog('Right-click at ('+_rcx+','+_rcy+') failed: '+_rcErr,'err');
+      return{ok:_rcOk,error:_rcErr};
 
     } else if(step.type==='scroll'||step.type==='scroll_page'){
       var _scDir=(step.direction||step.dir||'down').toLowerCase();
@@ -5993,8 +6037,31 @@ async function executeAgentStep(step,num,total){
         return{ok:true,windowTitle:_rs.windowTitle||'',processName:_rs.processName||'',screenText:_rsText,screenContext:_rsCtx};
       } else { agentLog('Screen capture failed: '+((_rs&&_rs.error)||'?'),'err'); return{ok:false}; }
     } else if(step.type==='focus_window'){
-      if(OAI.focusWindow)await OAI.focusWindow(step.processName||step.app);
-      await new Promise(r=>setTimeout(r,500)); return{ok:true};
+      // Same "claims success when it didn't" pattern as the Gmail bug — focusWindow can
+      // return {ok:false} when the process/window isn't running, but the caller used to
+      // always see ok:true and confidently move on to typing/clicking into whatever window
+      // still had focus. Honor the real result and, when possible, verify by reading the
+      // active window back a moment after.
+      var _fwTarget=step.processName||step.app||'';
+      if(!_fwTarget){ agentLog('focus_window: no target given','err'); return{ok:false}; }
+      var _fwR=null;
+      try{ if(OAI.focusWindow) _fwR=await OAI.focusWindow(_fwTarget); }catch(e){ _fwR={ok:false,error:e.message}; }
+      await new Promise(r=>setTimeout(r,500));
+      var _fwOk=!_fwR || _fwR.ok!==false;
+      if(_fwOk && OAI.screenWindow){
+        // Verification: whatever's foreground right now should mention the target we asked for.
+        try{
+          var _fwV=await OAI.screenWindow();
+          var _fwTitle=((_fwV&&(_fwV.windowTitle||''))+' '+(_fwV&&(_fwV.processName||''))).toLowerCase();
+          var _fwNeedle=_fwTarget.toLowerCase().replace(/\.exe$/,'');
+          if(_fwTitle && _fwNeedle && _fwTitle.indexOf(_fwNeedle)<0){
+            agentLog('Asked to focus "'+_fwTarget+'" but foreground is "'+(_fwV.windowTitle||_fwV.processName||'?')+'". Not marking as focused.','warn');
+            return{ok:false,error:'focus did not land on requested window'};
+          }
+        }catch(_){}
+      }
+      if(!_fwOk) agentLog('Could not focus "'+_fwTarget+'": '+((_fwR&&_fwR.error)||'unknown'),'warn');
+      return{ok:_fwOk,error:_fwR&&_fwR.error};
     } else if(step.type==='gmail_send'){
       return await gmailComposeSend(step.to||step.recipient,step.subject,step.body||step.message,step.autoSend!==false,step.from||'',step.chromeProfile||null);
     } else if(step.type==='send_email'||step.type==='mail'||step.type==='email'){
@@ -6190,7 +6257,15 @@ async function executeAgentStep(step,num,total){
       return{ok:true};
     } else if(step.type==='set_clipboard'||step.type==='clipboard'){
       var ct2=step.text||step.content||'';
-      if(OAI.writeClipboard){ await OAI.writeClipboard(ct2); agentLog('Copied to clipboard','ok'); return{ok:true}; }
+      if(OAI.writeClipboard){
+        // Honor the real result — the writeClipboard IPC can fail (locked by another app,
+        // permission denied). Silently reporting "Copied" when nothing landed on the clipboard
+        // is the same class of false-positive as the Gmail bug.
+        var _wcR=null; try{ _wcR=await OAI.writeClipboard(ct2); }catch(e){ _wcR={ok:false,error:e.message}; }
+        var _wcOk=!_wcR || _wcR.ok!==false;
+        agentLog(_wcOk?'Copied to clipboard':('Clipboard write failed: '+((_wcR&&_wcR.error)||'unknown')),_wcOk?'ok':'err');
+        return{ok:_wcOk,error:_wcR&&_wcR.error};
+      }
       // Fallback via PowerShell
       var clpcmd='powershell -command "Set-Clipboard \'' + ct2.replace(/'/g,"''") + '\'"';
       var clpr=await OAI.shell(clpcmd);
