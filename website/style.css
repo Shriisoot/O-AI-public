@@ -1,7 +1,5 @@
 /* ══════════════════════════════════════════════════════════════════
-   O-AI — Early Access — "Bronze & Ink"
-   Philosophy: one considered color story, one distinctive type pairing,
-   minimum effects — placed precisely. Restraint is the signature.
+   O-AI — Early Access — "Bronze & Ink" — Tunnel edition
    ══════════════════════════════════════════════════════════════════ */
 
 :root{
@@ -15,24 +13,26 @@
   --text3:rgba(243,239,230,.36);
   --border:rgba(243,239,230,.09);
   --ease:cubic-bezier(.19,1,.22,1);
-  --font-display:'Cabinet Grotesk',General Sans,-apple-system,sans-serif;
+  --font-display:'Cabinet Grotesk','General Sans',-apple-system,sans-serif;
   --font-body:'General Sans',-apple-system,BlinkMacSystemFont,sans-serif;
   --font-mono:'JetBrains Mono',ui-monospace,SFMono-Regular,Consolas,monospace;
 }
 
 *{box-sizing:border-box;margin:0;padding:0;}
 [hidden]{display:none !important;}
-html{scroll-behavior:smooth;}
-body{
-  background:var(--ink);
-  color:var(--parchment);
-  font-family:var(--font-body);
-  overflow-x:hidden;
-}
+html{scroll-behavior:auto;} /* smooth scroll fights the tunnel — every wheel tick is a
+  camera-path step, and browser-smoothed scrolling makes that step ambiguous */
+body{background:var(--ink);color:var(--parchment);font-family:var(--font-body);overflow-x:hidden;}
 ::selection{background:var(--bronze);color:var(--ink);}
 
 /* ── Nav ─────────────────────────────────────────────────────────── */
-.nav{position:fixed;top:0;left:0;right:0;z-index:100;padding:26px 0;}
+.nav{
+  position:fixed;top:0;left:0;right:0;z-index:200;padding:26px 0;
+  opacity:0;transform:translateY(-8px);
+  transition:opacity .8s var(--ease),transform .8s var(--ease);
+  pointer-events:none;
+}
+.nav.on{opacity:1;transform:none;pointer-events:auto;}
 .nav-inner{max-width:1040px;margin:0 auto;padding:0 32px;display:flex;align-items:center;justify-content:space-between;}
 .nav-logo{display:flex;align-items:center;gap:11px;}
 .nav-logo-mark{
@@ -41,64 +41,103 @@ body{
   filter:invert(1) sepia(1) saturate(2) hue-rotate(340deg) brightness(1.15);
 }
 .nav-logo-text{font-family:var(--font-display);font-weight:700;font-size:14px;letter-spacing:.02em;}
-.nav-cta{
-  font-family:var(--font-body);font-weight:500;font-size:13px;color:var(--text2);
+.nav-cta{font-family:var(--font-body);font-weight:500;font-size:13px;color:var(--text2);
   text-decoration:none;padding:8px 0;border-bottom:1px solid transparent;
-  transition:color .3s var(--ease),border-color .3s var(--ease);
-}
+  transition:color .3s var(--ease),border-color .3s var(--ease);}
 .nav-cta:hover{color:var(--bronze-light);border-color:var(--bronze);}
 
-/* ── Shared chapter rhythm ───────────────────────────────────────── */
-.chapter{position:relative;max-width:1040px;margin:0 auto;padding:0 32px;}
+/* ── Skip intro — the escape hatch. Small, always available during the tunnel,
+   hidden after. Being able to opt out of the cinematic is the difference between
+   crafted and hostile. ─────────────────────────────────────────────────────── */
+.skip-tunnel{
+  position:fixed;top:24px;right:32px;z-index:210;
+  font-family:var(--font-mono);font-size:11px;letter-spacing:.1em;text-transform:uppercase;
+  color:var(--text3);background:transparent;border:1px solid var(--border);
+  padding:8px 14px;border-radius:2px;cursor:pointer;
+  transition:color .3s var(--ease),border-color .3s var(--ease),opacity .6s var(--ease);
+}
+.skip-tunnel:hover{color:var(--bronze-light);border-color:var(--bronze);}
+.skip-tunnel.gone{opacity:0;pointer-events:none;}
 
-/* ── Reveal-on-scroll: the ONLY entrance effect. Fade + tiny upward
-   drift, staggered by scroll order. No blur, no scale-bounce. ────── */
+/* ── Tunnel canvas + text layer ─────────────────────────────────── */
+#tunnel-canvas{
+  position:fixed;inset:0;width:100%;height:100%;z-index:1;
+  background:radial-gradient(ellipse at center,#221E18 0%,var(--ink) 60%,#0A0907 100%);
+  transition:opacity 1.2s var(--ease);
+}
+#tunnel-canvas.gone{opacity:0;pointer-events:none;}
+
+.tunnel-text-layer{
+  position:fixed;inset:0;z-index:5;pointer-events:none;
+  transition:opacity 1.2s var(--ease);
+}
+.tunnel-text-layer.gone{opacity:0;}
+/* Base panel: absolutely centered vertically, opacity 0 (revealed by .in).
+   Horizontal placement is variant-controlled below by data-side. Only opacity
+   transitions — no transform transition, because switching between two centered
+   panels while their transforms match would produce no motion anyway, and doing
+   it this way avoids the earlier bug where .in was overriding side-positioned
+   transforms with translate(-50%,-50%) and dragging left/right panels back to
+   center. */
+.t-panel{
+  position:absolute;top:50%;
+  opacity:0;transition:opacity .8s var(--ease);
+  max-width:min(520px,88vw);
+  will-change:opacity;
+}
+.t-panel[data-side="center"]{left:50%;transform:translate(-50%,-50%);text-align:center;}
+.t-panel[data-side="left"]{left:12vw;transform:translateY(-50%);text-align:left;}
+.t-panel[data-side="right"]{right:12vw;transform:translateY(-50%);text-align:right;}
+.t-panel.in{opacity:1;}
+.t-panel > p:not(.t-eyebrow):not(.t-sub){
+  font-family:var(--font-display);font-weight:700;font-size:clamp(28px,4.5vw,52px);
+  line-height:1.1;color:var(--parchment);letter-spacing:-.01em;
+}
+.t-eyebrow{
+  font-family:var(--font-mono);font-size:11.5px;letter-spacing:.14em;text-transform:uppercase;
+  color:var(--bronze-light);margin-bottom:24px;
+}
+.t-hero{
+  font-family:var(--font-display);font-weight:800;font-size:clamp(42px,7vw,80px);
+  line-height:1.02;letter-spacing:-.025em;color:var(--parchment);
+}
+.t-sub{
+  margin-top:22px;font-size:14px;color:var(--text2);
+  font-family:var(--font-mono);letter-spacing:.05em;
+}
+
+/* Scroll spacer — its height IS the tunnel's length in scroll units */
+.scroll-spacer{width:1px;height:600vh;}
+
+/* ── After the tunnel: normal page flow ─────────────────────────── */
+.post-tunnel{
+  position:relative;z-index:20;
+  background:var(--ink);
+  opacity:0;transition:opacity 1s var(--ease);
+}
+.post-tunnel.on{opacity:1;}
+
+.chapter{max-width:1040px;margin:0 auto;padding:0 32px;}
 .reveal{opacity:0;transform:translateY(14px);transition:opacity .9s var(--ease),transform .9s var(--ease);}
 .reveal.in{opacity:1;transform:translateY(0);}
 
-/* ── Chapter 1: Open ─────────────────────────────────────────────── */
-.chapter-open{
-  min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;
-  text-align:center;padding-top:80px;
-}
-.eyebrow{
+/* ── Reveal chapter — real product mockup, the payoff ─────────────── */
+.chapter-reveal{padding:14vh 32px 12vh;text-align:center;}
+.reveal-eyebrow{
   font-family:var(--font-mono);font-size:11.5px;letter-spacing:.14em;text-transform:uppercase;
-  color:var(--bronze-light);margin-bottom:30px;
+  color:var(--bronze-light);margin-bottom:34px;
 }
-.open-line{
-  font-family:var(--font-display);font-weight:800;letter-spacing:-.025em;
-  font-size:clamp(40px,7.4vw,84px);line-height:1.04;margin-bottom:28px;
-}
-.open-sub{
-  font-size:clamp(15px,1.7vw,17.5px);color:var(--text2);line-height:1.65;max-width:520px;
-  font-weight:400;
-}
-.scroll-cue{margin-top:64px;}
-.scroll-cue span{
-  display:block;width:1px;height:38px;
-  background:linear-gradient(var(--text3),transparent);
-  animation:cueDrift 2.2s ease-in-out infinite;
-}
-@keyframes cueDrift{0%,100%{opacity:.5;}50%{opacity:1;}}
-
-/* ── Chapter 2: Watch it work — the product mockup ──────────────── */
-.chapter-demo{padding-top:18vh;padding-bottom:22vh;}
-.demo-stage{
-  perspective:1400px;display:flex;justify-content:center;
-}
+.device-stage{display:flex;justify-content:center;margin-bottom:56px;}
 .device-frame{
-  width:min(680px,100%);border-radius:14px;overflow:hidden;
+  position:relative;width:min(680px,100%);border-radius:14px;overflow:hidden;
   background:var(--ink2);border:1px solid var(--border);
   box-shadow:0 40px 100px -30px rgba(0,0,0,.7);
-  /* scroll-linked transform is applied via inline style from script.js —
-     this is the ONE zoom/depth effect on the page, and it only happens once */
-  will-change:transform,opacity;
 }
 .device-bar{display:flex;align-items:center;gap:7px;padding:13px 18px;border-bottom:1px solid var(--border);}
 .device-bar .dot{width:9px;height:9px;border-radius:50%;}
 .dot.r{background:#a85a4a;}.dot.y{background:#c99a4a;}.dot.g{background:#5f8f5a;}
 .device-title{margin-left:8px;font-family:var(--font-mono);font-size:11px;color:var(--text3);}
-.device-body{padding:22px 24px 30px;font-family:var(--font-mono);font-size:13px;line-height:2.05;}
+.device-body{padding:22px 24px 30px;font-family:var(--font-mono);font-size:13px;line-height:2.05;text-align:left;}
 .d-line{opacity:0;transform:translateY(6px);transition:opacity .6s var(--ease),transform .6s var(--ease);}
 .d-line.in{opacity:1;transform:translateY(0);}
 .d-user{color:var(--parchment);font-weight:500;}
@@ -108,87 +147,81 @@ body{
 .d-verify .check{color:#7fae72;}
 .d-result{color:var(--parchment);}
 .d-result strong{color:var(--bronze-light);}
-.demo-caption{text-align:center;margin-top:56px;}
-.demo-caption p{
+
+/* The device's own agent-border, alive on the mockup — literal continuity with the real app */
+@keyframes deviceBorderPulse{
+  0%,100%{box-shadow:inset 0 0 14px rgba(184,118,62,.4),inset 0 0 2px rgba(184,118,62,.85);}
+  50%{box-shadow:inset 0 0 26px rgba(184,118,62,.7),inset 0 0 4px rgba(184,118,62,1);}
+}
+.device-agent-border{
+  position:absolute;inset:0;border-radius:14px;pointer-events:none;
+  border:1.5px solid var(--bronze);
+  animation:deviceBorderPulse 2.2s ease-in-out infinite;
+}
+
+.reveal-caption{
   font-family:var(--font-display);font-weight:700;font-size:clamp(20px,2.6vw,28px);
   line-height:1.4;color:var(--parchment);
 }
+.reveal-caption em{font-style:italic;color:var(--bronze-light);}
 
-/* ── Chapter 3: Capabilities — asymmetric, alternating ─────────────── */
-.chapter-caps{padding:14vh 32px 16vh;}
-.cap-row{
-  display:grid;grid-template-columns:180px 1fr;gap:40px;align-items:start;
-  padding:56px 0;border-top:1px solid var(--border);
-}
+/* ── Capabilities ────────────────────────────────────────────────── */
+.chapter-caps{padding:12vh 32px 14vh;}
+.cap-row{display:grid;grid-template-columns:180px 1fr;gap:40px;align-items:start;
+  padding:56px 0;border-top:1px solid var(--border);}
 .cap-row:first-child{border-top:none;}
 .cap-reverse{grid-template-columns:1fr 180px;}
 .cap-reverse .cap-num{order:2;text-align:right;}
 .cap-reverse .cap-copy{order:1;}
-.cap-num{
-  font-family:var(--font-display);font-weight:800;font-size:clamp(48px,6vw,72px);
-  color:transparent;-webkit-text-stroke:1.5px var(--umber);line-height:1;
-}
+.cap-num{font-family:var(--font-display);font-weight:800;font-size:clamp(48px,6vw,72px);
+  color:transparent;-webkit-text-stroke:1.5px var(--umber);line-height:1;}
 .cap-copy{max-width:560px;}
 .cap-copy h3{font-family:var(--font-display);font-weight:700;font-size:clamp(21px,2.6vw,26px);margin-bottom:14px;}
 .cap-copy p{color:var(--text2);font-size:15px;line-height:1.7;}
 .cap-reverse .cap-copy{margin-left:auto;text-align:right;}
 
-/* ── Chapter 4: Honest line ─────────────────────────────────────── */
-.chapter-honest{padding:16vh 32px;text-align:center;}
-.honest-line{
-  font-family:var(--font-display);font-weight:500;font-style:normal;
-  font-size:clamp(22px,3.2vw,34px);line-height:1.5;color:var(--text2);
-}
+/* ── Honest ─────────────────────────────────────────────────────── */
+.chapter-honest{padding:14vh 32px;text-align:center;}
+.honest-line{font-family:var(--font-display);font-weight:500;font-size:clamp(22px,3.2vw,34px);
+  line-height:1.5;color:var(--text2);}
 .honest-line em{font-style:italic;color:var(--bronze-light);}
 
-/* ── Chapter 5: Early access ────────────────────────────────────── */
-.chapter-access{padding:10vh 32px 20vh;text-align:center;}
+/* ── Access ──────────────────────────────────────────────────────── */
+.chapter-access{padding:8vh 32px 18vh;text-align:center;}
 .chapter-access h2{font-family:var(--font-display);font-weight:700;font-size:clamp(28px,4vw,40px);margin-bottom:12px;}
 .chapter-access > p{color:var(--text2);font-size:15px;margin-bottom:44px;}
 
 .activate-wrap{display:flex;flex-direction:column;align-items:center;gap:16px;min-height:56px;}
-.activate-btn{
-  display:inline-flex;align-items:center;gap:10px;
-  padding:15px 32px;border-radius:3px;
-  background:var(--bronze);color:var(--ink);
-  font-family:var(--font-body);font-weight:600;font-size:14.5px;
-  border:none;cursor:pointer;
-  transition:transform .18s var(--ease),background .3s var(--ease);
-}
+.activate-btn{display:inline-flex;align-items:center;gap:10px;padding:15px 32px;border-radius:3px;
+  background:var(--bronze);color:var(--ink);font-family:var(--font-body);font-weight:600;font-size:14.5px;
+  border:none;cursor:pointer;transition:transform .18s var(--ease),background .3s var(--ease);}
 .activate-btn:hover{background:var(--bronze-light);}
-.activate-btn:active{transform:scale(.96);} /* tactile press — the ONLY per-click micro-interaction */
+.activate-btn:active{transform:scale(.96);}
 .activate-dot{width:7px;height:7px;border-radius:50%;background:var(--ink);animation:dotPulse 1.8s ease-in-out infinite;}
 @keyframes dotPulse{0%,100%{opacity:1;}50%{opacity:.4;}}
 
 .access-form{display:flex;gap:10px;width:100%;max-width:400px;}
-.access-form input{
-  flex:1;padding:14px 16px;border-radius:3px;
-  background:var(--ink2);border:1px solid var(--border);color:var(--parchment);
-  font-family:var(--font-body);font-size:14px;outline:none;transition:border-color .3s;
-}
+.access-form input{flex:1;padding:14px 16px;border-radius:3px;background:var(--ink2);
+  border:1px solid var(--border);color:var(--parchment);font-family:var(--font-body);font-size:14px;
+  outline:none;transition:border-color .3s;}
 .access-form input:focus{border-color:var(--bronze);}
 .access-form input::placeholder{color:var(--text3);}
-.join-btn{
-  padding:14px 26px;border-radius:3px;background:var(--bronze);color:var(--ink);
+.join-btn{padding:14px 26px;border-radius:3px;background:var(--bronze);color:var(--ink);
   border:none;font-weight:600;font-size:14px;cursor:pointer;
-  transition:transform .18s var(--ease),background .3s var(--ease);
-}
+  transition:transform .18s var(--ease),background .3s var(--ease);}
 .join-btn:hover{background:var(--bronze-light);}
 .join-btn:active{transform:scale(.96);}
-
 .access-success{display:flex;flex-direction:column;align-items:center;gap:2px;}
-.counter{font-family:var(--font-display);font-weight:800;font-size:42px;color:var(--bronze-light);font-variant-numeric:tabular-nums;}
+.counter{font-family:var(--font-display);font-weight:800;font-size:42px;color:var(--bronze-light);
+  font-variant-numeric:tabular-nums;}
 .counter-label{font-size:13px;color:var(--text2);}
 
 /* ── Footer ──────────────────────────────────────────────────────── */
 .footer{text-align:center;padding:50px 24px 70px;color:var(--text3);font-size:12px;}
-.footer-logo{
-  display:inline-block;width:18px;height:18px;margin-bottom:14px;opacity:.5;
-  background-image:url('assets/logo.png');background-size:contain;background-repeat:no-repeat;
-  filter:invert(1);
-}
+.footer-logo{display:inline-block;width:18px;height:18px;margin-bottom:14px;opacity:.5;
+  background-image:url('assets/logo.png');background-size:contain;background-repeat:no-repeat;filter:invert(1);}
 
-/* ── The ONE flourish: agent-border pulse, fired once on Activate ── */
+/* ── Activate pulse — same as the real app ─────────────────────── */
 @keyframes agentBorderPulse{
   0%,100%{box-shadow:inset 0 0 16px rgba(184,118,62,.45),inset 0 0 2px rgba(184,118,62,.9);}
   50%{box-shadow:inset 0 0 34px rgba(184,118,62,.8),inset 0 0 5px rgba(184,118,62,1);}
@@ -199,11 +232,19 @@ body{
 }
 #agent-border-overlay.on{opacity:1;animation:agentBorderPulse 1.5s ease-in-out 2;}
 
-/* ── Responsive ──────────────────────────────────────────────────── */
 @media (max-width:720px){
   .cap-row,.cap-reverse{grid-template-columns:1fr;gap:14px;}
   .cap-reverse .cap-num{text-align:left;order:1;}
   .cap-reverse .cap-copy{order:2;text-align:left;margin-left:0;}
   .cap-num{font-size:40px;}
   .access-form{flex-direction:column;}
+  .t-panel[data-side="left"],.t-panel[data-side="right"]{left:5vw;right:5vw;text-align:center;}
+}
+
+/* Respect prefers-reduced-motion — skip the whole tunnel for anyone who's asked for it. */
+@media (prefers-reduced-motion:reduce){
+  #tunnel-canvas,.tunnel-text-layer,.scroll-spacer{display:none;}
+  .post-tunnel{opacity:1;}
+  .nav{opacity:1;transform:none;pointer-events:auto;}
+  .skip-tunnel{display:none;}
 }

@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>O-AI — Your AI. Running on your PC.</title>
-<meta name="description" content="O-AI is a local-first AI agent that controls your computer, verifies its own work, and talks back. Get early access.">
+<meta name="description" content="O-AI is a local-first AI agent that verifies its own work. Get early access.">
 <link rel="icon" href="assets/logo.png">
 <link rel="preconnect" href="https://api.fontshare.com">
 <link href="https://api.fontshare.com/v2/css?f[]=cabinet-grotesk@800,700,500&f[]=general-sans@600,500,400&display=swap" rel="stylesheet">
@@ -13,8 +13,8 @@
 </head>
 <body>
 
-<!-- Nav — minimal, one CTA -->
-<header class="nav">
+<!-- Minimal nav — hidden until tunnel finishes, so it doesn't compete with the reveal -->
+<header class="nav" id="nav">
   <div class="nav-inner">
     <div class="nav-logo">
       <span class="nav-logo-mark"></span>
@@ -24,111 +24,132 @@
   </div>
 </header>
 
-<!-- ── Chapter 1: Open — quiet, almost nothing ─────────────────────── -->
-<section class="chapter chapter-open">
-  <p class="eyebrow reveal">Private beta</p>
-  <h1 class="open-line reveal">
-    Your AI.<br>Running on your PC.
-  </h1>
-  <p class="open-sub reveal">
-    Not a chat window into someone else's server. An agent that actually
-    finishes what you ask — and never leaves this machine unless you say so.
-  </p>
-  <div class="scroll-cue reveal"><span></span></div>
-</section>
+<!-- Small "skip" so anyone who doesn't want to scroll through the tunnel can jump past it.
+     Being able to bypass the "cinematic" moment is the difference between crafted and
+     hostile — accessibility and agency, not just for people with reduced-motion prefs. -->
+<button class="skip-tunnel" id="skip-tunnel">Skip intro</button>
 
-<!-- ── Chapter 2: Watch it work — real product mockup, scroll-zoom ─── -->
-<section class="chapter chapter-demo">
-  <div class="demo-stage" id="demo-stage">
-    <div class="device-frame" id="device-frame">
-      <div class="device-bar">
-        <span class="dot r"></span><span class="dot y"></span><span class="dot g"></span>
-        <span class="device-title">O-AI — Agent Mode</span>
+<!-- ── The tunnel: fixed WebGL canvas layered under scrollable spacer ── -->
+<canvas id="tunnel-canvas"></canvas>
+
+<!-- Text that appears on the tunnel "walls" at specific scroll positions.
+     Each panel is triggered when the tunnel's scroll progress crosses its threshold. -->
+<div class="tunnel-text-layer" id="tunnel-text-layer">
+  <div class="t-panel" data-at="0.05" data-side="center">
+    <p class="t-eyebrow">Private beta</p>
+    <h1 class="t-hero">Follow the signal.</h1>
+    <p class="t-sub">Scroll — you're going somewhere.</p>
+  </div>
+  <div class="t-panel" data-at="0.22" data-side="left"><p>It watches.</p></div>
+  <div class="t-panel" data-at="0.40" data-side="right"><p>It acts.</p></div>
+  <div class="t-panel" data-at="0.58" data-side="left"><p>It verifies.</p></div>
+  <div class="t-panel" data-at="0.76" data-side="right"><p>It doesn't guess.</p></div>
+  <div class="t-panel t-final" data-at="0.92" data-side="center">
+    <p class="t-eyebrow">Arrive</p>
+    <h2 class="t-hero">This is O-AI.</h2>
+  </div>
+</div>
+
+<!-- The tall scrollable spacer that drives the tunnel — its scroll position IS the tunnel's
+     camera path progress. Height = 6 viewports for the tunnel, feels right after testing. -->
+<div class="scroll-spacer" id="scroll-spacer" aria-hidden="true"></div>
+
+<!-- ── After the tunnel: the real app reveal + everything else ─────── -->
+<main class="post-tunnel" id="post-tunnel">
+
+  <!-- The payoff: real O-AI app interface reveal -->
+  <section class="chapter chapter-reveal" id="reveal">
+    <p class="reveal-eyebrow reveal">You arrived at the machine.</p>
+    <div class="device-stage" id="device-stage">
+      <div class="device-frame" id="device-frame">
+        <div class="device-bar">
+          <span class="dot r"></span><span class="dot y"></span><span class="dot g"></span>
+          <span class="device-title">O-AI — Agent Mode</span>
+        </div>
+        <div class="device-body" id="device-body">
+          <div class="d-line d-user">open the invoice spreadsheet and total column C</div>
+          <div class="d-line d-sys">reading screen — Invoices.xlsx is not yet open</div>
+          <div class="d-line d-sys">opening Invoices.xlsx</div>
+          <div class="d-line d-verify">verifying: file actually opened, not just assumed <span class="check">✓</span></div>
+          <div class="d-line d-sys">reading column C, 214 rows</div>
+          <div class="d-line d-result">total: <strong>$48,213.06</strong> — done in 4.2s</div>
+        </div>
+        <!-- The agent-border, styled identically to the real app, alive on this mockup -->
+        <div class="device-agent-border"></div>
       </div>
-      <div class="device-body" id="device-body">
-        <div class="d-line d-user">open the invoice spreadsheet and total column C</div>
-        <div class="d-line d-sys" data-step="1">reading screen — Invoices.xlsx is not yet open</div>
-        <div class="d-line d-sys" data-step="2">opening Invoices.xlsx</div>
-        <div class="d-line d-verify" data-step="3">verifying: file actually opened, not just assumed <span class="check">✓</span></div>
-        <div class="d-line d-sys" data-step="4">reading column C, 214 rows</div>
-        <div class="d-line d-result" data-step="5">total: <strong>$48,213.06</strong> — done in 4.2s</div>
+    </div>
+    <p class="reveal-caption reveal">
+      It doesn't say <em>"done."</em><br>It checks &mdash; then says done.
+    </p>
+  </section>
+
+  <!-- Capabilities: asymmetric alternating -->
+  <section class="chapter chapter-caps">
+    <div class="cap-row">
+      <div class="cap-num reveal">01</div>
+      <div class="cap-copy reveal">
+        <h3>Agent Mode</h3>
+        <p>Watches the screen, moves the mouse, types for you &mdash; and verifies every action against what actually happened, not what it assumed happened.</p>
       </div>
     </div>
-  </div>
-  <div class="demo-caption">
-    <p class="reveal">It doesn't say "done."<br>It checks — then says done.</p>
-  </div>
-</section>
-
-<!-- ── Chapter 3: Capabilities — asymmetric, one at a time ──────────── -->
-<section class="chapter chapter-caps" id="capabilities">
-  <div class="cap-row">
-    <div class="cap-num reveal">01</div>
-    <div class="cap-copy reveal">
-      <h3>Agent Mode</h3>
-      <p>Watches the screen, moves the mouse, types for you — and verifies every action against what actually happened, not what it assumed happened.</p>
+    <div class="cap-row cap-reverse">
+      <div class="cap-num reveal">02</div>
+      <div class="cap-copy reveal">
+        <h3>A voice that talks back</h3>
+        <p>Fully offline speech, in and out. No cloud round-trip between you finishing a sentence and it answering.</p>
+      </div>
     </div>
-  </div>
-  <div class="cap-row cap-reverse">
-    <div class="cap-num reveal">02</div>
-    <div class="cap-copy reveal">
-      <h3>A voice that talks back</h3>
-      <p>Fully offline speech, in and out. No cloud round-trip between you finishing a sentence and it answering.</p>
+    <div class="cap-row">
+      <div class="cap-num reveal">03</div>
+      <div class="cap-copy reveal">
+        <h3>Runs on your machine</h3>
+        <p>The model lives on your PC. Nothing leaves it &mdash; not your files, not your screen, not your conversations &mdash; unless you explicitly turn that on.</p>
+      </div>
     </div>
-  </div>
-  <div class="cap-row">
-    <div class="cap-num reveal">03</div>
-    <div class="cap-copy reveal">
-      <h3>Runs on your machine</h3>
-      <p>The model lives on your PC. Nothing leaves it — not your files, not your screen, not your conversations — unless you explicitly turn that on.</p>
+    <div class="cap-row cap-reverse">
+      <div class="cap-num reveal">04</div>
+      <div class="cap-copy reveal">
+        <h3>O-AI Studio</h3>
+        <p>Describe the AI you want. O-AI builds it, trains it, and packages it &mdash; you don't need to know what a GPU is.</p>
+      </div>
     </div>
-  </div>
-  <div class="cap-row cap-reverse">
-    <div class="cap-num reveal">04</div>
-    <div class="cap-copy reveal">
-      <h3>O-AI Studio</h3>
-      <p>Describe the AI you want. O-AI builds it, trains it, and packages it — you don't need to know what a GPU is.</p>
+  </section>
+
+  <section class="chapter chapter-honest">
+    <p class="honest-line reveal">Built by one person who got tired of<br>assistants that only ever <em>talk</em>.</p>
+  </section>
+
+  <section class="chapter chapter-access" id="access">
+    <h2 class="reveal">Ready when you are.</h2>
+    <p class="reveal">Activate to join the list &mdash; we'll let you in as spots open up.</p>
+
+    <div class="activate-wrap reveal">
+      <button class="activate-btn" id="activate-btn">
+        <span class="activate-dot"></span><span>Activate</span>
+      </button>
+      <form class="access-form" id="access-form" hidden>
+        <input type="email" id="access-email" placeholder="you@email.com" required autocomplete="email">
+        <button type="submit" class="join-btn"><span>Join</span></button>
+      </form>
+      <div class="access-success" id="access-success" hidden>
+        <div class="counter" id="access-counter">0</div>
+        <div class="counter-label">on the list &mdash; you're in.</div>
+      </div>
     </div>
-  </div>
-</section>
+  </section>
 
-<!-- ── Chapter 4: Honest, specific — no fake trust badges ──────────── -->
-<section class="chapter chapter-honest">
-  <p class="honest-line reveal">
-    Built by one person who got tired of assistants<br>that only ever <em>talk</em>.
-  </p>
-</section>
+  <footer class="footer">
+    <span class="footer-logo"></span>
+    <p>O-AI &mdash; built by Sankalp Kulkarni.</p>
+  </footer>
+</main>
 
-<!-- ── Chapter 5: Early access — the one earned flourish ─────────────── -->
-<section class="chapter chapter-access" id="access">
-  <h2 class="reveal">Ready when you are.</h2>
-  <p class="reveal">Activate to join the list — we'll let you in as spots open up.</p>
-
-  <div class="activate-wrap reveal" id="activate-wrap">
-    <button class="activate-btn" id="activate-btn">
-      <span class="activate-dot"></span><span>Activate</span>
-    </button>
-
-    <form class="access-form" id="access-form" hidden>
-      <input type="email" id="access-email" placeholder="you@email.com" required autocomplete="email">
-      <button type="submit" class="join-btn"><span>Join</span></button>
-    </form>
-
-    <div class="access-success" id="access-success" hidden>
-      <div class="counter" id="access-counter">0</div>
-      <div class="counter-label">on the list — you're in.</div>
-    </div>
-  </div>
-</section>
-
-<footer class="footer">
-  <span class="footer-logo"></span>
-  <p>O-AI — built by Sankalp Kulkarni.</p>
-</footer>
-
-<!-- Agent-border overlay — reused verbatim from the real O-AI app, fired ONCE on Activate -->
+<!-- Agent-border overlay for the "Activate" flourish -->
 <div id="agent-border-overlay"></div>
 
+<script type="importmap">
+{ "imports": { "three": "https://unpkg.com/three@0.180.0/build/three.module.js" } }
+</script>
 <script type="module" src="script.js"></script>
 </body>
 </html>
