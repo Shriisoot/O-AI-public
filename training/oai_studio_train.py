@@ -47,6 +47,12 @@ import argparse, os, sys, json, time, gc, re, random, subprocess
 os.environ.setdefault('USE_TF', 'NO')
 os.environ.setdefault('USE_JAX', 'NO')
 os.environ.setdefault('USE_TORCH', 'YES')
+# PyTorch's default CUDA caching allocator fragments memory under the kind of alloc/free churn
+# QLoRA training produces (activations freed every backward step, optimizer states persisting) —
+# hit live: a 14B run OOMed with "1.10 GiB free... tried to allocate 1.54 GiB" on a GPU that
+# genuinely had that headroom on paper, a classic fragmentation signature (the error message
+# itself suggests this exact fix). Must be set before torch is first imported.
+os.environ.setdefault('PYTORCH_CUDA_ALLOC_CONF', 'expandable_segments:True')
 
 # ── Compatibility shim: bitsandbytes 0.43.3's triton-based modules unconditionally
 # import triton.ops.matmul_perf_model — a submodule newer triton releases (bundled
@@ -649,7 +655,8 @@ def train(data_path, base_id, out_dir, epochs, lr, maxlen, budget, batch=2, gpu_
                   bf16=_use_bf16, fp16=not _use_bf16,
                   max_seq_length=maxlen, packing=False, dataset_text_field="text",
                   optim="paged_adamw_8bit",                              # paged 8-bit optimizer: memory-safe
-                  gradient_checkpointing=True, neftune_noise_alpha=5, report_to="none")  # NEFTune: free quality boost
+                  gradient_checkpointing=True, gradient_checkpointing_kwargs={"use_reentrant": False},
+                  neftune_noise_alpha=5, report_to="none")  # NEFTune: free quality boost
     if use_eval:
         cfg_kw.update(eval_strategy="steps", eval_steps=step_every,
                       load_best_model_at_end=True, metric_for_best_model="eval_loss", greater_is_better=False)
@@ -983,7 +990,12 @@ PRESETS = {
     # the general 14B is a better all-round starting point. Coding ability is added back via
     # the Magicoder examples in build_agentic_dataset.py, and multilingual via the indic-hi
     # slice — so nothing is lost on code/lang, and general breadth is gained.
-    "max":      dict(base="Qwen/Qwen2.5-14B-Instruct",         teacher="Qwen/Qwen2.5-14B-Instruct",  n=3500, epochs=3.0, maxlen=2048, batch=2, gpu_mem_gib=None),
+    # batch=1 (not 2): a 14B model's per-step activations on a T4 with only ~14.5GiB usable
+    # left almost no headroom after the base weights + LoRA + optimizer state — hit live,
+    # OOMed at the exact same point on two separate attempts even after balancing weight
+    # placement evenly across both GPUs. batch=1 roughly halves activation memory; grad_accum
+    # auto-adjusts to 16 (from 16 // batch) so the effective batch size is unchanged.
+    "max":      dict(base="Qwen/Qwen2.5-14B-Instruct",         teacher="Qwen/Qwen2.5-14B-Instruct",  n=3500, epochs=3.0, maxlen=2048, batch=1, gpu_mem_gib=None),
     # LONG-SHOT, not "slow but works": bitsandbytes 0.43.3 has no real CPU execution path for
     # 4-bit layers, so forcing offload here can OOM, hard-crash, or silently corrupt the offloaded
     # layers' output. The evaluate() step's pass-rate will expose corruption before you download it.
