@@ -3165,13 +3165,27 @@ function localReply(txt,webCtx){
 // ── Voice mode (fix: works in Electron with permissions granted) ───
 async function toggleVoice(){
   if(!voiceOn){
-    if(OAI&&OAI.whisperPreload){ notify('Loading offline speech engine…'); try{ await OAI.whisperPreload(); }catch(_){} }
+    // Verify Whisper actually loaded before turning voice ON — silently starting when the
+    // speech engine failed means the user talks and NOTHING happens with no visible reason.
+    if(OAI&&OAI.whisperPreload){
+      notify('Loading offline speech engine…');
+      try{
+        var _wp=await OAI.whisperPreload();
+        if(_wp&&_wp.ok===false){
+          notify('Speech engine could not load: '+(_wp.error||'unknown')+'. Voice mode NOT started.','var(--red-c)');
+          return;
+        }
+      }catch(e){
+        notify('Speech engine load failed: '+e.message+'. Voice mode NOT started.','var(--red-c)');
+        return;
+      }
+    }
     var ok=await startAudioPipeline();
     if(!ok) return;
   }
   voiceOn=!voiceOn;
   const b=$('voice-btn');if(b)b.classList.toggle('von',voiceOn);
-  if(voiceOn){ notify('Voice mode on (offline) — speak now'); startVoice(); }
+  if(voiceOn){ notify('Voice mode on (offline) — speak now'); window._micErrShown=false; startVoice(); }
   else { notify('Voice off'); stopVoice(); }
 }
 function startVoice(){
@@ -3228,7 +3242,16 @@ async function _kokoroSpeak(txt){
       return;
     }
     if(r&&r.error){ _kokoroReady=false; _setKokoroStatus('Kokoro error: '+r.error,'var(--red-c)'); if(!window._kokErrShown){ window._kokErrShown=true; try{notify('Neural voice error: '+r.error,'var(--red-c)');}catch(_){} } }
-  }catch(e){ _setKokoroStatus('Kokoro error: '+((e&&e.message)||e),'var(--red-c)'); }
+  }catch(e){
+    // Same treatment as the r.error branch above — a thrown exception in kokoroSpeak (IPC
+    // died, decoder threw, worker crashed) used to just paint the status line and swallow
+    // the whole utterance with no user-visible notification. That's how you get "O-AI just
+    // stopped talking mid-sentence" with no idea why.
+    _kokoroReady=false;
+    var _emsg=(e&&e.message)||String(e);
+    _setKokoroStatus('Kokoro error: '+_emsg,'var(--red-c)');
+    if(!window._kokErrShown){ window._kokErrShown=true; try{notify('Neural voice error: '+_emsg,'var(--red-c)');}catch(_){} }
+  }
   try{ jarvisSetState('idle'); }catch(_){} if(typeof onSpeakDone==='function')onSpeakDone();
 }
 // Emotion → speaking speed (Kokoro supports a speed param). Enthusiastic = livelier,
@@ -9337,7 +9360,23 @@ async function finishUtterance(){
   // hint 'hi' so Whisper picks the right language model path for better accuracy.
   var _wLang=(DATA.langPref&&/hindi|hi\b|marathi|mr\b/i.test(DATA.langPref))?'hi':(window._detectedLang==='hi'?'hi':undefined);
   var r=await OAI.transcribeAudio({samples:buf,sampleRate:16000,language:_wLang});
-  if(!r||!r.ok||!r.text){ if(r&&r.error&&!window._micErrShown){ window._micErrShown=true; notify('Speech engine issue: '+r.error,'var(--gold)'); } return; }
+  if(!r||!r.ok||!r.text){
+    // Only latch when we got a real, non-transient error message. Empty-text results happen
+    // constantly for background noise and shouldn't count. And the latch itself is now
+    // TIME-BASED (once per ~30s) instead of session-lifetime — silently swallowing every
+    // subsequent Whisper error meant the user could sit there talking for minutes with no
+    // idea their mic pipeline was dead. Latch is also cleared on every successful transcription
+    // and on toggleVoice(on) so a passing glitch doesn't muzzle the user for the whole session.
+    if(r&&r.error){
+      var _now=Date.now();
+      if(!window._micErrAt || (_now-window._micErrAt)>30000){
+        window._micErrAt=_now; window._micErrShown=true;
+        notify('Speech engine issue: '+r.error,'var(--gold)');
+      }
+    }
+    return;
+  }
+  window._micErrShown=false; window._micErrAt=0;  // re-arm on any successful transcription
   var text=r.text.trim();
   // Whisper emits bracketed non-speech tags for silence/noise/music instead of real words
   // (e.g. "[BLANK_AUDIO]", "(silence)", "[MUSIC]") — these used to get sent as literal chat
