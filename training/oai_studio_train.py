@@ -661,15 +661,25 @@ def train(data_path, base_id, out_dir, epochs, lr, maxlen, budget, batch=2, gpu_
     log("train: merging adapter into fp16 weights (on GPU, to avoid CPU-RAM OOM on large bases)…")
     from transformers import AutoModelForCausalLM
     n_gpu = torch.cuda.device_count() if torch.cuda.is_available() else 0
+    # A 14B fp16 base (~28GB) barely fits across 2x T4 (32GB) on its own — there isn't enough
+    # slack left for accelerate's dispatch_model to also hold the LoRA-adapter load in the SAME
+    # layout, so PeftModel.from_pretrained's internal re-dispatch demands somewhere to put the
+    # overflow. Give it a real offload_folder (on /tmp, outside Kaggle's working-dir quota) so
+    # any layer that doesn't fit spills to disk instead of hard-erroring — this is the exact
+    # fix for "We need an `offload_dir` to dispatch this model" hit live on a 14B run.
+    import tempfile
+    offload_dir = tempfile.mkdtemp(prefix="oai_offload_")
     if n_gpu:
         base = AutoModelForCausalLM.from_pretrained(base_id, torch_dtype=torch.float16,
                                                      device_map="auto", low_cpu_mem_usage=True,
+                                                     offload_folder=offload_dir, offload_state_dict=True,
                                                      trust_remote_code=True)
+        merged = PeftModel.from_pretrained(base, adapter_dir, offload_dir=offload_dir).merge_and_unload()
     else:
         base = AutoModelForCausalLM.from_pretrained(base_id, torch_dtype=torch.float16,
                                                      device_map="cpu", low_cpu_mem_usage=True,
                                                      trust_remote_code=True)
-    merged = PeftModel.from_pretrained(base, adapter_dir).merge_and_unload()
+        merged = PeftModel.from_pretrained(base, adapter_dir).merge_and_unload()
     # Deliberately NOT moving merged back to CPU with .to("cpu") — that would force the full
     # model to materialize in system RAM all at once, the exact OOM this is meant to avoid.
     # save_pretrained() on an accelerate-dispatched (device_map="auto") model saves shard by
@@ -682,10 +692,14 @@ def train(data_path, base_id, out_dir, epochs, lr, maxlen, budget, batch=2, gpu_
     # crash mid-export, twice. /tmp lives on that same large overlay but isn't subject to the
     # working-dir quota, so put the big intermediate checkpoint there instead; only the small
     # final quantized GGUF needs to land back in out_dir for the app to serve/download.
-    import tempfile
     merged_dir = tempfile.mkdtemp(prefix="oai_merged_")
     merged.save_pretrained(merged_dir, safe_serialization=True); tok.save_pretrained(merged_dir)
     del base, merged; _reclaim_gpu()
+    try:
+        import shutil as _sh
+        _sh.rmtree(offload_dir, ignore_errors=True)  # done with the dispatch scratch space
+    except Exception:
+        pass
     log(f"train: ✅ merged model → {merged_dir} (outside the working-dir quota, on purpose)")
     return merged_dir
 
