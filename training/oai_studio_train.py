@@ -674,7 +674,14 @@ def train(data_path, base_id, out_dir, epochs, lr, maxlen, budget, batch=2, gpu_
                                                      device_map="auto", low_cpu_mem_usage=True,
                                                      offload_folder=offload_dir, offload_state_dict=True,
                                                      trust_remote_code=True)
-        merged = PeftModel.from_pretrained(base, adapter_dir, offload_dir=offload_dir).merge_and_unload()
+        # NOTE: the kwarg name matters here. accelerate's own dispatch_model() takes
+        # `offload_dir`, but PEFT's from_pretrained/load_adapter forwards it under
+        # `offload_folder` (matching transformers' from_pretrained convention) — passing
+        # `offload_dir=` here gets silently swallowed as an unrecognized kwarg and NEVER
+        # reaches dispatch_model, so the exact same "We need an offload_dir" error still
+        # fires. Hit live: identical crash even after adding the param, because of this
+        # exact name mismatch.
+        merged = PeftModel.from_pretrained(base, adapter_dir, offload_folder=offload_dir).merge_and_unload()
     else:
         base = AutoModelForCausalLM.from_pretrained(base_id, torch_dtype=torch.float16,
                                                      device_map="cpu", low_cpu_mem_usage=True,
