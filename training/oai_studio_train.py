@@ -111,8 +111,29 @@ def load_4bit(model_id, max_gpu_gib=None, for_generation=True):
                              bnb_4bit_compute_dtype=torch.bfloat16, bnb_4bit_use_double_quant=True,
                              llm_int8_enable_fp32_cpu_offload=bool(max_gpu_gib))
     kw = dict(quantization_config=bnb, device_map="auto", trust_remote_code=True)
+    n_gpu = torch.cuda.device_count() if torch.cuda.is_available() else 0
     if max_gpu_gib:
-        kw["max_memory"] = {0: f"{int(max_gpu_gib)}GiB", "cpu": "96GiB"}
+        # An explicit cap only ever constrained device 0 here — on a multi-GPU box any OTHER
+        # visible GPU was left completely uncapped by max_memory, defeating the point of a
+        # shared budget. Apply the same cap to every visible GPU.
+        mm = {i: f"{int(max_gpu_gib)}GiB" for i in range(max(1, n_gpu))}
+        mm["cpu"] = "96GiB"
+        kw["max_memory"] = mm
+    elif n_gpu > 1 and not for_generation:
+        # TRAINING on multiple GPUs, no explicit cap: accelerate's raw device_map="auto"
+        # balances by LAYER COUNT, not by headroom for backward-pass activations/gradients/
+        # optimizer state, which concentrate wherever training compute actually lands — this
+        # OOMed live on GPU 1 (14.56 GiB total, already 13.46 GiB in use before the backward
+        # pass could allocate 1.5 GiB more) while other GPUs had slack. Explicitly cap every
+        # GPU to the SAME conservative budget (smallest free GPU minus headroom) so weight
+        # placement is forced even AND every GPU keeps real room for training overhead.
+        try:
+            free_gib = [torch.cuda.mem_get_info(i)[0] / (1024**3) for i in range(n_gpu)]
+            cap = max(4, min(free_gib) - 3.0)  # 3 GiB reserved per GPU for activations/optimizer/grads
+            kw["max_memory"] = {i: f"{cap:.1f}GiB" for i in range(n_gpu)}  # GPU-only — CPU 4-bit exec is unsupported (see docstring)
+            log(f"load_4bit: balancing {n_gpu} GPUs at {cap:.1f} GiB each (training)")
+        except Exception:
+            pass
     model = AutoModelForCausalLM.from_pretrained(model_id, **kw)
     model.eval()
     return model, tok
