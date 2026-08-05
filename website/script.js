@@ -1,8 +1,11 @@
 // ══════════════════════════════════════════════════════════════════
-// O-AI — Early Access — Tunnel edition
-// The scroll IS the camera path through an amber-lit corridor. At the end,
-// the tunnel dissolves and the real product interface fades in. No decorative
-// object dive — the tunnel resolves into the actual thing you're signing up for.
+// O-AI — Early Access — Tunnel + chaptered scroll behaviors
+// Each section has its own scroll personality:
+//   Tunnel      — WebGL camera flies through corridor along scroll
+//   Reveal-pin  — device stays fixed, its inner scene morphs through 4 uses
+//   H-caps      — page pins, 4 capabilities slide horizontally
+//   Honest      — sentence types itself out one char per scroll unit
+//   Access      — approach button eases in, gets space as you arrive
 // ══════════════════════════════════════════════════════════════════
 import * as THREE from 'three';
 
@@ -16,7 +19,9 @@ const spacer = document.getElementById('scroll-spacer');
 
 let tunnelSkipped = false;
 
-/* ── The tunnel ──────────────────────────────────────────────────── */
+/* ══════════════════════════════════════════════════════════════════
+   1. The tunnel
+   ══════════════════════════════════════════════════════════════════ */
 (function tunnel() {
   if (isReducedMotion) { skipTunnel(true); return; }
 
@@ -26,51 +31,35 @@ let tunnelSkipped = false;
   scene.fog = new THREE.FogExp2(0x0A0907, 0.05);
   const camera = new THREE.PerspectiveCamera(58, 1, 0.1, 200);
 
-  // ── The corridor: rings of receding panels + edge-glow strips ──
-  // Not a literal metal pipe. Thin ink-black panels arranged as square-ish
-  // "chambers" along a winding Z-axis path, with amber edge lights running
-  // along the seams — feels like passing through the inside of the O-AI system
-  // itself, not a subway tunnel.
-  const CORRIDOR_LENGTH = 200;       // world units of tunnel depth
-  const CHAMBER_GAP = 4;             // gap between successive chambers
+  const CORRIDOR_LENGTH = 200;
+  const CHAMBER_GAP = 4;
   const N_CHAMBERS = Math.floor(CORRIDOR_LENGTH / CHAMBER_GAP);
 
-  // Camera path: a spline that gently curves left/right/up/down through Z.
-  // Deliberately gentle — sharp turns disorient people scroll-wheel-driving.
   const pathPoints = [];
   for (let i = 0; i <= 32; i++) {
     const t = i / 32;
     const z = -t * CORRIDOR_LENGTH;
-    const x = Math.sin(t * Math.PI * 2.4) * 3.5;   // gentle S-curve L-R
-    const y = Math.sin(t * Math.PI * 1.6 + 0.5) * 2.0; // and up/down
+    const x = Math.sin(t * Math.PI * 2.4) * 3.5;
+    const y = Math.sin(t * Math.PI * 1.6 + 0.5) * 2.0;
     pathPoints.push(new THREE.Vector3(x, y, z));
   }
   const path = new THREE.CatmullRomCurve3(pathPoints, false, 'catmullrom', 0.3);
 
-  // Chamber walls: a hollow box (4 side panels, open front/back) placed along path
   const panelMat = new THREE.MeshBasicMaterial({ color: 0x1A1612, side: THREE.DoubleSide });
-  const chambers = [];
   for (let i = 0; i < N_CHAMBERS; i++) {
     const t = i / (N_CHAMBERS - 1);
     const pt = path.getPointAt(t);
     const tan = path.getTangentAt(t).normalize();
-
     const group = new THREE.Group();
     group.position.copy(pt);
-    // Orient the chamber so its length axis follows the tangent
-    const lookAt = pt.clone().add(tan);
-    group.lookAt(lookAt);
-
-    const size = 6;   // chamber inner "width/height" — bigger = more open feel
-    const depth = CHAMBER_GAP * 0.9;
-
-    // 4 walls (top, bottom, left, right) — no front/back so the camera can pass through
+    group.lookAt(pt.clone().add(tan));
+    const size = 6, depth = CHAMBER_GAP * 0.9;
     const wallGeo = new THREE.PlaneGeometry(size, depth);
     const positions = [
-      { x: 0, y: size / 2, rx: Math.PI / 2 },    // top
-      { x: 0, y: -size / 2, rx: -Math.PI / 2 },  // bottom
-      { x: -size / 2, y: 0, ry: Math.PI / 2 },   // left
-      { x: size / 2, y: 0, ry: -Math.PI / 2 },   // right
+      { x: 0, y: size / 2, rx: Math.PI / 2 },
+      { x: 0, y: -size / 2, rx: -Math.PI / 2 },
+      { x: -size / 2, y: 0, ry: Math.PI / 2 },
+      { x: size / 2, y: 0, ry: -Math.PI / 2 },
     ];
     for (const p of positions) {
       const m = new THREE.Mesh(wallGeo, panelMat);
@@ -79,86 +68,50 @@ let tunnelSkipped = false;
       if (p.ry) m.rotation.y = p.ry;
       group.add(m);
     }
-
-    // Amber edge lights: 4 thin bright lines at the chamber's front corners.
-    // These are what read as "light strips receding into distance" — the tunnel's
-    // signature look. Uses the exact agent-border bronze color from the real app.
     const edgeMat = new THREE.MeshBasicMaterial({ color: 0xB8763E });
-    const edgeGeo = new THREE.BoxGeometry(size, 0.05, 0.05);
-    const edges = [
-      { x: 0, y: size / 2, z: -depth / 2 },
-      { x: 0, y: -size / 2, z: -depth / 2 },
-    ];
-    for (const p of edges) {
-      const m = new THREE.Mesh(edgeGeo, edgeMat);
-      m.position.set(p.x, p.y, p.z);
-      group.add(m);
+    const edgeGeoH = new THREE.BoxGeometry(size, 0.05, 0.05);
+    for (const y of [size / 2, -size / 2]) {
+      const m = new THREE.Mesh(edgeGeoH, edgeMat);
+      m.position.set(0, y, -depth / 2); group.add(m);
     }
-    // Vertical edges
     const edgeGeoV = new THREE.BoxGeometry(0.05, size, 0.05);
-    const edgesV = [
-      { x: -size / 2, y: 0, z: -depth / 2 },
-      { x: size / 2, y: 0, z: -depth / 2 },
-    ];
-    for (const p of edgesV) {
+    for (const x of [-size / 2, size / 2]) {
       const m = new THREE.Mesh(edgeGeoV, edgeMat);
-      m.position.set(p.x, p.y, p.z);
-      group.add(m);
+      m.position.set(x, 0, -depth / 2); group.add(m);
     }
-
     scene.add(group);
-    chambers.push(group);
   }
 
   function resize() {
-    const w = innerWidth, h = innerHeight;
-    renderer.setSize(w, h);
-    camera.aspect = w / h;
+    renderer.setSize(innerWidth, innerHeight);
+    camera.aspect = innerWidth / innerHeight;
     camera.updateProjectionMatrix();
   }
-  resize();
-  addEventListener('resize', resize);
+  resize(); addEventListener('resize', resize);
 
-  // Scroll drives the camera along the path
   let currentT = 0, targetT = 0;
   function updateFromScroll() {
-    const scrollTop = scrollY;
-    const spacerH = spacer.offsetHeight;
-    // We stop moving the camera slightly before scroll ends so the "arrival" text has
-    // a beat to settle before the reveal chapter takes over.
-    const usable = Math.max(1, spacerH - innerHeight);
-    targetT = Math.max(0, Math.min(1, scrollTop / usable));
+    const usable = Math.max(1, spacer.offsetHeight - innerHeight);
+    targetT = Math.max(0, Math.min(1, scrollY / usable));
   }
   addEventListener('scroll', updateFromScroll, { passive: true });
   updateFromScroll();
 
-  // Text panel state
   const panels = [...textLayer.querySelectorAll('.t-panel')].map((el) => ({
     el, at: parseFloat(el.dataset.at) || 0,
   }));
 
   function frame() {
     if (tunnelSkipped) return;
-    // Ease camera progress toward scroll target — no snap
     currentT += (targetT - currentT) * 0.09;
-
     const pos = path.getPointAt(currentT);
-    // Look a bit further ahead along the path so the camera "aims into" the next curve
-    const lookT = Math.min(1, currentT + 0.02);
-    const lookPos = path.getPointAt(lookT);
+    const lookPos = path.getPointAt(Math.min(1, currentT + 0.02));
     camera.position.copy(pos);
     camera.lookAt(lookPos);
-
-    // Very subtle roll based on horizontal curvature — reads as banking into turns
     const roll = (lookPos.x - pos.x) * 0.03;
     camera.up.set(Math.sin(roll), Math.cos(roll), 0);
 
-    // Text panels: assign each a smooth opacity based on distance from its scroll anchor,
-    // and let the closest one to `currentT` win. This way there's always exactly one panel
-    // visible, and it cross-fades cleanly with its neighbors instead of hard-snapping on/off.
-    // Original threshold approach caused two real bugs: (1) at scrollTop=0 the first panel
-    // (at=0.05) wasn't visible AT ALL until you scrolled a tiny bit, and (2) between panels
-    // there'd be a scroll range where nothing was on screen.
+    // Nearest panel wins — smooth cross-fade, always one on screen
     let nearest = 0, minDist = Infinity;
     for (let i = 0; i < panels.length; i++) {
       const d = Math.abs(panels[i].at - currentT);
@@ -166,16 +119,16 @@ let tunnelSkipped = false;
     }
     for (let i = 0; i < panels.length; i++) panels[i].el.classList.toggle('in', i === nearest);
 
-    // When we've reached the end, hand off to the post-tunnel content
     if (currentT > 0.97 && !tunnelSkipped) skipTunnel(false);
-
     renderer.render(scene, camera);
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
 })();
 
-/* ── Hand off from tunnel to real page ─────────────────────────────── */
+/* ══════════════════════════════════════════════════════════════════
+   Handoff from tunnel to real page
+   ══════════════════════════════════════════════════════════════════ */
 function skipTunnel(instant) {
   if (tunnelSkipped) return;
   tunnelSkipped = true;
@@ -184,33 +137,135 @@ function skipTunnel(instant) {
   skipBtn.classList.add('gone');
   nav.classList.add('on');
   post.classList.add('on');
-  // Release the scroll-driven tunnel — post-tunnel content flows normally now.
-  // Do this BEFORE scrolling so the browser doesn't jump the camera through 500vh
-  // of tunnel content on the way to the reveal section.
   spacer.style.height = '0';
-  document.getElementById('reveal').scrollIntoView({ behavior: instant ? 'auto' : 'smooth' });
-  // Re-observe reveal targets that entered view while the tunnel was covering them
-  revealObserver.disconnect();
-  document.querySelectorAll('.reveal').forEach((el) => revealObserver.observe(el));
-  transcriptObserver.observe(document.getElementById('device-body'));
+  document.getElementById('reveal-pin').scrollIntoView({ behavior: instant ? 'auto' : 'smooth' });
+  // Kick the chaptered scroll handlers to update state now that content is visible
+  requestAnimationFrame(updateChapters);
 }
 skipBtn.addEventListener('click', () => skipTunnel(false));
 
-/* ── Reveal-on-scroll for post-tunnel content ──────────────────────── */
-const revealObserver = new IntersectionObserver((entries) => {
-  for (const en of entries) if (en.isIntersecting) { en.target.classList.add('in'); revealObserver.unobserve(en.target); }
-}, { threshold: 0.18 });
+/* ══════════════════════════════════════════════════════════════════
+   Chaptered scroll — each section has its own progress-driven behavior.
+   All hooked into ONE scroll listener that dispatches to each section
+   based on where the section sits relative to the viewport.
+   ══════════════════════════════════════════════════════════════════ */
 
-/* ── Device-body transcript reveal ─────────────────────────────────── */
-const transcriptObserver = new IntersectionObserver((entries) => {
-  for (const en of entries) if (en.isIntersecting) {
-    const lines = [...en.target.querySelectorAll('.d-line')];
-    lines.forEach((el, i) => setTimeout(() => el.classList.add('in'), i * 480));
-    transcriptObserver.disconnect();
-  }
-}, { threshold: 0.5 });
+// Helper: 0..1 progress of a section's pinned duration.
+// Returns 0 before the section starts pinning, 1 after it finishes.
+function pinProgress(sectionEl) {
+  const r = sectionEl.getBoundingClientRect();
+  const total = sectionEl.offsetHeight - innerHeight;
+  if (total <= 0) return r.top < 0 ? 1 : 0;
+  const passed = Math.max(0, -r.top);
+  return Math.max(0, Math.min(1, passed / total));
+}
 
-/* ── Early access: activate → form → counter, one border pulse ─────── */
+/* ── Section A: pin-and-morph device ─────────────────────────────── */
+const revealPin = document.getElementById('reveal-pin');
+const scenes = [...document.querySelectorAll('#device-body .scene')];
+const sceneDots = [...document.querySelectorAll('.scene-dot')];
+const deviceTitle = document.getElementById('device-title');
+const SCENE_TITLES = ['O-AI — Agent Mode', 'O-AI — Mail', 'O-AI — Code', 'O-AI — Voice'];
+let currentScene = -1;
+function setScene(i) {
+  if (i === currentScene) return;
+  currentScene = i;
+  scenes.forEach((s, idx) => s.classList.toggle('on', idx === i));
+  sceneDots.forEach((d, idx) => d.classList.toggle('on', idx === i));
+  if (deviceTitle && SCENE_TITLES[i]) deviceTitle.textContent = SCENE_TITLES[i];
+}
+setScene(0);
+sceneDots.forEach((d, i) => d.addEventListener('click', () => {
+  // Clicking a dot jumps scroll to that scene's slice of the pinned section
+  const total = revealPin.offsetHeight - innerHeight;
+  const targetProgress = (i + 0.5) / scenes.length;
+  const targetY = revealPin.offsetTop + total * targetProgress;
+  scrollTo({ top: targetY, behavior: 'smooth' });
+}));
+
+function updateReveal() {
+  const p = pinProgress(revealPin);
+  const idx = Math.min(scenes.length - 1, Math.floor(p * scenes.length));
+  setScene(idx);
+}
+
+/* ── Section B: horizontal capabilities gallery ───────────────────── */
+const hCapsSection = document.getElementById('h-caps');
+const hCapsTrack = document.getElementById('h-caps-track');
+const hCapsBar = document.getElementById('h-caps-bar');
+function updateHCaps() {
+  const p = pinProgress(hCapsSection);
+  // 4 pages, need to translate (n-1) full viewport widths total
+  const track = hCapsTrack;
+  const nPages = track.children.length;
+  const maxTranslate = (nPages - 1) * innerWidth;
+  // Ease progress slightly so mid-page moments feel like they linger
+  const eased = 1 - Math.pow(1 - p, 1.2);
+  track.style.transform = `translateX(${-eased * maxTranslate}px)`;
+  hCapsBar.style.width = (p * 100).toFixed(1) + '%';
+}
+
+/* ── Section C: typewriter honest line ──────────────────────────── */
+const honestSection = document.getElementById('honest');
+const typewriterEl = document.getElementById('typewriter');
+// The full sentence. Uses <em> for the emphasized word — we walk char-by-char
+// through the RAW text but rebuild the HTML with the <em> preserved around
+// the substring at the right position, so scrolling literally reveals both
+// content and formatting together.
+const TYPED_FULL_TEXT = 'Built by one person who got tired of\nassistants that only ever talk.';
+const EM_START = TYPED_FULL_TEXT.indexOf('talk');
+const EM_END = EM_START + 4;
+function renderTyped(nChars) {
+  const shown = TYPED_FULL_TEXT.slice(0, nChars);
+  // If we're past the emphasized word's start, wrap the emphasized portion in <em>
+  if (nChars <= EM_START) { typewriterEl.textContent = shown; return; }
+  const before = TYPED_FULL_TEXT.slice(0, EM_START);
+  const emShown = shown.slice(EM_START, EM_END);
+  const after = shown.slice(EM_END);
+  typewriterEl.innerHTML = escapeHtml(before) + '<em>' + escapeHtml(emShown) + '</em>' + escapeHtml(after);
+}
+function escapeHtml(s) { return s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c])); }
+function updateHonest() {
+  const p = pinProgress(honestSection);
+  // Give the sentence a comfortable slice of the section — types out over the middle 60%,
+  // pauses at the ends so the reader gets a beat with the finished sentence before scrolling on.
+  const t = Math.max(0, Math.min(1, (p - 0.2) / 0.6));
+  const chars = Math.round(t * TYPED_FULL_TEXT.length);
+  renderTyped(chars);
+}
+
+/* ── Section D: slow-approach access ────────────────────────────── */
+const accessSection = document.getElementById('access');
+const approachInner = document.getElementById('approach-inner');
+function updateAccess() {
+  const p = pinProgress(accessSection);
+  // Two eased phases:
+  //  0.00 - 0.55: content rises + scales + fades in (the approach)
+  //  0.55 - 1.00: settles fully visible and holds
+  const rise = Math.min(1, p / 0.55);
+  const eased = 1 - Math.pow(1 - rise, 3);
+  const scale = 0.72 + eased * 0.28;
+  const ty = (1 - eased) * 30;
+  approachInner.style.opacity = String(eased);
+  approachInner.style.transform = `scale(${scale}) translateY(${ty}px)`;
+}
+
+/* ── Unified scroll dispatcher ──────────────────────────────────── */
+function updateChapters() {
+  if (!post.classList.contains('on')) return; // don't run while tunnel still active
+  updateReveal();
+  updateHCaps();
+  updateHonest();
+  updateAccess();
+}
+addEventListener('scroll', updateChapters, { passive: true });
+addEventListener('resize', updateChapters);
+// Also kick once on load in case the browser restored a mid-page scroll
+requestAnimationFrame(updateChapters);
+
+/* ══════════════════════════════════════════════════════════════════
+   Early access flow — activate → form → counter → border pulse
+   ══════════════════════════════════════════════════════════════════ */
 (function access() {
   const btn = document.getElementById('activate-btn');
   const form = document.getElementById('access-form');
@@ -238,8 +293,8 @@ const transcriptObserver = new IntersectionObserver((entries) => {
     e.preventDefault();
     const email = form.querySelector('input').value.trim();
     if (!email) return;
-    // STUB — swap for a real backend (e.g. Firebase) before public launch.
-    // Deliberately NOT seeding a fake inflated count — that's a dark pattern.
+    // STUB: local-only storage, no backend wired yet. Deliberately not seeded
+    // with a fake inflated number (fabricated social proof = dark pattern).
     let list = [];
     try { list = JSON.parse(localStorage.getItem('oai_waitlist') || '[]'); } catch (_) {}
     if (!list.includes(email)) list.push(email);
@@ -257,7 +312,7 @@ const transcriptObserver = new IntersectionObserver((entries) => {
     requestAnimationFrame(tick);
   });
 
-  // Small callback: typing "jarvis" replays the border pulse.
+  // Type "jarvis" → replay the border pulse
   let buf = '';
   addEventListener('keydown', (e) => {
     if (e.key.length !== 1) return;

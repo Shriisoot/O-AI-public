@@ -13,7 +13,6 @@
 </head>
 <body>
 
-<!-- Minimal nav — hidden until tunnel finishes, so it doesn't compete with the reveal -->
 <header class="nav" id="nav">
   <div class="nav-inner">
     <div class="nav-logo">
@@ -24,16 +23,10 @@
   </div>
 </header>
 
-<!-- Small "skip" so anyone who doesn't want to scroll through the tunnel can jump past it.
-     Being able to bypass the "cinematic" moment is the difference between crafted and
-     hostile — accessibility and agency, not just for people with reduced-motion prefs. -->
 <button class="skip-tunnel" id="skip-tunnel">Skip intro</button>
 
-<!-- ── The tunnel: fixed WebGL canvas layered under scrollable spacer ── -->
+<!-- ── The tunnel ────────────────────────────────────────────────── -->
 <canvas id="tunnel-canvas"></canvas>
-
-<!-- Text that appears on the tunnel "walls" at specific scroll positions.
-     Each panel is triggered when the tunnel's scroll progress crosses its threshold. -->
 <div class="tunnel-text-layer" id="tunnel-text-layer">
   <div class="t-panel" data-at="0.05" data-side="center">
     <p class="t-eyebrow">Private beta</p>
@@ -49,102 +42,151 @@
     <h2 class="t-hero">This is O-AI.</h2>
   </div>
 </div>
-
-<!-- The tall scrollable spacer that drives the tunnel — its scroll position IS the tunnel's
-     camera path progress. Height = 6 viewports for the tunnel, feels right after testing. -->
 <div class="scroll-spacer" id="scroll-spacer" aria-hidden="true"></div>
 
-<!-- ── After the tunnel: the real app reveal + everything else ─────── -->
+<!-- ── After the tunnel ──────────────────────────────────────────── -->
 <main class="post-tunnel" id="post-tunnel">
 
-  <!-- The payoff: real O-AI app interface reveal -->
-  <section class="chapter chapter-reveal" id="reveal">
-    <p class="reveal-eyebrow reveal">You arrived at the machine.</p>
-    <div class="device-stage" id="device-stage">
+  <!-- SECTION A — Pin-and-morph: the device stays pinned as its inner scene
+       cycles through what O-AI does. Pins for the duration of its scroll track. -->
+  <section class="pin-section" id="reveal-pin">
+    <div class="pin-viewport">
+      <p class="reveal-eyebrow">You arrived at the machine.</p>
       <div class="device-frame" id="device-frame">
         <div class="device-bar">
           <span class="dot r"></span><span class="dot y"></span><span class="dot g"></span>
-          <span class="device-title">O-AI — Agent Mode</span>
+          <span class="device-title" id="device-title">O-AI — Agent Mode</span>
         </div>
         <div class="device-body" id="device-body">
-          <div class="d-line d-user">open the invoice spreadsheet and total column C</div>
-          <div class="d-line d-sys">reading screen — Invoices.xlsx is not yet open</div>
-          <div class="d-line d-sys">opening Invoices.xlsx</div>
-          <div class="d-line d-verify">verifying: file actually opened, not just assumed <span class="check">✓</span></div>
-          <div class="d-line d-sys">reading column C, 214 rows</div>
-          <div class="d-line d-result">total: <strong>$48,213.06</strong> — done in 4.2s</div>
+
+          <div class="scene scene-agent" data-scene="0">
+            <div class="d-line d-user">open the invoice spreadsheet and total column C</div>
+            <div class="d-line d-sys">reading screen — Invoices.xlsx is not yet open</div>
+            <div class="d-line d-sys">opening Invoices.xlsx</div>
+            <div class="d-line d-verify">verifying: file actually opened, not just assumed <span class="check">✓</span></div>
+            <div class="d-line d-sys">reading column C, 214 rows</div>
+            <div class="d-line d-result">total: <strong>$48,213.06</strong> — done in 4.2s</div>
+          </div>
+
+          <div class="scene scene-mail" data-scene="1">
+            <div class="mail-head">
+              <div><span class="mail-lbl">To</span> priya@company.com</div>
+              <div><span class="mail-lbl">Subject</span> Report is ready</div>
+            </div>
+            <div class="mail-body">
+              <p>Hi Priya, just letting you know the Q3 report is finalized and ready for review.</p>
+              <p>Attaching the summary — let me know if you'd like anything changed before I circulate.</p>
+              <p class="mail-signoff">— Sankalp</p>
+            </div>
+            <div class="mail-status">
+              <span class="mail-status-dot"></span> Sent — verified: message appears in "Sent" folder <span class="check">✓</span>
+            </div>
+          </div>
+
+          <div class="scene scene-code" data-scene="2">
+            <div class="code-line"><span class="ln">1</span><span class="tok kw">def</span> <span class="tok fn">extract_totals</span>(path: <span class="tok ty">str</span>) -&gt; <span class="tok ty">dict</span>:</div>
+            <div class="code-line"><span class="ln">2</span>    <span class="tok kw">import</span> pandas <span class="tok kw">as</span> pd</div>
+            <div class="code-line"><span class="ln">3</span>    df = pd.read_excel(path, sheet_name=<span class="tok str">"Invoices"</span>)</div>
+            <div class="code-line"><span class="ln">4</span>    <span class="tok kw">return</span> {</div>
+            <div class="code-line"><span class="ln">5</span>        <span class="tok str">"total"</span>: df[<span class="tok str">"Amount"</span>].sum(),</div>
+            <div class="code-line"><span class="ln">6</span>        <span class="tok str">"rows"</span>: <span class="tok fn">len</span>(df),</div>
+            <div class="code-line"><span class="ln">7</span>    }</div>
+            <div class="d-line d-verify" style="margin-top:14px;">wrote and ran extract_totals.py — <span class="check">✓</span></div>
+          </div>
+
+          <div class="scene scene-voice" data-scene="3">
+            <div class="voice-caption d-line d-user">"O-AI, summarize the meeting notes."</div>
+            <div class="waveform">
+              <span></span><span></span><span></span><span></span><span></span>
+              <span></span><span></span><span></span><span></span><span></span>
+              <span></span><span></span><span></span><span></span><span></span>
+              <span></span><span></span><span></span><span></span><span></span>
+            </div>
+            <div class="voice-caption d-line d-sys">Speaking response — fully offline. No cloud, no latency, no data leaving your PC.</div>
+          </div>
+
         </div>
-        <!-- The agent-border, styled identically to the real app, alive on this mockup -->
         <div class="device-agent-border"></div>
       </div>
-    </div>
-    <p class="reveal-caption reveal">
-      It doesn't say <em>"done."</em><br>It checks &mdash; then says done.
-    </p>
-  </section>
-
-  <!-- Capabilities: asymmetric alternating -->
-  <section class="chapter chapter-caps">
-    <div class="cap-row">
-      <div class="cap-num reveal">01</div>
-      <div class="cap-copy reveal">
-        <h3>Agent Mode</h3>
-        <p>Watches the screen, moves the mouse, types for you &mdash; and verifies every action against what actually happened, not what it assumed happened.</p>
-      </div>
-    </div>
-    <div class="cap-row cap-reverse">
-      <div class="cap-num reveal">02</div>
-      <div class="cap-copy reveal">
-        <h3>A voice that talks back</h3>
-        <p>Fully offline speech, in and out. No cloud round-trip between you finishing a sentence and it answering.</p>
-      </div>
-    </div>
-    <div class="cap-row">
-      <div class="cap-num reveal">03</div>
-      <div class="cap-copy reveal">
-        <h3>Runs on your machine</h3>
-        <p>The model lives on your PC. Nothing leaves it &mdash; not your files, not your screen, not your conversations &mdash; unless you explicitly turn that on.</p>
-      </div>
-    </div>
-    <div class="cap-row cap-reverse">
-      <div class="cap-num reveal">04</div>
-      <div class="cap-copy reveal">
-        <h3>O-AI Studio</h3>
-        <p>Describe the AI you want. O-AI builds it, trains it, and packages it &mdash; you don't need to know what a GPU is.</p>
+      <div class="scene-labels" id="scene-labels">
+        <button class="scene-dot on" data-target="0" aria-label="Agent"></button>
+        <button class="scene-dot" data-target="1" aria-label="Mail"></button>
+        <button class="scene-dot" data-target="2" aria-label="Code"></button>
+        <button class="scene-dot" data-target="3" aria-label="Voice"></button>
       </div>
     </div>
   </section>
 
-  <section class="chapter chapter-honest">
-    <p class="honest-line reveal">Built by one person who got tired of<br>assistants that only ever <em>talk</em>.</p>
+  <!-- SECTION B — Horizontal capabilities gallery. Pins, then the row of 4
+       full-screen capability pages slides in from the right one at a time. -->
+  <section class="pin-section h-caps-section" id="h-caps">
+    <div class="pin-viewport">
+      <div class="h-caps-track" id="h-caps-track">
+        <article class="h-cap">
+          <div class="h-cap-num">01</div>
+          <h3>Agent Mode</h3>
+          <p>Watches the screen, moves the mouse, types for you — and verifies every action against what actually happened, not what it assumed happened.</p>
+        </article>
+        <article class="h-cap">
+          <div class="h-cap-num">02</div>
+          <h3>A voice that talks back</h3>
+          <p>Fully offline speech, in and out. No cloud round-trip between you finishing a sentence and it answering.</p>
+        </article>
+        <article class="h-cap">
+          <div class="h-cap-num">03</div>
+          <h3>Runs on your machine</h3>
+          <p>The model lives on your PC. Nothing leaves it — not your files, not your screen, not your conversations — unless you explicitly turn that on.</p>
+        </article>
+        <article class="h-cap">
+          <div class="h-cap-num">04</div>
+          <h3>O-AI Studio</h3>
+          <p>Describe the AI you want. O-AI builds it, trains it, and packages it — you don't need to know what a GPU is.</p>
+        </article>
+      </div>
+      <div class="h-caps-progress"><span id="h-caps-bar"></span></div>
+    </div>
   </section>
 
-  <section class="chapter chapter-access" id="access">
-    <h2 class="reveal">Ready when you are.</h2>
-    <p class="reveal">Activate to join the list &mdash; we'll let you in as spots open up.</p>
+  <!-- SECTION C — Typewriter reveal: the honest confession types itself out
+       as you scroll. You literally write it. -->
+  <section class="pin-section chapter-honest" id="honest">
+    <div class="pin-viewport typewriter-viewport">
+      <p class="honest-line">
+        <span id="typewriter"></span><span class="caret"></span>
+      </p>
+    </div>
+  </section>
 
-    <div class="activate-wrap reveal">
-      <button class="activate-btn" id="activate-btn">
-        <span class="activate-dot"></span><span>Activate</span>
-      </button>
-      <form class="access-form" id="access-form" hidden>
-        <input type="email" id="access-email" placeholder="you@email.com" required autocomplete="email">
-        <button type="submit" class="join-btn"><span>Join</span></button>
-      </form>
-      <div class="access-success" id="access-success" hidden>
-        <div class="counter" id="access-counter">0</div>
-        <div class="counter-label">on the list &mdash; you're in.</div>
+  <!-- SECTION D — Slow-approach access. Pinned; scroll pushes the button
+       toward you (scale + rise from opacity 0). Deliberate final moment. -->
+  <section class="pin-section chapter-access" id="access">
+    <div class="pin-viewport approach-viewport">
+      <div class="approach-inner" id="approach-inner">
+        <h2>Ready when you are.</h2>
+        <p>Activate to join the list — we'll let you in as spots open up.</p>
+        <div class="activate-wrap">
+          <button class="activate-btn" id="activate-btn">
+            <span class="activate-dot"></span><span>Activate</span>
+          </button>
+          <form class="access-form" id="access-form" hidden>
+            <input type="email" id="access-email" placeholder="you@email.com" required autocomplete="email">
+            <button type="submit" class="join-btn"><span>Join</span></button>
+          </form>
+          <div class="access-success" id="access-success" hidden>
+            <div class="counter" id="access-counter">0</div>
+            <div class="counter-label">on the list — you're in.</div>
+          </div>
+        </div>
       </div>
     </div>
   </section>
 
   <footer class="footer">
     <span class="footer-logo"></span>
-    <p>O-AI &mdash; built by Sankalp Kulkarni.</p>
+    <p>O-AI — built by Sankalp Kulkarni.</p>
   </footer>
 </main>
 
-<!-- Agent-border overlay for the "Activate" flourish -->
 <div id="agent-border-overlay"></div>
 
 <script type="importmap">
