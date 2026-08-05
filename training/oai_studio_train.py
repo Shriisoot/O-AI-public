@@ -698,8 +698,24 @@ def train(data_path, base_id, out_dir, epochs, lr, maxlen, budget, batch=2, gpu_
     import tempfile
     offload_dir = tempfile.mkdtemp(prefix="oai_offload_")
     if n_gpu:
+        # Without an explicit max_memory cap, device_map="auto" fills each GPU to its full
+        # REPORTED capacity with fp16 weights alone (a 14B fp16 base is ~28GB, right at the
+        # edge of 2x14.56GiB) — leaving ZERO headroom for the LoRA-adapter injection that
+        # follows. Hit live: OOMed on a 2MB allocation during adapter injection because the
+        # base load alone had already consumed 14.55 of 14.56 GiB. Cap each GPU a few GiB
+        # below its real free memory so there's genuine room left, and let offload_folder
+        # catch whatever doesn't fit within that budget (as originally intended).
+        try:
+            free_gib = [torch.cuda.mem_get_info(i)[0] / (1024**3) for i in range(n_gpu)]
+            merge_cap = max(3, min(free_gib) - 2.5)
+            merge_max_mem = {i: f"{merge_cap:.1f}GiB" for i in range(n_gpu)}
+            merge_max_mem["cpu"] = "48GiB"
+            log(f"train: merge — capping {n_gpu} GPUs at {merge_cap:.1f} GiB each, spilling the rest to offload_folder")
+        except Exception:
+            merge_max_mem = None
         base = AutoModelForCausalLM.from_pretrained(base_id, torch_dtype=torch.float16,
                                                      device_map="auto", low_cpu_mem_usage=True,
+                                                     max_memory=merge_max_mem,
                                                      offload_folder=offload_dir, offload_state_dict=True,
                                                      trust_remote_code=True)
         # NOTE: the kwarg name matters here. accelerate's own dispatch_model() takes
@@ -990,12 +1006,14 @@ PRESETS = {
     # the general 14B is a better all-round starting point. Coding ability is added back via
     # the Magicoder examples in build_agentic_dataset.py, and multilingual via the indic-hi
     # slice — so nothing is lost on code/lang, and general breadth is gained.
-    # batch=1 (not 2): a 14B model's per-step activations on a T4 with only ~14.5GiB usable
-    # left almost no headroom after the base weights + LoRA + optimizer state — hit live,
-    # OOMed at the exact same point on two separate attempts even after balancing weight
-    # placement evenly across both GPUs. batch=1 roughly halves activation memory; grad_accum
-    # auto-adjusts to 16 (from 16 // batch) so the effective batch size is unchanged.
-    "max":      dict(base="Qwen/Qwen2.5-14B-Instruct",         teacher="Qwen/Qwen2.5-14B-Instruct",  n=3500, epochs=3.0, maxlen=2048, batch=1, gpu_mem_gib=None),
+    # batch=1 alone did NOT fix the OOM (13.94GiB used — barely different from batch=2's
+    # 13.46GiB) — proof the dominant memory cost isn't batch-driven activations at all.
+    # Qwen2.5's vocabulary is ~152K tokens: the raw logits tensor for loss is
+    # batch x seq_len x vocab_size, then gets upcast to fp32 for stable cross-entropy —
+    # at maxlen=2048 that tensor alone is enormous, and it lands entirely on whichever GPU
+    # hosts the model's FINAL layers + lm_head (confirmed: GPU 1, per the earlier offload
+    # error naming exactly those layers). maxlen=1024 roughly halves that dominant cost.
+    "max":      dict(base="Qwen/Qwen2.5-14B-Instruct",         teacher="Qwen/Qwen2.5-14B-Instruct",  n=3500, epochs=3.0, maxlen=1024, batch=1, gpu_mem_gib=None),
     # LONG-SHOT, not "slow but works": bitsandbytes 0.43.3 has no real CPU execution path for
     # 4-bit layers, so forcing offload here can OOM, hard-crash, or silently corrupt the offloaded
     # layers' output. The evaluate() step's pass-rate will expose corruption before you download it.
