@@ -203,201 +203,358 @@ const coreCamera = new THREE.PerspectiveCamera(45, 1, 0.1, 100);
 const coreGroup = new THREE.Group();
 coreScene.add(coreGroup);
 
-// Lighting for a cream marble stone (not obsidian anymore). Marble reads best
-// with a warm key + a green rim — the warm side keeps the stone from turning
-// entirely green (which would read as "green plastic prop"), the green rim
-// carries the section's mood into the highlights.
-// Lighting intensities kept LOW because the marble is pale — point lights at
-// even moderate intensity blow out one facet into pure white. Ambient carries
-// most of the illumination; the point lights are pushed further from the stone
-// so the falloff smooths their contribution into subtle rim highlights rather
-// than hot spots on the facet closest to each light.
-coreScene.add(new THREE.AmbientLight(0x2a2a28, 0.55));
-const rimGreen = new THREE.PointLight(V_LINE, 0.4, 40);
-rimGreen.position.set(8, 5, 8); coreScene.add(rimGreen);
-const rimWarm = new THREE.PointLight(0xffe4b8, 0.28, 40);
-rimWarm.position.set(-7, -3, -5); coreScene.add(rimWarm);
+// DARK cinematic emerald lighting (not the old marble setup): near-black ambient so the
+// stone doesn't wash out to grey, and ONE dim GREEN key that just grazes the facets for a
+// silhouette sheen. NO warm/white light — that was for the pale marble and it whitened the
+// gem's facets into blobs. The gem's colour + glow now come from absorption + the internal
+// heart/veins, not from lights.
+coreScene.add(new THREE.AmbientLight(0x14201a, 0.4));
+const rimGreen = new THREE.PointLight(0x4fd694, 1.6, 40);
+rimGreen.position.set(5, 5, 7); coreScene.add(rimGreen);
+const rimCool = new THREE.PointLight(0x3a6a8c, 0.35, 40);
+rimCool.position.set(-7, -2, -4); coreScene.add(rimCool);
 
 // ══════════════════════════════════════════════════════════════════
-// THE EMERALD — a real translucent glassy gemstone (replaces the marble).
-// Built from the emerald-core-design workflow synthesis: an irregular
-// crystalline hull (ConvexGeometry over seeded points) with a glass
-// transmission material whose GREEN comes from Beer-Lambert volumetric
-// absorption (attenuationColor/Distance), not surface tint — so it reads
-// as a deep gem, not green plastic. Bright opaque details INSIDE the shell
-// (inner crystal + glow core) refract through the glass and bloom.
+// THE RAW EMERALD — a real mined-emerald crystal (emerald-photoreal design).
+// A jittered HEXAGONAL PRISM (real beryl habit) with a DARK, strongly
+// absorptive semi-glass body, GLOWING INTERNAL FRACTURE VEINS (thin bright
+// tubes living inside the shell, blurred by the rough transmission into
+// light-trapped-in-cracks), thin GOLD seam filigree, and an engraved "O-AI".
+// Orbited by liquid-glass ribbons that dissolve + reappear along their length.
 // ══════════════════════════════════════════════════════════════════
 
-// Deterministic RNG so the crystal shape is stable between renders (not jittering).
+// Deterministic RNG so the crystal is stable between renders.
 function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
 
-// Irregular crystalline hull: ~64 seeded points on a sphere, elongated vertically
-// + per-point radial jitter, then hulled by ConvexGeometry. ConvexGeometry gives
-// NON-indexed flat per-face normals for free → crisp hard facets (the raw-crystal
-// look). Do NOT computeVertexNormals — that would smooth it into a potato.
-function makeEmeraldGeo(seed, { ry = 1.6, rxz = 1.05, base = 1.3, N = 64 } = {}) {
+// Raw emerald geometry = jittered hexagonal prism (CylinderGeometry radialSegments:6).
+// Ships real UVs + hard prism facets; per-vertex low-freq noise + a leaning shear + a
+// chipped top give the uneven raw-crystal habit (not a machined gem, not a round blob).
+function makeRawEmeraldGeo(seed, { ry = 1.15, r = 1.05, taperTop = 0.82 } = {}) {
   const rng = mulberry32(seed);
-  const pts = [];
-  for (let i = 0; i < N; i++) {
-    const u = rng(), v = rng();
-    const theta = Math.acos(2 * u - 1), phi = 2 * Math.PI * v;
-    let x = Math.sin(theta) * Math.cos(phi), y = Math.cos(theta), z = Math.sin(theta) * Math.sin(phi);
-    const j = 0.78 + rng() * 0.32;               // radial jitter → irregular facets
-    x *= rxz * j * base; y *= ry * j * base; z *= rxz * j * base;
-    if (rng() > 0.9) y *= 1.2;                    // occasional sharp crystal tip
-    pts.push(new THREE.Vector3(x, y, z));
+  const g = new THREE.CylinderGeometry(r * taperTop, r, ry * 2, 6, 5, false);
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    const n = 0.14 * Math.sin(y * 1.7 + seed) + 0.10 * (rng() - 0.5);   // irregular facets
+    const s = 1 + n, lean = Math.max(0, y) * 0.12;                       // top leans → chipped crystal
+    p.setXYZ(i, x * s + lean, y, z * s);
   }
-  return new ConvexGeometry(pts);
+  for (let i = 0; i < p.count; i++) { if (p.getY(i) > ry * 0.9 && rng() > 0.5) p.setY(i, p.getY(i) - 0.35 * rng()); }
+  g.computeVertexNormals();
+  return g;
 }
 
-// OUTER glassy shell. transparent MUST stay false (transmission handles see-through;
-// transparent:true would double-blend and move it to the sorted queue, breaking the
-// opaque-inner-detail-refracts-through-glass trick and depth occlusion of the arcs).
-const emeraldGeo = makeEmeraldGeo(7);
+// DARK deep-green body: LESS transmission (0.6, stays dark) + SHORT attenuation (0.30,
+// light dies fast → deep bottle-green core) + higher roughness (raw, not polished; also
+// diffuses the internal veins into soft glow). Body emissive ~off — the glow comes from
+// the veins, not the body. transparent:false keeps it opaque-queue so inner detail
+// refracts through + it depth-occludes the ribbons behind it.
+const emeraldGeo = makeRawEmeraldGeo(7);
+// The DEEP green comes from strong volumetric ABSORPTION (short attenuationDistance +
+// saturated green attenuationColor), NOT a dark surface color — that's how a real emerald
+// stays glassy/see-into AND deep green: light saturates as it crosses the thick body, so the
+// core is deep emerald and thin edges are lighter, and the bright internal veins/heart show
+// through tinted green. High transmission + low roughness = you can see INTO it.
 const emeraldMat = new THREE.MeshPhysicalMaterial({
-  color: 0xeafff2, transmission: 1.0, ior: 1.57, thickness: 2.2,
-  attenuationColor: new THREE.Color(0x12a852), attenuationDistance: 0.7,
-  roughness: 0.05, metalness: 0.0, clearcoat: 1.0, clearcoatRoughness: 0.04,
-  reflectivity: 0.5, specularIntensity: 1.0, envMapIntensity: 1.35, dispersion: 0.4,
-  iridescence: 0.12, iridescenceIOR: 1.3,
-  emissive: new THREE.Color(0x0b6b32), emissiveIntensity: 0.32,
-  transparent: false, depthWrite: true, flatShading: false,
+  color: 0xdfffe9, transmission: 0.82, ior: 1.577, thickness: 3.0,
+  attenuationColor: new THREE.Color(0x0f9d4a), attenuationDistance: 0.15,
+  roughness: 0.14, metalness: 0.0, clearcoat: 0.6, clearcoatRoughness: 0.12,
+  reflectivity: 0.5, specularIntensity: 1.0, envMapIntensity: 0.9,  // env is now DARK, so this gives glassy sheen without paling
+  iridescence: 0.10, iridescenceIOR: 1.3,
+  emissive: new THREE.Color(0x073d1d), emissiveIntensity: 0.05,
+  transparent: false, depthWrite: true, flatShading: true,
 });
 const coreMesh = new THREE.Mesh(emeraldGeo, emeraldMat);
 coreGroup.add(coreMesh);
 
-// INNER crystal — OPAQUE (transmission:0). A transmissive mesh nested inside another
-// transmissive mesh is NOT reliably captured in the outer shell's transmission buffer;
-// opaque guarantees it lands there and refracts through the glass as internal planes.
-const innerCrystal = new THREE.Mesh(
-  makeEmeraldGeo(23, { base: 1.3 * 0.6 }),
-  new THREE.MeshPhysicalMaterial({
-    color: 0xdfffe9, roughness: 0.12, metalness: 0.0, clearcoat: 0.6,
-    emissive: new THREE.Color(0x0a5a2a), emissiveIntensity: 0.35,
-  })
+// Bright internal HEART — opaque HDR green core at the centre, so the interior glows and
+// lights the vein region from within (this + the veins are what read as light trapped in the
+// stone). Refracts through the shell + blooms. (Replaces the old dim inner crystal, which
+// was OPAQUE and occluded the veins behind it.)
+const glowHeart = new THREE.Mesh(
+  new THREE.IcosahedronGeometry(0.5, 1),
+  new THREE.MeshBasicMaterial({ color: new THREE.Color(0.18, 2.7, 0.85) })   // bright green heart, glows through the shell
 );
-innerCrystal.rotation.set(0.5, 0.8, 0.2);
-coreGroup.add(innerCrystal);
+coreGroup.add(glowHeart);
 
-// BRIGHT internal highlight — opaque HDR (RGB>1), so it refracts through the shell
-// AND crosses the bloom threshold. Small, so it's a floating highlight not a flood.
-const glowCore = new THREE.Mesh(
-  new THREE.IcosahedronGeometry(0.35, 1),
-  new THREE.MeshBasicMaterial({ color: new THREE.Color(0x5FD69E).multiplyScalar(2.6) })
-);
-coreGroup.add(glowCore);
-
-// Kept from the old ribbon system per the design plan (electricity reuses the
-// HDR linear-color convention); harmless if unused elsewhere.
-function hdrLine(mult = 2.4) { return new THREE.Color(V_LINE).multiplyScalar(mult); }
-
-// ══════════════════════════════════════════════════════════════════
-// GREEN ELECTRICITY — arcs (ONE LineSegments) + spark stream (ONE Points),
-// both children of coreGroup so they follow the gem's left/right slide.
-// Midpoint-displacement fractal bolts, rewritten in place each frame into
-// preallocated typed arrays (zero per-frame allocation). HDR-green colors
-// so they bloom into real glow; depthTest:true so arcs behind the gem are
-// occluded by it.
-// ══════════════════════════════════════════════════════════════════
-const boltGroup = new THREE.Group(); coreGroup.add(boltGroup);
-const N_BOLTS = 8, SEGS = 32, PTS = SEGS + 1, MAX_V = N_BOLTS * SEGS * 2;
-const arcPos = new Float32Array(MAX_V * 3), arcCol = new Float32Array(MAX_V * 3);
-const arcGeo = new THREE.BufferGeometry();
-arcGeo.setAttribute('position', new THREE.BufferAttribute(arcPos, 3));
-arcGeo.setAttribute('color', new THREE.BufferAttribute(arcCol, 3));
-const arcMat = new THREE.LineBasicMaterial({
-  vertexColors: true, transparent: true, blending: THREE.AdditiveBlending,
-  depthWrite: false, depthTest: true, toneMapped: true,
-});
-boltGroup.add(new THREE.LineSegments(arcGeo, arcMat));
-
-const CORE_C = new THREE.Color(0.45, 3.1, 1.15);   // LINEAR HDR (green >> 1 blooms hardest)
-const _m = new THREE.Vector3(), _d = new THREE.Vector3(), _n = new THREE.Vector3();
-function anchor(o) {
-  const u = Math.random() * 6.283, v = Math.acos(2 * Math.random() - 1), r = 1.55 + Math.random() * 0.5;
-  o.set(Math.sin(v) * Math.cos(u) * r, Math.cos(v) * r * 1.35, Math.sin(v) * Math.sin(u) * r);
-}
-const bolts = Array.from({ length: N_BOLTS }, () => ({
-  p: Array.from({ length: PTS }, () => new THREE.Vector3()),
-  a: new THREE.Vector3(), b: new THREE.Vector3(),
-  next: 0, on: true, phase: 0, head: Math.random(), strike: 0,
-}));
-function rebuildBolt(bl) {
-  anchor(bl.a); anchor(bl.b);
-  if (bl.a.distanceToSquared(bl.b) < 1e-4) bl.b.x += 0.5;   // guard coincident anchors (NaN)
-  const p = bl.p, rough = 0.55 * bl.a.distanceTo(bl.b);
-  p[0].copy(bl.a); p[SEGS].copy(bl.b);
-  for (let st = SEGS; st > 1; st >>= 1) {
-    const amp = rough * (st / SEGS);
-    for (let i = 0; i < SEGS; i += st) {
-      const mid = i + (st >> 1);
-      _m.addVectors(p[i], p[i + st]).multiplyScalar(0.5);
-      _n.copy(_m).normalize();
-      _d.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(amp)
-        .addScaledVector(_n, amp * 0.4);        // bias outward → bolt bows OVER the gem
-      p[mid].copy(_m).add(_d);
+// ── GLOWING INTERNAL FRACTURE VEINS — the hero effect ──────────────
+// A web of thin OPAQUE HDR-green tubes living INSIDE the shell. Because the shell is
+// transmissive + rough (0.24), the tubes seen through it are refracted/blurred into soft
+// internal veins (light trapped in cracks), and bloom halos them. Opaque (not transmissive)
+// so they land in the shell's transmission buffer. Veins radiate from a couple of hubs
+// (a real crack web, not spaghetti) and pulse slowly (light up from within).
+function makeVeins(seed, { count = 16 } = {}) {
+  const rng = mulberry32(seed), grp = new THREE.Group();
+  const inside = () => new THREE.Vector3((rng() * 2 - 1) * 0.7, (rng() * 2 - 1) * 1.1, (rng() * 2 - 1) * 0.7);
+  const hubs = [inside(), inside()];
+  for (let i = 0; i < count; i++) {
+    const a = (rng() < 0.6 ? hubs[i % hubs.length].clone() : inside()), b = inside();
+    const SEG = 7, pts = [a.clone()];
+    for (let s = 1; s < SEG; s++) {
+      const t = s / SEG, pt = a.clone().lerp(b, t);
+      const amp = 0.28 * (1 - Math.abs(2 * t - 1));   // taper displacement to the ends
+      pt.x += (rng() - 0.5) * amp; pt.y += (rng() - 0.5) * amp; pt.z += (rng() - 0.5) * amp;
+      pts.push(pt);
     }
+    pts.push(b.clone());
+    const geo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 20, 0.010 + rng() * 0.016, 4, false);
+    const base = new THREE.Color(0.10, 2.6, 0.95);    // LINEAR HDR green → crosses bloom threshold
+    const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: base.clone(), toneMapped: true }));
+    m.userData = { base, phase: rng() * 6.283, sp: 0.7 + rng() * 0.9 };
+    grp.add(m);
+  }
+  // a few bright inclusion node flecks at the hubs
+  for (const h of hubs) {
+    const node = new THREE.Mesh(new THREE.IcosahedronGeometry(0.05, 0),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(0.2, 3.0, 1.1) }));
+    node.position.copy(h); grp.add(node);
+  }
+  return grp;
+}
+const veins = makeVeins(31);
+coreGroup.add(veins);
+function stepVeins(now) {
+  const t = now * 0.001;
+  for (const m of veins.children) {
+    const u = m.userData; if (!u.base) continue;
+    const k = 0.55 + 0.9 * (0.45 + 0.55 * Math.sin(t * u.sp + u.phase));   // slow breathe
+    m.material.color.copy(u.base).multiplyScalar(k);
   }
 }
-bolts.forEach(rebuildBolt);
 
-// Round additive spark sprite (Points render as SQUARES without a texture).
-function makeSparkSprite() {
+// ── GOLD seam filigree ─────────────────────────────────────────────
+// Thin metallic gold on ~1/3 of the real facet seams. NON-emissive — its pop is
+// reflection of the PMREM env, NOT glow (any emissive would bloom into neon and
+// re-create the lightning the user rejected). Sits just proud of the surface.
+(function buildGold() {
+  const edges = new THREE.EdgesGeometry(emeraldGeo, 22);
+  const ep = edges.attributes.position, rng = mulberry32(4);
+  const goldMat = new THREE.MeshStandardMaterial({ color: 0xc4922c, metalness: 1.0, roughness: 0.33, envMapIntensity: 1.7 });
+  const goldGrp = new THREE.Group();
+  for (let i = 0; i < ep.count; i += 2) {
+    if (rng() > 0.34) continue;
+    const a = new THREE.Vector3().fromBufferAttribute(ep, i).multiplyScalar(1.008);
+    const b = new THREE.Vector3().fromBufferAttribute(ep, i + 1).multiplyScalar(1.008);
+    if (a.distanceToSquared(b) < 1e-6) continue;
+    goldGrp.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.LineCurve3(a, b), 1, 0.009 + rng() * 0.006, 4, false), goldMat));
+  }
+  coreGroup.add(goldGrp);
+})();
+
+// ── Engraved "O-AI" on the front facet ─────────────────────────────
+// A bump/alpha plane sharing the stone's material: only the letter strokes show, cut
+// INWARD (negative bumpScale) so it reads as carved, not a floating label. Rotates and
+// lights with the stone; disappears as the facet turns away.
+function makeTextBump(txt) {
+  const c = document.createElement('canvas'); c.width = 1024; c.height = 512;
+  const x = c.getContext('2d');
+  x.fillStyle = '#000'; x.fillRect(0, 0, 1024, 512);
+  x.font = '800 200px "Cabinet Grotesk", Georgia, serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
+  x.fillStyle = '#fff'; x.fillText(txt, 512, 256);
+  const t = new THREE.CanvasTexture(c); t.anisotropy = 4; return t;
+}
+const embBump = makeTextBump('O-AI');
+const emb = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 0.75), new THREE.MeshPhysicalMaterial({
+  color: 0x2c6b45, roughness: 0.24, metalness: 0.0, clearcoat: 1.0, clearcoatRoughness: 0.14,
+  bumpMap: embBump, bumpScale: -0.06, alphaMap: embBump, transparent: true,
+  polygonOffset: true, polygonOffsetFactor: -2,
+}));
+emb.position.set(0, 0.15, 1.02);
+coreGroup.add(emb);
+try { document.fonts.ready.then(() => { emb.material.bumpMap = emb.material.alphaMap = makeTextBump('O-AI'); emb.material.needsUpdate = true; }); } catch (_) {}
+
+// ── Floating emerald shards (ONE InstancedMesh, opaque, 1 draw call) ─
+const SHARD_N = 16;
+const shardGeo = makeRawEmeraldGeo(51, { ry: 0.16, r: 0.16 });
+const shardMat = new THREE.MeshPhysicalMaterial({
+  color: 0x1f7a4a, roughness: 0.15, metalness: 0.0, clearcoat: 0.6,
+  emissive: new THREE.Color(0x0c5a2c), emissiveIntensity: 0.4, envMapIntensity: 1.2, flatShading: true,
+});
+const shards = new THREE.InstancedMesh(shardGeo, shardMat, SHARD_N);
+shards.frustumCulled = false;
+const _shardData = [];
+{
+  const rng = mulberry32(88), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _s = new THREE.Vector3(), _p = new THREE.Vector3(), _mtx = new THREE.Matrix4();
+  for (let i = 0; i < SHARD_N; i++) {
+    const dir = new THREE.Vector3(rng() * 2 - 1, (rng() * 2 - 1) + 0.4, rng() * 2 - 1).normalize();
+    const rad = 2.4 + rng() * 1.5;
+    _p.copy(dir).multiplyScalar(rad);
+    const sc = 0.5 + rng() * 0.9;
+    _shardData.push({ base: _p.clone(), rad, ang: Math.atan2(_p.z, _p.x), y: _p.y, bob: rng() * 6.28,
+      spin: new THREE.Vector3(rng() - 0.5, rng() - 0.5, rng() - 0.5).multiplyScalar(0.01),
+      rot: new THREE.Euler(rng() * 6.28, rng() * 6.28, rng() * 6.28), sc });
+    _e.copy(_shardData[i].rot); _q.setFromEuler(_e); _s.setScalar(sc);
+    _mtx.compose(_p, _q, _s); shards.setMatrixAt(i, _mtx);
+  }
+}
+coreGroup.add(shards);
+const _shardQ = new THREE.Quaternion(), _shardE = new THREE.Euler(), _shardS = new THREE.Vector3(), _shardP = new THREE.Vector3(), _shardM = new THREE.Matrix4();
+function stepShards(now) {
+  for (let i = 0; i < SHARD_N; i++) {
+    const d = _shardData[i];
+    d.ang += 0.0013;
+    _shardP.set(Math.cos(d.ang) * d.rad, d.y + Math.sin(now * 0.0004 + d.bob) * 0.18, Math.sin(d.ang) * d.rad);
+    d.rot.x += d.spin.x; d.rot.y += d.spin.y; d.rot.z += d.spin.z;
+    _shardE.copy(d.rot); _shardQ.setFromEuler(_shardE); _shardS.setScalar(d.sc);
+    _shardM.compose(_shardP, _shardQ, _shardS); shards.setMatrixAt(i, _shardM);
+  }
+  shards.instanceMatrix.needsUpdate = true;
+}
+
+// ══════════════════════════════════════════════════════════════════
+// LIQUID-GLASS RIBBONS — smooth translucent bands orbiting the gem, with a
+// travelling DISSOLVE so parts fade out then reappear (the "disappear a little,
+// comes back"). Fresnel glass shader (faint body, lit rims) at MEDIUM volume.
+// Outputs LINEAR color — OutputPass tone-maps at the end, so NO in-shader
+// tonemapping (that would double-tonemap). Not transmissive → no extra
+// transmission passes.
+// ══════════════════════════════════════════════════════════════════
+const ribbonGroup = new THREE.Group(); coreGroup.add(ribbonGroup);
+function ribbonCurve(rx, rz, tilt, yaw, warp, ph) {
+  const p = [], M = 7;
+  for (let k = 0; k < M; k++) {
+    const a = ph + k / M * 6.2832;
+    const v = new THREE.Vector3(Math.cos(a) * rx, Math.sin(a * 2 + ph) * warp, Math.sin(a) * rz);
+    v.applyEuler(new THREE.Euler(tilt, yaw, 0));
+    p.push(v);
+  }
+  return new THREE.CatmullRomCurve3(p, true, 'catmullrom', 0.5);
+}
+const RIBBON_VS = `attribute float aU; varying float vU, vFres;
+void main(){ vU = aU;
+  vec4 wp = modelMatrix * vec4(position,1.0);
+  vec3 wn = normalize(mat3(modelMatrix) * normal);
+  vec3 V = normalize(cameraPosition - wp.xyz);
+  vFres = pow(1.0 - abs(dot(wn, V)), 3.0);
+  gl_Position = projectionMatrix * viewMatrix * wp; }`;
+const RIBBON_FS = `uniform float uTime,uSpeed,uWaves,uCut,uSoft,uIntensity; uniform vec3 uTint,uEdge;
+varying float vU,vFres;
+void main(){
+  float m = 0.5 + 0.5*sin(vU*6.2831853*uWaves - uTime*uSpeed);
+  m *= 0.85 + 0.15*sin(vU*12.566 + uTime*0.7);
+  float vis = smoothstep(uCut-uSoft, uCut+uSoft, m);
+  float edge = smoothstep(uCut-uSoft-0.12, uCut-uSoft, m) * (1.0 - smoothstep(uCut-uSoft, uCut, m));
+  vec3 col = uTint*(0.35+0.9*vFres) + uEdge*vFres*0.6 + uEdge*edge*1.6;
+  float a = (0.10 + 0.55*vFres) * vis * uIntensity;
+  if (a < 0.002) discard;
+  gl_FragColor = vec4(col, a); }`;
+function buildRibbon(curve, speed) {
+  const SAMP = 220, HW = 0.13;
+  const pts = curve.getSpacedPoints(SAMP), fr = curve.computeFrenetFrames(SAMP, true);
+  const pos = [], nor = [], aU = [], idx = [];
+  for (let i = 0; i <= SAMP; i++) {
+    const c = pts[i], b = fr.binormals[i % SAMP], n = fr.normals[i % SAMP], u = i / SAMP;
+    pos.push(c.x - b.x * HW, c.y - b.y * HW, c.z - b.z * HW, c.x + b.x * HW, c.y + b.y * HW, c.z + b.z * HW);
+    nor.push(n.x, n.y, n.z, n.x, n.y, n.z); aU.push(u, u);
+  }
+  for (let i = 0; i < SAMP; i++) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('aU', new THREE.Float32BufferAttribute(aU, 1));
+  g.setIndex(idx);
+  const uniforms = {
+    uTime: { value: 0 }, uSpeed: { value: speed }, uWaves: { value: 2.0 }, uCut: { value: 0.55 },
+    uSoft: { value: 0.14 }, uIntensity: { value: 0.6 },
+    uTint: { value: new THREE.Color(0.10, 0.42, 0.24) }, uEdge: { value: new THREE.Color(0.35, 1.05, 0.60) },
+  };
+  const mat = new THREE.ShaderMaterial({
+    uniforms, vertexShader: RIBBON_VS, fragmentShader: RIBBON_FS,
+    transparent: true, depthWrite: false, depthTest: true, side: THREE.DoubleSide, blending: THREE.NormalBlending,
+  });
+  const mesh = new THREE.Mesh(g, mat); mesh.frustumCulled = false;
+  ribbonGroup.add(mesh);
+  return uniforms;
+}
+const ribbonU = [
+  buildRibbon(ribbonCurve(2.7, 3.3, 0.55, 0.2, 0.35, 0.0), 1.4),
+  buildRibbon(ribbonCurve(3.2, 2.6, -0.70, 1.1, 0.50, 1.7), -1.1),
+  buildRibbon(ribbonCurve(2.9, 2.9, 0.25, -0.9, 0.30, 3.4), 1.7),
+];
+
+// ── Floating water droplets (Points, additive, sub-threshold so no bloom) ─
+function makeDropSprite() {
   const c = document.createElement('canvas'); c.width = c.height = 64;
   const x = c.getContext('2d'), g = x.createRadialGradient(32, 32, 0, 32, 32, 32);
-  g.addColorStop(0, 'rgba(180,255,210,1)');
-  g.addColorStop(0.4, 'rgba(90,240,150,0.7)');
-  g.addColorStop(1, 'rgba(40,180,90,0)');
+  g.addColorStop(0, 'rgba(220,240,255,1)'); g.addColorStop(0.45, 'rgba(150,200,230,0.55)'); g.addColorStop(1, 'rgba(120,180,210,0)');
   x.fillStyle = g; x.fillRect(0, 0, 64, 64);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
-const NS = 420, sPos = new Float32Array(NS * 3), sparks = [];
-for (let i = 0; i < NS; i++) sparks.push({ b: i % N_BOLTS, t: Math.random(), s: 0.6 + Math.random() * 0.8 });
-const sGeo = new THREE.BufferGeometry(); sGeo.setAttribute('position', new THREE.BufferAttribute(sPos, 3));
-const sMat = new THREE.PointsMaterial({
-  size: 0.14, map: makeSparkSprite(), color: new THREE.Color(0.4, 2.6, 1.0),
-  transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: true, sizeAttenuation: true,
-});
-boltGroup.add(new THREE.Points(sGeo, sMat));
+const DROP_N = 42, dPos = new Float32Array(DROP_N * 3), drops = [];
+{
+  const rng = mulberry32(303);
+  for (let i = 0; i < DROP_N; i++) {
+    const x = (rng() * 2 - 1) * 4.2, y = (rng() * 2 - 1) * 3.0, z = (rng() * 2 - 1) * 3.0;
+    dPos[i * 3] = x; dPos[i * 3 + 1] = y; dPos[i * 3 + 2] = z;
+    drops.push({ x, y, z, vy: 0.15 + rng() * 0.25, sway: rng() * 6.28 });
+  }
+}
+const dGeo = new THREE.BufferGeometry(); dGeo.setAttribute('position', new THREE.BufferAttribute(dPos, 3));
+const dMat = new THREE.PointsMaterial({ size: 0.06, map: makeDropSprite(), color: new THREE.Color(0.5, 0.6, 0.7),
+  transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: true, sizeAttenuation: true });
+const dropletsMesh = new THREE.Points(dGeo, dMat); dropletsMesh.frustumCulled = false;
+coreGroup.add(dropletsMesh);
+function stepDroplets(now) {
+  for (let i = 0; i < DROP_N; i++) {
+    const d = drops[i];
+    d.y += d.vy * 0.008; if (d.y > 3.2) d.y = -3.2;
+    dPos[i * 3] = d.x + Math.sin(now * 0.0003 + d.sway) * 0.25;
+    dPos[i * 3 + 1] = d.y;
+    dPos[i * 3 + 2] = d.z;
+  }
+  dGeo.attributes.position.needsUpdate = true;
+}
 
-// Called at end of stepCore(): electricity charges up with scroll intensity.
-function stepElectric(now, intensity) {
-  let v = 0;
-  for (const bl of bolts) {
-    if (now > bl.phase) { bl.on = !bl.on; bl.phase = now + (bl.on ? 200 + Math.random() * 300 : 100 + Math.random() * 300); }
-    if (now > bl.next) { rebuildBolt(bl); bl.next = now + 50 + Math.random() * 80; }   // staggered flicker
-    if (Math.random() < 0.006) bl.strike = now + 90;                                    // intermittent bright strike
-    const amp = (now < bl.strike ? 2.8 : 0.6 + Math.random() * 0.7) * (bl.on ? 1 : 0) * (0.5 + 0.5 * intensity);
-    bl.head = (bl.head + 0.02) % 1;
-    for (let s = 0; s < SEGS; s++) {
-      const tt = (s + 0.5) / SEGS;
-      const k = amp * (0.35 + 0.65 * Math.exp(-((tt - bl.head) ** 2) / 0.01));           // traveling ionization head
-      const pA = bl.p[s], pB = bl.p[s + 1];
-      arcPos[v * 3] = pA.x; arcPos[v * 3 + 1] = pA.y; arcPos[v * 3 + 2] = pA.z;
-      arcCol[v * 3] = CORE_C.r * k; arcCol[v * 3 + 1] = CORE_C.g * k; arcCol[v * 3 + 2] = CORE_C.b * k; v++;
-      arcPos[v * 3] = pB.x; arcPos[v * 3 + 1] = pB.y; arcPos[v * 3 + 2] = pB.z;
-      arcCol[v * 3] = CORE_C.r * k; arcCol[v * 3 + 1] = CORE_C.g * k; arcCol[v * 3 + 2] = CORE_C.b * k; v++;
-    }
-  }
-  arcGeo.attributes.position.needsUpdate = arcGeo.attributes.color.needsUpdate = true;
-  for (let i = 0; i < NS; i++) {
-    const sp = sparks[i];
-    sp.t += sp.s * 0.016;
-    if (sp.t > 1) { sp.t = 0; sp.b = (sp.b + 1) % N_BOLTS; }
-    const P = bolts[sp.b].p[Math.min(sp.t * SEGS | 0, SEGS)];
-    sPos[i * 3] = P.x; sPos[i * 3 + 1] = P.y; sPos[i * 3 + 2] = P.z;
-  }
-  sGeo.attributes.position.needsUpdate = true;
+// ── Faint wet-floor pool (additive gradient disc — NOT a Reflector) ─
+function makeFloorTex() {
+  const c = document.createElement('canvas'); c.width = c.height = 256;
+  const x = c.getContext('2d'), g = x.createRadialGradient(128, 128, 0, 128, 128, 128);
+  g.addColorStop(0, 'rgba(60,200,120,0.5)'); g.addColorStop(0.5, 'rgba(30,120,70,0.18)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+  x.fillStyle = g; x.fillRect(0, 0, 256, 256);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(12, 12),
+  new THREE.MeshBasicMaterial({ map: makeFloorTex(), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.5 }));
+floor.rotation.x = -Math.PI / 2; floor.position.y = -2.7;
+coreScene.add(floor);
+
+// One combined per-frame FX step, called from stepCore(). intensity 0..1 = scroll charge.
+function stepCoreFX(now, intensity) {
+  stepVeins(now);
+  stepShards(now);
+  stepDroplets(now);
+  const t = now * 0.001, inten = 0.55 + 0.45 * intensity;
+  for (const u of ribbonU) { u.uTime.value = t; u.uIntensity.value = inten; }
 }
 
 // PMREM environment for the reflections. Deferred to first render because it
 // needs the renderer to exist first. Uses RoomEnvironment (built-in) rather
 // than an external HDRI so there's no extra network fetch.
 let coreEnvInstalled = false;
+// Custom DARK environment (not RoomEnvironment). RoomEnvironment is a brightly-lit studio
+// whose light panels washed the emerald pale and reflected as a hard white blob. This builds
+// a near-black equirectangular gradient with only a dim cool-green glow near the top — so the
+// gem's reflections/IBL are dark and green-tinted, letting the absorptive body read deep and
+// the internal heart/veins provide the glow. Still gives a subtle glassy sheen, no white wash.
+function makeDarkEnvTexture() {
+  const c = document.createElement('canvas'); c.width = 512; c.height = 256;
+  const x = c.getContext('2d');
+  const g = x.createLinearGradient(0, 0, 0, 256);
+  g.addColorStop(0.0, '#1c4630');   // green-grey "sky" — enough to define facets
+  g.addColorStop(0.4, '#0c2116');
+  g.addColorStop(1.0, '#06100b');   // dark "floor"
+  x.fillStyle = g; x.fillRect(0, 0, 512, 256);
+  // brighter overhead key so the crystal facets clearly catch a green highlight (still not white)
+  const k = x.createRadialGradient(256, 30, 0, 256, 30, 190);
+  k.addColorStop(0, 'rgba(150,235,185,0.85)'); k.addColorStop(1, 'rgba(150,235,185,0)');
+  x.fillStyle = k; x.fillRect(0, 0, 512, 256);
+  const t = new THREE.CanvasTexture(c); t.mapping = THREE.EquirectangularReflectionMapping;
+  t.colorSpace = THREE.SRGBColorSpace; return t;
+}
 function installCoreEnv() {
   if (coreEnvInstalled || !renderer) return;
   const pmrem = new THREE.PMREMGenerator(renderer);
-  coreScene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  coreScene.environment = pmrem.fromEquirectangular(makeDarkEnvTexture()).texture;
   coreEnvInstalled = true;
 }
 
@@ -463,8 +620,7 @@ function stepCore() {
   coreGroup.position.x = slide * worldHalfW * 0.42;
   coreGroup.position.y = Math.sin(performance.now() * 0.00025) * 0.05;   // breathe
   coreGroup.rotation.y += 0.0022;                                        // spin
-  innerCrystal.rotation.y -= 0.0016;                                     // internal-facet parallax
-  glowCore.rotation.y += 0.004;
+  glowHeart.rotation.y -= 0.0016;                                        // internal parallax shimmer
 
   // Project the gem centre + its left/right silhouette edges to screen px, so the
   // CSS mask edge tracks the gem's REAL projected outline (wobbles as it breathes).
@@ -502,7 +658,7 @@ function stepCore() {
   corePanels[0].style.maskImage = corePanels[0].style.webkitMaskImage = 'none';
   corePanels[4].style.maskImage = corePanels[4].style.webkitMaskImage = 'none';
 
-  stepElectric(performance.now(), p);   // electricity intensifies with scroll, follows the slide
+  stepCoreFX(performance.now(), p);   // veins pulse, ribbons dissolve, shards/droplets drift (all follow the slide)
 }
 
 /* ══════════════════════════════════════════════════════════════════
