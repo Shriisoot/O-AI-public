@@ -44,7 +44,43 @@
 </div>
 <div class="scroll-spacer" id="scroll-spacer" aria-hidden="true"></div>
 
-<!-- ── After the tunnel ──────────────────────────────────────────── -->
+<!-- ── The Core: orbit-navigated 3D symbol ─────────────────────────
+     Scroll here doesn't move the page vertically — it orbits the camera
+     around a faceted amber core (the logo evolved into a real object,
+     styled after the real app's JARVIS arc-reactor HUD). Each orbit
+     waypoint reveals a capability panel tied to that facet.
+     Renders into the SAME canvas the tunnel used, so we only ever have
+     one WebGL context alive (cheaper, cleaner). -->
+<section class="core-section" id="core">
+  <div class="core-text-layer">
+    <div class="c-panel" data-at="0.0">
+      <p class="c-eyebrow">You arrived.</p>
+      <h2 class="c-title">Meet the core.</h2>
+      <p class="c-sub">Scroll to orbit.</p>
+    </div>
+    <div class="c-panel c-facet" data-at="0.25" data-side="right">
+      <p class="c-facet-label">Facet I</p>
+      <h3>It watches.</h3>
+      <p>Live screen awareness. It sees what you see, then acts on the real thing — not on assumptions.</p>
+    </div>
+    <div class="c-panel c-facet" data-at="0.5" data-side="left">
+      <p class="c-facet-label">Facet II</p>
+      <h3>It talks.</h3>
+      <p>Fully offline voice, both ways. Speak; it answers in a real voice, on your machine.</p>
+    </div>
+    <div class="c-panel c-facet" data-at="0.75" data-side="right">
+      <p class="c-facet-label">Facet III</p>
+      <h3>It verifies.</h3>
+      <p>Every action confirmed against the real resulting state. It doesn't tell you "done" until it's true.</p>
+    </div>
+    <div class="c-panel" data-at="0.95">
+      <p class="c-eyebrow">Open</p>
+      <h2 class="c-title">Step inside.</h2>
+    </div>
+  </div>
+</section>
+
+<!-- ── After the tunnel + core ─────────────────────────────────── -->
 <main class="post-tunnel" id="post-tunnel">
 
   <!-- SECTION A — Pin-and-morph: the device stays pinned as its inner scene

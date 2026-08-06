@@ -97,15 +97,61 @@ body{background:var(--ink);color:var(--parchment);font-family:var(--font-body);o
 
 .scroll-spacer{width:1px;height:600vh;}
 
+/* ══════════════════════════════════════════════════════════════════
+   THE CORE — orbit navigation section. Scroll here doesn't move the
+   page vertically; it drives an orbit angle around a 3D core rendered
+   into the SAME canvas as the tunnel. Section is tall (400vh) and
+   pinned so its full scroll range becomes camera orbit angle.
+   ══════════════════════════════════════════════════════════════════ */
+.core-section{
+  position:relative;width:100%;height:400vh;
+  /* z-index 10: sits below post-tunnel content but above the fixed tunnel canvas,
+     so its text panels win over the corridor behind them */
+  z-index:10;
+}
+.core-text-layer{
+  position:sticky;top:0;left:0;width:100%;height:100vh;
+  pointer-events:none;
+  display:flex;align-items:center;
+  transition:opacity .8s var(--ease);
+}
+.core-text-layer.gone{opacity:0;}
+.c-panel{
+  position:absolute;top:50%;transform:translateY(-50%);
+  opacity:0;transition:opacity .8s var(--ease);
+  max-width:min(440px,90vw);
+  padding:0 clamp(24px,5vw,64px);
+  will-change:opacity;
+}
+.c-panel[data-side="left"]{left:0;text-align:left;}
+.c-panel[data-side="right"]{right:0;text-align:right;left:auto;}
+.c-panel:not([data-side]){left:50%;transform:translate(-50%,-50%);text-align:center;}
+.c-panel.in{opacity:1;}
+.c-eyebrow{
+  font-family:var(--font-mono);font-size:11.5px;letter-spacing:.14em;text-transform:uppercase;
+  color:var(--bronze-light);margin-bottom:18px;
+}
+.c-title{
+  font-family:var(--font-display);font-weight:800;font-size:clamp(38px,6vw,64px);
+  line-height:1.05;letter-spacing:-.02em;color:var(--parchment);
+}
+.c-facet .c-facet-label{
+  font-family:var(--font-mono);font-size:10.5px;letter-spacing:.16em;text-transform:uppercase;
+  color:var(--umber);margin-bottom:14px;
+}
+.c-facet h3{
+  font-family:var(--font-display);font-weight:700;font-size:clamp(26px,3.6vw,38px);
+  line-height:1.15;color:var(--parchment);letter-spacing:-.015em;margin-bottom:16px;
+}
+.c-facet p:not(.c-facet-label){
+  color:var(--text2);font-size:15px;line-height:1.65;
+}
+
 /* post-tunnel content starts life offscreen (below the tall scroll-spacer that drives the
    tunnel) and z-index:20 keeps it above the fixed tunnel canvas as we scroll past. Once the
    tunnel is skipped and its spacer collapses, .post-tunnel takes over ordinary flow. */
 .post-tunnel{position:relative;z-index:20;background:var(--ink);opacity:0;transition:opacity 1s var(--ease);}
 .post-tunnel.on{opacity:1;}
-/* Guard against the sticky pin from the first post-tunnel section (`#reveal-pin`) trying
-   to "stick" to the very top of the viewport when the tunnel is still visible above it —
-   the sticky origin is the section's own container, so this is mostly correct already, but
-   we scope pins to only activate after the handoff. */
 .post-tunnel:not(.on) .pin-viewport{position:relative;}
 
 /* ══════════════════════════════════════════════════════════════════
