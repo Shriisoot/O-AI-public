@@ -27,6 +27,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { ConvexGeometry } from 'three/addons/geometries/ConvexGeometry.js';
 
 const isReducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const skipBtn = document.getElementById('skip-tunnel');
@@ -54,6 +55,10 @@ function ensureRenderer() {
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.0;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
+  // Half-res transmission buffer — the emerald re-renders the scene into a
+  // transmission target every frame; this is the single biggest perf lever and
+  // keeps the gem+electricity+bloom at ~60fps with no visible loss on an organic gem.
+  if ('transmissionResolutionScale' in renderer) renderer.transmissionResolutionScale = 0.5;
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   renderer.setSize(innerWidth, innerHeight);
   addEventListener('resize', () => renderer.setSize(innerWidth, innerHeight));
@@ -213,203 +218,177 @@ rimGreen.position.set(8, 5, 8); coreScene.add(rimGreen);
 const rimWarm = new THREE.PointLight(0xffe4b8, 0.28, 40);
 rimWarm.position.set(-7, -3, -5); coreScene.add(rimWarm);
 
-// ── Procedural marble texture ────────────────────────────────────
-// Generates a canvas image of cream marble with dark-green veining, then uses
-// it as the diffuse map on the stone. Doing this procedurally (rather than
-// shipping a texture asset) means no extra network fetch AND every visitor
-// gets a slightly different seed of marble — but the seed is deterministic
-// per session so it doesn't jitter between renders.
-function makeMarbleTexture(size = 1024) {
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = size;
-  const ctx = canvas.getContext('2d');
+// ══════════════════════════════════════════════════════════════════
+// THE EMERALD — a real translucent glassy gemstone (replaces the marble).
+// Built from the emerald-core-design workflow synthesis: an irregular
+// crystalline hull (ConvexGeometry over seeded points) with a glass
+// transmission material whose GREEN comes from Beer-Lambert volumetric
+// absorption (attenuationColor/Distance), not surface tint — so it reads
+// as a deep gem, not green plastic. Bright opaque details INSIDE the shell
+// (inner crystal + glow core) refract through the glass and bloom.
+// ══════════════════════════════════════════════════════════════════
 
-  // Base warm cream. Deliberately DARKER than natural cream marble (#d6cebe would
-  // be closer to real polished marble) because at high-intensity lighting the
-  // stone was blowing out completely; this base gives the point/rim lights room
-  // to add highlight without exceeding the bloom threshold and losing the veining.
-  ctx.fillStyle = '#a89f8f';
-  ctx.fillRect(0, 0, size, size);
+// Deterministic RNG so the crystal shape is stable between renders (not jittering).
+function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
 
-  // Cloudy base variation — soft radial gradients of slightly warmer/cooler cream
-  const clouds = [['#c9c0af', 0.28], ['#e0d8c7', 0.22], ['#b8b0a0', 0.18]];
-  for (let i = 0; i < 40; i++) {
-    const [col, alpha] = clouds[i % clouds.length];
-    const x = Math.random() * size, y = Math.random() * size;
-    const r = 100 + Math.random() * 300;
-    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
-    const [rr, gg, bb] = [parseInt(col.slice(1,3),16), parseInt(col.slice(3,5),16), parseInt(col.slice(5,7),16)];
-    g.addColorStop(0, `rgba(${rr},${gg},${bb},${alpha})`);
-    g.addColorStop(1, `rgba(${rr},${gg},${bb},0)`);
-    ctx.fillStyle = g;
-    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+// Irregular crystalline hull: ~64 seeded points on a sphere, elongated vertically
+// + per-point radial jitter, then hulled by ConvexGeometry. ConvexGeometry gives
+// NON-indexed flat per-face normals for free → crisp hard facets (the raw-crystal
+// look). Do NOT computeVertexNormals — that would smooth it into a potato.
+function makeEmeraldGeo(seed, { ry = 1.6, rxz = 1.05, base = 1.3, N = 64 } = {}) {
+  const rng = mulberry32(seed);
+  const pts = [];
+  for (let i = 0; i < N; i++) {
+    const u = rng(), v = rng();
+    const theta = Math.acos(2 * u - 1), phi = 2 * Math.PI * v;
+    let x = Math.sin(theta) * Math.cos(phi), y = Math.cos(theta), z = Math.sin(theta) * Math.sin(phi);
+    const j = 0.78 + rng() * 0.32;               // radial jitter → irregular facets
+    x *= rxz * j * base; y *= ry * j * base; z *= rxz * j * base;
+    if (rng() > 0.9) y *= 1.2;                    // occasional sharp crystal tip
+    pts.push(new THREE.Vector3(x, y, z));
   }
-
-  // Green veins — drawn as flowing quadratic curves with varying alpha and
-  // width. Real marble veins branch and taper, so we occasionally split a
-  // vein midway through into a fainter secondary vein.
-  function drawVein(x0, y0, primaryWidth, primaryAlpha) {
-    ctx.strokeStyle = '#1E3B2A';
-    ctx.lineCap = 'round';
-    ctx.lineWidth = primaryWidth;
-    ctx.globalAlpha = primaryAlpha;
-    ctx.beginPath();
-    let x = x0, y = y0;
-    ctx.moveTo(x, y);
-    let branchX = null, branchY = null;
-    const steps = 24 + Math.floor(Math.random() * 12);
-    for (let i = 0; i < steps; i++) {
-      const nx = x + (Math.random() - 0.5) * 220;
-      const ny = y + (Math.random() - 0.5) * 220;
-      const cx = (x + nx) / 2 + (Math.random() - 0.5) * 80;
-      const cy = (y + ny) / 2 + (Math.random() - 0.5) * 80;
-      ctx.quadraticCurveTo(cx, cy, nx, ny);
-      if (i === Math.floor(steps / 2)) { branchX = nx; branchY = ny; }
-      x = nx; y = ny;
-    }
-    ctx.stroke();
-    if (branchX !== null && Math.random() > 0.4) {
-      drawVein(branchX, branchY, primaryWidth * 0.5, primaryAlpha * 0.6);
-    }
-  }
-  // Bolder + more numerous veins than the first pass — the reference marble
-  // has a strong dark-vein signature that reads at any camera angle, so we
-  // want thicker primary veins with higher opacity (was too subtle before).
-  for (let i = 0; i < 10; i++) drawVein(Math.random() * size, Math.random() * size, 3 + Math.random() * 4, 0.75 + Math.random() * 0.2);
-  for (let i = 0; i < 18; i++) { ctx.globalAlpha = 1; drawVein(Math.random() * size, Math.random() * size, 1.2, 0.4 + Math.random() * 0.2); }
-  ctx.globalAlpha = 1;
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 8;
-  return tex;
+  return new ConvexGeometry(pts);
 }
 
-// The stone itself: cream marble dodecahedron. Reduced envMapIntensity vs the
-// obsidian version — polished marble reflects less than obsidian and the
-// prominent veining is a stronger visual signature than reflections would be.
-const marbleTex = makeMarbleTexture();
-const coreGeo = new THREE.DodecahedronGeometry(1.4, 0);
-const coreMat = new THREE.MeshPhysicalMaterial({
-  map: marbleTex,
-  color: 0xffffff,
-  metalness: 0.05,
-  roughness: 0.42,
-  clearcoat: 0.7,
-  clearcoatRoughness: 0.18,
-  envMapIntensity: 0.55,
-  flatShading: true,           // preserves crisp faceted planes — matches the reference
+// OUTER glassy shell. transparent MUST stay false (transmission handles see-through;
+// transparent:true would double-blend and move it to the sorted queue, breaking the
+// opaque-inner-detail-refracts-through-glass trick and depth occlusion of the arcs).
+const emeraldGeo = makeEmeraldGeo(7);
+const emeraldMat = new THREE.MeshPhysicalMaterial({
+  color: 0xeafff2, transmission: 1.0, ior: 1.57, thickness: 2.2,
+  attenuationColor: new THREE.Color(0x12a852), attenuationDistance: 0.7,
+  roughness: 0.05, metalness: 0.0, clearcoat: 1.0, clearcoatRoughness: 0.04,
+  reflectivity: 0.5, specularIntensity: 1.0, envMapIntensity: 1.35, dispersion: 0.4,
+  iridescence: 0.12, iridescenceIOR: 1.3,
+  emissive: new THREE.Color(0x0b6b32), emissiveIntensity: 0.32,
+  transparent: false, depthWrite: true, flatShading: false,
 });
-const coreMesh = new THREE.Mesh(coreGeo, coreMat);
+const coreMesh = new THREE.Mesh(emeraldGeo, emeraldMat);
 coreGroup.add(coreMesh);
 
-// "O-AI" engraved on the front face. Rendered as a canvas texture with a real
-// brand-font glyph, applied to a plane just outside the front facet of the
-// stone; because the plane is a CHILD of the stone group, it rotates with the
-// stone — so the engraving stays on the same face as the stone spins, and
-// becomes hidden on the far side (occluded by the stone) when it rotates past.
-// That's the real "engraved into stone" effect: only visible when that face
-// is toward the camera.
-function makeOAITextTexture(size = 512) {
-  const c = document.createElement('canvas');
-  c.width = size; c.height = size / 2;
-  const ctx = c.getContext('2d');
-  ctx.clearRect(0, 0, c.width, c.height);
-  // Slightly darker than the vein color, with a hint of shadow — reads as recessed
-  const grad = ctx.createLinearGradient(0, 0, 0, c.height);
-  grad.addColorStop(0, '#0f1f16');
-  grad.addColorStop(1, '#1a3b28');
-  ctx.fillStyle = grad;
-  ctx.font = `800 ${Math.floor(size * 0.24)}px "Cabinet Grotesk", -apple-system, sans-serif`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('O-AI', c.width / 2, c.height / 2);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
-  return tex;
-}
-const textMat = new THREE.MeshBasicMaterial({
-  map: makeOAITextTexture(),
-  transparent: true, depthWrite: false, opacity: 0.85,
+// INNER crystal — OPAQUE (transmission:0). A transmissive mesh nested inside another
+// transmissive mesh is NOT reliably captured in the outer shell's transmission buffer;
+// opaque guarantees it lands there and refracts through the glass as internal planes.
+const innerCrystal = new THREE.Mesh(
+  makeEmeraldGeo(23, { base: 1.3 * 0.6 }),
+  new THREE.MeshPhysicalMaterial({
+    color: 0xdfffe9, roughness: 0.12, metalness: 0.0, clearcoat: 0.6,
+    emissive: new THREE.Color(0x0a5a2a), emissiveIntensity: 0.35,
+  })
+);
+innerCrystal.rotation.set(0.5, 0.8, 0.2);
+coreGroup.add(innerCrystal);
+
+// BRIGHT internal highlight — opaque HDR (RGB>1), so it refracts through the shell
+// AND crosses the bloom threshold. Small, so it's a floating highlight not a flood.
+const glowCore = new THREE.Mesh(
+  new THREE.IcosahedronGeometry(0.35, 1),
+  new THREE.MeshBasicMaterial({ color: new THREE.Color(0x5FD69E).multiplyScalar(2.6) })
+);
+coreGroup.add(glowCore);
+
+// Kept from the old ribbon system per the design plan (electricity reuses the
+// HDR linear-color convention); harmless if unused elsewhere.
+function hdrLine(mult = 2.4) { return new THREE.Color(V_LINE).multiplyScalar(mult); }
+
+// ══════════════════════════════════════════════════════════════════
+// GREEN ELECTRICITY — arcs (ONE LineSegments) + spark stream (ONE Points),
+// both children of coreGroup so they follow the gem's left/right slide.
+// Midpoint-displacement fractal bolts, rewritten in place each frame into
+// preallocated typed arrays (zero per-frame allocation). HDR-green colors
+// so they bloom into real glow; depthTest:true so arcs behind the gem are
+// occluded by it.
+// ══════════════════════════════════════════════════════════════════
+const boltGroup = new THREE.Group(); coreGroup.add(boltGroup);
+const N_BOLTS = 8, SEGS = 32, PTS = SEGS + 1, MAX_V = N_BOLTS * SEGS * 2;
+const arcPos = new Float32Array(MAX_V * 3), arcCol = new Float32Array(MAX_V * 3);
+const arcGeo = new THREE.BufferGeometry();
+arcGeo.setAttribute('position', new THREE.BufferAttribute(arcPos, 3));
+arcGeo.setAttribute('color', new THREE.BufferAttribute(arcCol, 3));
+const arcMat = new THREE.LineBasicMaterial({
+  vertexColors: true, transparent: true, blending: THREE.AdditiveBlending,
+  depthWrite: false, depthTest: true, toneMapped: true,
 });
-const textPlane = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 0.75), textMat);
-textPlane.position.set(0, 0, 1.42);   // just outside the front face of the r=1.4 stone
-coreGroup.add(textPlane);
-// If our custom font finishes loading AFTER the first draw, redraw the texture
-// once fonts are ready so the "O-AI" mark uses Cabinet Grotesk not the fallback.
-try {
-  document.fonts.ready.then(() => {
-    textMat.map = makeOAITextTexture();
-    textMat.needsUpdate = true;
-  });
-} catch (_) {}
+boltGroup.add(new THREE.LineSegments(arcGeo, arcMat));
 
-// ── Flowing ribbons of green light around the stone ────────────────
-// TubeGeometry along non-axis-aligned CatmullRomCurve3 curves — real 3D
-// paths that weave around the stone at varying radii and heights, NOT
-// flat rings. Each ribbon has particles traveling along it (a small
-// bright sphere moving with time along the curve's arc-length param),
-// which is what reads as "liquid light flowing along the line" instead
-// of a static torus.
-const ribbonGroup = new THREE.Group();
-coreGroup.add(ribbonGroup);
-
-function makeOrbitCurve(a, b, c, tilt, phase, wave, waveFreq) {
-  const pts = [];
-  const N = 28;
-  for (let i = 0; i <= N; i++) {
-    const t = (i / N) * Math.PI * 2;
-    const r = 2.4 + Math.sin(t * waveFreq + phase) * wave;
-    let x = Math.cos(t + phase) * r * a;
-    let y = Math.sin(t * 1.5 + phase * 1.4) * c;
-    const z = Math.sin(t + phase) * r * b;
-    const xt = x * Math.cos(tilt) - y * Math.sin(tilt);
-    const yt = x * Math.sin(tilt) + y * Math.cos(tilt);
-    pts.push(new THREE.Vector3(xt, yt, z));
+const CORE_C = new THREE.Color(0.45, 3.1, 1.15);   // LINEAR HDR (green >> 1 blooms hardest)
+const _m = new THREE.Vector3(), _d = new THREE.Vector3(), _n = new THREE.Vector3();
+function anchor(o) {
+  const u = Math.random() * 6.283, v = Math.acos(2 * Math.random() - 1), r = 1.55 + Math.random() * 0.5;
+  o.set(Math.sin(v) * Math.cos(u) * r, Math.cos(v) * r * 1.35, Math.sin(v) * Math.sin(u) * r);
+}
+const bolts = Array.from({ length: N_BOLTS }, () => ({
+  p: Array.from({ length: PTS }, () => new THREE.Vector3()),
+  a: new THREE.Vector3(), b: new THREE.Vector3(),
+  next: 0, on: true, phase: 0, head: Math.random(), strike: 0,
+}));
+function rebuildBolt(bl) {
+  anchor(bl.a); anchor(bl.b);
+  if (bl.a.distanceToSquared(bl.b) < 1e-4) bl.b.x += 0.5;   // guard coincident anchors (NaN)
+  const p = bl.p, rough = 0.55 * bl.a.distanceTo(bl.b);
+  p[0].copy(bl.a); p[SEGS].copy(bl.b);
+  for (let st = SEGS; st > 1; st >>= 1) {
+    const amp = rough * (st / SEGS);
+    for (let i = 0; i < SEGS; i += st) {
+      const mid = i + (st >> 1);
+      _m.addVectors(p[i], p[i + st]).multiplyScalar(0.5);
+      _n.copy(_m).normalize();
+      _d.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(amp)
+        .addScaledVector(_n, amp * 0.4);        // bias outward → bolt bows OVER the gem
+      p[mid].copy(_m).add(_d);
+    }
   }
-  return new THREE.CatmullRomCurve3(pts, true, 'catmullrom', 0.5);
 }
+bolts.forEach(rebuildBolt);
 
-const ribbonCurves = [
-  makeOrbitCurve(1.00, 1.00, 0.55, 0.0, 0.0, 0.4, 3),
-  makeOrbitCurve(1.15, 0.90, 0.85, 0.7, 1.3, 0.3, 4),
-  makeOrbitCurve(0.92, 1.12, 1.10, -0.5, 2.6, 0.45, 2),
-  makeOrbitCurve(1.05, 1.05, 0.35, 1.2, 4.0, 0.25, 5),
-];
-// Push ribbon colors into HDR range (RGB > 1.0) so they clearly exceed the raised
-// bloom threshold (0.85, tuned to keep the pale marble from blooming). MeshBasicMaterial
-// pipes RGB straight through — with tone mapping in the composer, values above 1.0
-// give the bloom pass something bright to work with. Real "glowing line" result.
-function hdrLine(mult = 2.4) {
-  const c = new THREE.Color(V_LINE);
-  c.multiplyScalar(mult);
-  return c;
+// Round additive spark sprite (Points render as SQUARES without a texture).
+function makeSparkSprite() {
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const x = c.getContext('2d'), g = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+  g.addColorStop(0, 'rgba(180,255,210,1)');
+  g.addColorStop(0.4, 'rgba(90,240,150,0.7)');
+  g.addColorStop(1, 'rgba(40,180,90,0)');
+  x.fillStyle = g; x.fillRect(0, 0, 64, 64);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
-const ribbonTubes = ribbonCurves.map((curve, i) => {
-  const geo = new THREE.TubeGeometry(curve, 220, 0.018 + i * 0.003, 8, true);
-  const mat = new THREE.MeshBasicMaterial({ color: hdrLine(1.6), transparent: true, opacity: 0.9 });
-  const m = new THREE.Mesh(geo, mat);
-  ribbonGroup.add(m);
-  return m;
+const NS = 420, sPos = new Float32Array(NS * 3), sparks = [];
+for (let i = 0; i < NS; i++) sparks.push({ b: i % N_BOLTS, t: Math.random(), s: 0.6 + Math.random() * 0.8 });
+const sGeo = new THREE.BufferGeometry(); sGeo.setAttribute('position', new THREE.BufferAttribute(sPos, 3));
+const sMat = new THREE.PointsMaterial({
+  size: 0.14, map: makeSparkSprite(), color: new THREE.Color(0.4, 2.6, 1.0),
+  transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: true, sizeAttenuation: true,
 });
+boltGroup.add(new THREE.Points(sGeo, sMat));
 
-// Particles: bright green spheres traveling along each curve's arc-length,
-// each with its own speed + starting offset — reads as flowing liquid light.
-const particleGeo = new THREE.SphereGeometry(1, 10, 10);
-const particles = [];
-ribbonCurves.forEach((curve) => {
-  const count = 5 + Math.floor(Math.random() * 3);
-  for (let i = 0; i < count; i++) {
-    const size = 0.03 + Math.random() * 0.035;
-    // Particles even brighter than ribbons — they're the "bright dots" of light
-    // flowing along the path, must be the strongest bloom sources on screen.
-    const m = new THREE.Mesh(particleGeo, new THREE.MeshBasicMaterial({ color: hdrLine(2.5) }));
-    m.scale.setScalar(size);
-    ribbonGroup.add(m);
-    particles.push({ mesh: m, curve, t: Math.random(), speed: 0.0015 + Math.random() * 0.0025 });
+// Called at end of stepCore(): electricity charges up with scroll intensity.
+function stepElectric(now, intensity) {
+  let v = 0;
+  for (const bl of bolts) {
+    if (now > bl.phase) { bl.on = !bl.on; bl.phase = now + (bl.on ? 200 + Math.random() * 300 : 100 + Math.random() * 300); }
+    if (now > bl.next) { rebuildBolt(bl); bl.next = now + 50 + Math.random() * 80; }   // staggered flicker
+    if (Math.random() < 0.006) bl.strike = now + 90;                                    // intermittent bright strike
+    const amp = (now < bl.strike ? 2.8 : 0.6 + Math.random() * 0.7) * (bl.on ? 1 : 0) * (0.5 + 0.5 * intensity);
+    bl.head = (bl.head + 0.02) % 1;
+    for (let s = 0; s < SEGS; s++) {
+      const tt = (s + 0.5) / SEGS;
+      const k = amp * (0.35 + 0.65 * Math.exp(-((tt - bl.head) ** 2) / 0.01));           // traveling ionization head
+      const pA = bl.p[s], pB = bl.p[s + 1];
+      arcPos[v * 3] = pA.x; arcPos[v * 3 + 1] = pA.y; arcPos[v * 3 + 2] = pA.z;
+      arcCol[v * 3] = CORE_C.r * k; arcCol[v * 3 + 1] = CORE_C.g * k; arcCol[v * 3 + 2] = CORE_C.b * k; v++;
+      arcPos[v * 3] = pB.x; arcPos[v * 3 + 1] = pB.y; arcPos[v * 3 + 2] = pB.z;
+      arcCol[v * 3] = CORE_C.r * k; arcCol[v * 3 + 1] = CORE_C.g * k; arcCol[v * 3 + 2] = CORE_C.b * k; v++;
+    }
   }
-});
+  arcGeo.attributes.position.needsUpdate = arcGeo.attributes.color.needsUpdate = true;
+  for (let i = 0; i < NS; i++) {
+    const sp = sparks[i];
+    sp.t += sp.s * 0.016;
+    if (sp.t > 1) { sp.t = 0; sp.b = (sp.b + 1) % N_BOLTS; }
+    const P = bolts[sp.b].p[Math.min(sp.t * SEGS | 0, SEGS)];
+    sPos[i * 3] = P.x; sPos[i * 3 + 1] = P.y; sPos[i * 3 + 2] = P.z;
+  }
+  sGeo.attributes.position.needsUpdate = true;
+}
 
 // PMREM environment for the reflections. Deferred to first render because it
 // needs the renderer to exist first. Uses RoomEnvironment (built-in) rather
@@ -431,18 +410,13 @@ function buildCoreComposer() {
   c.setSize(innerWidth, innerHeight);
   c.setPixelRatio(Math.min(devicePixelRatio, 2));
   c.addPass(new RenderPass(coreScene, coreCamera));
-  // strength/radius/threshold tuned: strong enough for the rings to feel truly
-  // luminous (real halos, real light-spread), threshold high enough that the
-  // dark obsidian stone doesn't itself bloom — only the emissive/basic bright
-  // pixels (rings, spark, emissive glow within the stone) get the treatment.
-  // strength / radius / threshold — tuned live, in order:
-  //   1. threshold RAISED to 0.85 so pale marble stays crisp (was blowing out)
-  //   2. ribbon/particle colors pushed to HDR (>1.0) so they pass the threshold
-  //   3. strength/radius pulled BACK from 1.1/0.6 to 0.55/0.35 because the HDR
-  //      colors combined with the old bloom settings turned the whole viewport
-  //      into a green flood, drowning the marble stone entirely.
-  //   Final result: ribbons glow like actual light, marble stays readable.
-  const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.4, 0.28, 0.85);
+  // Emerald bloom (design-synthesis negotiated values): threshold 0.78 lets the
+  // glow core + specular hotspots + HDR electricity halo, while the gem BODY
+  // (emissiveIntensity 0.32) stays under threshold and reads as glass — NOT a
+  // uniform green flood. Strength/radius kept modest so the additive electricity
+  // doesn't re-flood the viewport. Tune HDR magnitudes (CORE_C, glowCore mult),
+  // not these, if the arcs need more pop.
+  const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.5, 0.32, 0.78);
   c.addPass(bloom);
   c.addPass(new OutputPass());
   return c;
@@ -457,50 +431,78 @@ addEventListener('resize', () => {
   if (coreComposer) coreComposer.setSize(innerWidth, innerHeight);
 });
 
+// smoothstep + lerp for the scroll timeline
+const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+const lerp = (a, b, t) => a + (b - a) * t;
+// Which facet panel reveals when, and on which side the TEXT emerges. To reveal
+// text on side S, the gem must sit on side -S (so the text comes out from behind
+// its trailing edge). Matches the existing data-side on the .c-panel markup.
+const REVEALS = [
+  { i: 1, start: 0.10, side: 'right' },
+  { i: 2, start: 0.36, side: 'left' },
+  { i: 3, start: 0.64, side: 'right' },
+];
+
 function stepCore() {
   const p = coreProgress();
-  // Camera orbits the core once around over the section's scroll range,
-  // easing above→level→above and dolly-in slightly at mid-orbit.
-  const angle = -Math.PI * 0.25 + p * Math.PI * 2;
-  const radius = 8.5 - Math.sin(p * Math.PI) * 0.8;
-  const height = 2.4 * Math.cos(p * Math.PI);
-  coreCamera.position.set(Math.sin(angle) * radius, height, Math.cos(angle) * radius);
+
+  // FIXED camera — the "not normal scrolling" is now the gem sliding + text
+  // emerging from behind it, not an orbit.
+  coreCamera.position.set(0, 0.3, 8.5);
   coreCamera.lookAt(0, 0, 0);
 
-  // Stone itself: slow spin + subtle breathing tilt. Text plane and marble
-  // share this rotation because they're both children of coreGroup — so the
-  // engraved "O-AI" stays on the same face of the stone as it turns and gets
-  // occluded on the far side.
-  coreGroup.rotation.y += 0.0025;
-  coreGroup.rotation.x = Math.sin(performance.now() * 0.00025) * 0.06;
+  // Gem slide -1..1 derived PURELY from scroll progress (no eased state var) so a
+  // Skip/jump lands on a correct static pose instantly instead of visibly catching up.
+  let slide;
+  if (p < 0.10) slide = 0;
+  else if (p < 0.36) slide = lerp(0, -1, ss(0.10, 0.26, p));
+  else if (p < 0.64) slide = lerp(-1, 1, ss(0.36, 0.54, p));
+  else if (p < 0.90) slide = lerp(1, -1, ss(0.64, 0.82, p));
+  else slide = lerp(-1, 0, ss(0.90, 1, p));
+  const worldHalfW = Math.tan(THREE.MathUtils.degToRad(45 / 2)) * 8.5 * coreCamera.aspect;
+  coreGroup.position.x = slide * worldHalfW * 0.42;
+  coreGroup.position.y = Math.sin(performance.now() * 0.00025) * 0.05;   // breathe
+  coreGroup.rotation.y += 0.0022;                                        // spin
+  innerCrystal.rotation.y -= 0.0016;                                     // internal-facet parallax
+  glowCore.rotation.y += 0.004;
 
-  // Text plane always faces roughly outward — a subtle billboard hint so the
-  // text stays legible over a wider range of orbit angles without becoming
-  // a full sprite (which would break the "engraved into stone" illusion).
-  textPlane.lookAt(coreCamera.position);
+  // Project the gem centre + its left/right silhouette edges to screen px, so the
+  // CSS mask edge tracks the gem's REAL projected outline (wobbles as it breathes).
+  const c = new THREE.Vector3().copy(coreGroup.position).project(coreCamera);
+  const cx = (c.x * 0.5 + 0.5) * innerWidth, halfW = innerWidth / 2, F = 26, R = 1.9;
+  const camR = new THREE.Vector3(1, 0, 0).applyQuaternion(coreCamera.quaternion);
+  const pr = new THREE.Vector3().copy(coreGroup.position).addScaledVector(camR, R).project(coreCamera);
+  const pl = new THREE.Vector3().copy(coreGroup.position).addScaledVector(camR, -R).project(coreCamera);
+  const rightEdge = (pr.x * 0.5 + 0.5) * innerWidth, leftEdge = (pl.x * 0.5 + 0.5) * innerWidth;
 
-  // Ribbons themselves drift on independent axes so the flowing paths shift
-  // over time — never a static shape.
-  ribbonGroup.rotation.y -= 0.001;
-  ribbonGroup.rotation.z = Math.sin(performance.now() * 0.00018) * 0.15;
+  REVEALS.forEach((r, k) => {
+    const el = corePanels[r.i]; if (!el) return;
+    const sign = r.side === 'right' ? 1 : -1;
+    const nextStart = (REVEALS[k + 1] || { start: 0.90 }).start;
+    // emergence e: 0 = centred on & fully masked by the gem, 1 = fully out to its side
+    const e = Math.max(0, ss(r.start, r.start + 0.16, p) - ss(nextStart, nextStart + 0.16, p));
+    // Emerged offset 0.22 (was 0.30): with a centered inner column this keeps the
+    // readable text fully on-screen on BOTH sides — 0.30 pushed the left-side column
+    // partly off the left viewport edge.
+    const x = lerp(cx - halfW, sign * innerWidth * 0.22, e);
+    el.style.opacity = e > 0.001 ? '1' : '0';
+    el.style.transform = `translate(-50%,-50%) translateX(${x}px)`;
+    // CRITICAL: mask px are relative to the panel's OWN border-box, but the panel is
+    // shifted by translateX(x). So a viewport-space edge (rightEdge/leftEdge from the gem's
+    // projection) must be converted into panel space by removing that translate — otherwise
+    // the mask edge lands ~x px away from the gem and clips text nowhere near it.
+    el.style.webkitMaskImage = el.style.maskImage = r.side === 'right'
+      ? `linear-gradient(90deg,transparent ${rightEdge - x}px,#000 ${rightEdge - x + F}px)`
+      : `linear-gradient(270deg,transparent ${innerWidth - leftEdge + x}px,#000 ${innerWidth - leftEdge + x + F}px)`;
+  });
 
-  // Particles flow along their curves — this is what reads as "liquid light"
-  // (bright points traveling the ribbon paths, rather than the ribbon itself
-  // being animated). NOTE: rename the loop variable — 'p' is already the
-  // section-progress value above; shadowing it would break the panel loop.
-  for (const part of particles) {
-    part.t = (part.t + part.speed) % 1;
-    part.mesh.position.copy(part.curve.getPointAt(part.t));
-  }
+  // Intro (centred, unmasked) fades out as you enter; outro fades in at the end.
+  corePanels[0].style.opacity = String(1 - ss(0.06, 0.12, p));
+  corePanels[4].style.opacity = String(ss(0.90, 0.97, p));
+  corePanels[0].style.maskImage = corePanels[0].style.webkitMaskImage = 'none';
+  corePanels[4].style.maskImage = corePanels[4].style.webkitMaskImage = 'none';
 
-  // Toggle core-side text panels by nearest scroll waypoint
-  let nearest = 0, minDist = Infinity;
-  for (let i = 0; i < corePanels.length; i++) {
-    const at = parseFloat(corePanels[i].dataset.at) || 0;
-    const d = Math.abs(at - p);
-    if (d < minDist) { minDist = d; nearest = i; }
-  }
-  for (let i = 0; i < corePanels.length; i++) corePanels[i].classList.toggle('in', i === nearest);
+  stepElectric(performance.now(), p);   // electricity intensifies with scroll, follows the slide
 }
 
 /* ══════════════════════════════════════════════════════════════════

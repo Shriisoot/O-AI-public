@@ -116,17 +116,22 @@ body{background:var(--ink);color:var(--parchment);font-family:var(--font-body);o
   transition:opacity .8s var(--ease);
 }
 .core-text-layer.gone{opacity:0;}
+/* Each panel is a FULL-VIEWPORT-WIDTH layer so the CSS mask px (measured against the
+   panel border-box) map 1:1 to screen px and line up with the gem's projected edge.
+   JS drives transform (slide), opacity, and mask-image every frame — hence transition:none
+   (an .8s transition here would smear the per-frame reveal ~0.8s behind the gem). The
+   readable text lives in .c-inner, which carries the column width + side alignment. */
 .c-panel{
-  position:absolute;top:50%;transform:translateY(-50%);
-  opacity:0;transition:opacity .8s var(--ease);
-  max-width:min(440px,90vw);
-  padding:0 clamp(24px,5vw,64px);
-  will-change:opacity;
+  position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+  width:100vw;max-width:none;padding:0;
+  opacity:0;transition:none;text-align:center;
+  will-change:transform,mask-image,opacity;
 }
-.c-panel[data-side="left"]{left:0;text-align:left;}
-.c-panel[data-side="right"]{right:0;text-align:right;left:auto;}
-.c-panel:not([data-side]){left:50%;transform:translate(-50%,-50%);text-align:center;}
-.c-panel.in{opacity:1;}
+/* Readable column is CENTERED within the (translated) full-width panel and left-aligned
+   for legibility. The panel's JS translateX is what places it on the correct side; keeping
+   the column centered-in-panel (rather than hugging a panel edge) means it never lands past
+   the viewport edge when the panel slides. */
+.c-panel .c-inner{max-width:min(420px,44vw);margin:0 auto;text-align:left;}
 /* Verdigris jade for this section only — narrative shift: the site's warm bronze
    corridor gives way to the technical green heart of the machine, then bronze
    returns after. All hex codes here are the SAME green the 3D core is emitting,
@@ -150,6 +155,19 @@ body{background:var(--ink);color:var(--parchment);font-family:var(--font-body);o
 }
 .c-facet p:not(.c-facet-label){
   color:var(--text2);font-size:15px;line-height:1.65;
+}
+/* Reduced-motion: currentPhase() returns 'post' so stepCore never runs and never sets
+   panel opacity/mask — without this the 400vh core section would render blank. Show the
+   panels statically, stacked, unmasked. */
+@media (prefers-reduced-motion: reduce){
+  .core-section{height:auto;}
+  .core-text-layer{position:relative;height:auto;display:block;padding:80px 0;}
+  .c-panel{
+    position:relative;left:auto;top:auto;transform:none;opacity:1;
+    width:auto;max-width:none;margin:0 auto 64px;
+    -webkit-mask-image:none;mask-image:none;
+  }
+  .c-panel .c-inner{max-width:min(560px,90vw);margin:0 auto;text-align:center;}
 }
 
 /* post-tunnel content starts life offscreen (below the tall scroll-spacer that drives the
