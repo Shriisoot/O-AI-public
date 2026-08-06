@@ -22,6 +22,11 @@
 // you'd scrolled past it.
 // ══════════════════════════════════════════════════════════════════
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 
 const isReducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const skipBtn = document.getElementById('skip-tunnel');
@@ -165,94 +170,154 @@ function stepTunnel() {
 }
 
 /* ══════════════════════════════════════════════════════════════════
-   THE CORE — a faceted amber-lit dodecahedron. The centerpiece 3D
-   object of the site. Styled after the real app's JARVIS arc-reactor:
-   layered rings, an inner glowing core, an outer wireframe halo,
-   suspended and slowly counter-rotating.
+   THE CORE — a polished obsidian dodecahedron (the O-AI logo geometry
+   as an actual carved stone) with verdigris-green inner light, orbited
+   by three glowing rings and a spark. Rendered with real physical
+   materials + PMREM environment for genuine reflections, and post-
+   processed through UnrealBloomPass so the green light ACTUALLY glows
+   with halos + bleed instead of just being colored pixels.
+
+   Color story: the site's warm bronze accents recede here — the Core is
+   the technical heart of the machine, so it gets its own color language
+   (verdigris jade, like oxidized copper), then bronze returns after.
    ══════════════════════════════════════════════════════════════════ */
+
+// Verdigris palette — aged-copper green, glowing when bloomed.
+const V_STONE = 0x0d0d11;      // near-black obsidian, slight cool tint
+const V_GLOW  = 0x4FA37B;      // jade — emissive baseline (in-stone light)
+const V_LINE  = 0x5FD69E;      // bright jade — for the rings/spark (bloom triggers here)
+
 const coreScene = new THREE.Scene();
 coreScene.background = null;
 const coreCamera = new THREE.PerspectiveCamera(45, 1, 0.1, 100);
 const coreGroup = new THREE.Group();
 coreScene.add(coreGroup);
 
-// Ambient + bronze rim lighting so the facets read
-coreScene.add(new THREE.AmbientLight(0x2b1e10, 1));
-const rim1 = new THREE.PointLight(0xB8763E, 3.5, 40);
-rim1.position.set(6, 4, 6); coreScene.add(rim1);
-const rim2 = new THREE.PointLight(0xD9A06A, 1.8, 30);
-rim2.position.set(-6, -3, 4); coreScene.add(rim2);
+// Lighting: green from front for the section's color mood, warm rim from behind
+// so the stone's specular reflections don't ALL go green — the two-tone contrast
+// keeps the object reading as real polished stone, not a green-lit plastic prop.
+coreScene.add(new THREE.AmbientLight(0x0a1f14, 0.7));
+const rimGreen = new THREE.PointLight(V_LINE, 4.2, 40);
+rimGreen.position.set(5, 3, 6); coreScene.add(rimGreen);
+const rimWarm = new THREE.PointLight(0xf3d9a8, 1.2, 30);
+rimWarm.position.set(-6, -2, -3); coreScene.add(rimWarm);
 
-// Inner core: solid dodecahedron with a warm amber material — the "reactor"
+// The stone itself: polished obsidian dodecahedron. MeshPhysicalMaterial with
+// low roughness + high clearcoat is what makes it read as actually reflective.
+// The environment map (set below, once the renderer exists) is what supplies the
+// scene reflections the material actually shows.
 const coreGeo = new THREE.DodecahedronGeometry(1.4, 0);
-const coreMat = new THREE.MeshStandardMaterial({
-  color: 0x3a2410, metalness: 0.55, roughness: 0.35,
-  emissive: 0xB8763E, emissiveIntensity: 0.28,
-  flatShading: true,
+const coreMat = new THREE.MeshPhysicalMaterial({
+  color: V_STONE,
+  metalness: 0.35,
+  roughness: 0.12,
+  clearcoat: 1.0,
+  clearcoatRoughness: 0.08,
+  emissive: V_GLOW,
+  emissiveIntensity: 0.55,     // subtle glow from within — bloom amplifies this
+  envMapIntensity: 1.4,
+  flatShading: true,           // keeps facet planes reading crisp, not smooth-shaded
 });
 const coreMesh = new THREE.Mesh(coreGeo, coreMat);
 coreGroup.add(coreMesh);
 
-// Wireframe halo — an outer echo of the same facets, slightly bigger.
-// This is the "arc-reactor" ring feel: geometry as light.
-const wireGeo = new THREE.DodecahedronGeometry(1.55, 0);
-const wireMat = new THREE.MeshBasicMaterial({ color: 0xD9A06A, wireframe: true, transparent: true, opacity: 0.45 });
-const wireMesh = new THREE.Mesh(wireGeo, wireMat);
-coreGroup.add(wireMesh);
+// Inner "heart" — a smaller sphere inside the dodecahedron acting as the light
+// source at its center. With the outer stone's emissive + specular reflections,
+// this suggests something is glowing WITHIN the stone rather than on its surface.
+const heartMat = new THREE.MeshBasicMaterial({ color: V_LINE });
+const heart = new THREE.Mesh(new THREE.SphereGeometry(0.32, 24, 24), heartMat);
+coreGroup.add(heart);
 
-// Outer thin ring — the sense of orbit itself, so the camera has a spatial
-// reference point when it moves around the object.
-const ringGeo = new THREE.RingGeometry(2.3, 2.34, 96);
-const ringMat = new THREE.MeshBasicMaterial({ color: 0xB8763E, side: THREE.DoubleSide, transparent: true, opacity: 0.35 });
-const ring = new THREE.Mesh(ringGeo, ringMat);
-ring.rotation.x = Math.PI / 2;
-coreGroup.add(ring);
+// Three orbital rings on unaligned axes — gyroscopic feel, not flat halo.
+// Thin torus geometry so they read as LINES not disks; MeshBasicMaterial at
+// a bright color so the bloom pass picks them up and gives them real halos.
+function makeRing(radius, tube, opacity) {
+  const geo = new THREE.TorusGeometry(radius, tube, 12, 128);
+  const mat = new THREE.MeshBasicMaterial({ color: V_LINE, transparent: true, opacity });
+  return new THREE.Mesh(geo, mat);
+}
+const ring1 = makeRing(2.4, 0.018, 0.9);   ring1.rotation.set(Math.PI / 2, 0, 0);
+const ring2 = makeRing(2.55, 0.014, 0.75); ring2.rotation.set(Math.PI / 2.4, 0.4, 0);
+const ring3 = makeRing(2.7, 0.012, 0.6);   ring3.rotation.set(0.7, 1.1, 0.3);
+coreGroup.add(ring1, ring2, ring3);
 
-// A second, tilted ring — reads as gyroscopic depth, not a flat disk
-const ring2 = new THREE.Mesh(ringGeo.clone(), ringMat.clone());
-ring2.rotation.set(Math.PI / 2.6, 0.4, 0);
-ring2.material.opacity = 0.22;
-coreGroup.add(ring2);
-
-// Tiny orbiting spark — a moving detail that makes the whole thing feel alive
+// Spark: a small bright orbiting point, guaranteed to bloom into a strong halo
 const spark = new THREE.Mesh(
-  new THREE.SphereGeometry(0.05, 12, 12),
-  new THREE.MeshBasicMaterial({ color: 0xD9A06A })
+  new THREE.SphereGeometry(0.055, 16, 16),
+  new THREE.MeshBasicMaterial({ color: V_LINE })
 );
 coreScene.add(spark);
+
+// PMREM environment for the reflections. Deferred to first render because it
+// needs the renderer to exist first. Uses RoomEnvironment (built-in) rather
+// than an external HDRI so there's no extra network fetch.
+let coreEnvInstalled = false;
+function installCoreEnv() {
+  if (coreEnvInstalled || !renderer) return;
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  coreScene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  coreEnvInstalled = true;
+}
+
+// EffectComposer for bloom. Built lazily so it uses the shared renderer once
+// it's created. Rebuilt on resize (composer's internal targets need matching size).
+let coreComposer = null;
+function buildCoreComposer() {
+  if (!renderer) return null;
+  const c = new EffectComposer(renderer);
+  c.setSize(innerWidth, innerHeight);
+  c.setPixelRatio(Math.min(devicePixelRatio, 2));
+  c.addPass(new RenderPass(coreScene, coreCamera));
+  // strength/radius/threshold tuned: strong enough for the rings to feel truly
+  // luminous (real halos, real light-spread), threshold high enough that the
+  // dark obsidian stone doesn't itself bloom — only the emissive/basic bright
+  // pixels (rings, spark, emissive glow within the stone) get the treatment.
+  const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.9, 0.55, 0.38);
+  c.addPass(bloom);
+  c.addPass(new OutputPass());
+  return c;
+}
+function ensureCoreComposer() {
+  if (coreComposer) return coreComposer;
+  coreComposer = buildCoreComposer();
+  return coreComposer;
+}
+// Rebuild composer + resize on window resize so bloom targets stay correct
+addEventListener('resize', () => {
+  if (coreComposer) coreComposer.setSize(innerWidth, innerHeight);
+});
 
 let sparkAngle = 0;
 function stepCore() {
   const p = coreProgress();
-  // Camera orbits the core: full 360° over the section's scroll range,
-  // starting slightly off-axis for a dynamic entry pose. Height eases from
-  // slightly-above at start to eye-level by the end.
-  // Radius pulled back further (8.5 baseline vs earlier 4.6) so the core is a
-  // real object on the stage, not a wall of amber filling the viewport and
-  // drowning the text panels. Fixed live during verification — first pass had
-  // the core so large it was crowding out its own captions.
+  // Camera orbits the core once around over the section's scroll range,
+  // easing above→level→above and dolly-in slightly at mid-orbit.
   const angle = -Math.PI * 0.25 + p * Math.PI * 2;
   const radius = 8.5 - Math.sin(p * Math.PI) * 0.8;
   const height = 2.4 * Math.cos(p * Math.PI);
   coreCamera.position.set(Math.sin(angle) * radius, height, Math.cos(angle) * radius);
   coreCamera.lookAt(0, 0, 0);
 
-  // Core itself counter-rotates gently — orbit reveals fresh facets,
-  // and its own slow spin means whichever facet is front never sits still too long
-  coreGroup.rotation.y += 0.004;
-  coreGroup.rotation.x = Math.sin(performance.now() * 0.00025) * 0.08;
+  // Stone itself: slow rotation on Y with subtle X-tilt breathing.
+  // Rings spin on their OWN axes independently of the stone's group rotation
+  // so the three-ring gyroscope reads as three separate systems, not a rigid halo.
+  coreMesh.rotation.y += 0.005;
+  coreMesh.rotation.x = Math.sin(performance.now() * 0.00025) * 0.08;
+  heart.rotation.y -= 0.008;
 
-  // The wireframe halo rotates the OPPOSITE way — reads as two coupled systems
-  wireMesh.rotation.y -= 0.006;
-  wireMesh.rotation.x -= 0.002;
+  ring1.rotation.z += 0.006;
+  ring2.rotation.x += 0.004;
+  ring2.rotation.y -= 0.005;
+  ring3.rotation.z -= 0.007;
+  ring3.rotation.x += 0.002;
 
-  // Rings drift slowly on their own axes
-  ring.rotation.z += 0.002;
-  ring2.rotation.z -= 0.0015;
-
-  // Orbit spark
+  // Spark orbits on a Lissajous curve for organic-looking motion
   sparkAngle += 0.03;
-  spark.position.set(Math.cos(sparkAngle) * 2.32, Math.sin(sparkAngle * 1.3) * 0.6, Math.sin(sparkAngle) * 2.32);
+  spark.position.set(
+    Math.cos(sparkAngle) * 2.5,
+    Math.sin(sparkAngle * 1.3) * 0.7,
+    Math.sin(sparkAngle) * 2.5,
+  );
 
   // Toggle core-side text panels by nearest scroll waypoint
   let nearest = 0, minDist = Infinity;
@@ -296,8 +361,11 @@ function frame() {
     stepTunnel();
     renderer.render(tunnelScene, tunnelCamera);
   } else if (inCore) {
+    installCoreEnv();               // one-time, requires renderer to exist
+    const composer = ensureCoreComposer();
     stepCore();
-    renderer.render(coreScene, coreCamera);
+    if (composer) composer.render();
+    else renderer.render(coreScene, coreCamera);   // fallback if composer failed
   }
   // In 'post' the canvas is faded out via CSS — we don't render anything
   requestAnimationFrame(frame);

@@ -127,9 +127,14 @@ body{background:var(--ink);color:var(--parchment);font-family:var(--font-body);o
 .c-panel[data-side="right"]{right:0;text-align:right;left:auto;}
 .c-panel:not([data-side]){left:50%;transform:translate(-50%,-50%);text-align:center;}
 .c-panel.in{opacity:1;}
+/* Verdigris jade for this section only — narrative shift: the site's warm bronze
+   corridor gives way to the technical green heart of the machine, then bronze
+   returns after. All hex codes here are the SAME green the 3D core is emitting,
+   so the type and the object share one visual mood. */
 .c-eyebrow{
   font-family:var(--font-mono);font-size:11.5px;letter-spacing:.14em;text-transform:uppercase;
-  color:var(--bronze-light);margin-bottom:18px;
+  color:#5FD69E;margin-bottom:18px;
+  text-shadow:0 0 12px rgba(95,214,158,.45);
 }
 .c-title{
   font-family:var(--font-display);font-weight:800;font-size:clamp(38px,6vw,64px);
@@ -137,7 +142,7 @@ body{background:var(--ink);color:var(--parchment);font-family:var(--font-body);o
 }
 .c-facet .c-facet-label{
   font-family:var(--font-mono);font-size:10.5px;letter-spacing:.16em;text-transform:uppercase;
-  color:var(--umber);margin-bottom:14px;
+  color:#3E9370;margin-bottom:14px;
 }
 .c-facet h3{
   font-family:var(--font-display);font-weight:700;font-size:clamp(26px,3.6vw,38px);
