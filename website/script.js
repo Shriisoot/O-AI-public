@@ -48,6 +48,12 @@ let coreForceEnter = false; // true while user is jumping between phases via Ski
 function ensureRenderer() {
   if (renderer) return renderer;
   renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+  // ACES filmic tone mapping is needed so the HDR (>1.0) ribbon/particle colors
+  // roll off smoothly into brights instead of getting hard-clipped to white.
+  // Exposure kept at 1.0 so the marble reads at its natural brightness.
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.0;
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   renderer.setSize(innerWidth, innerHeight);
   addEventListener('resize', () => renderer.setSize(innerWidth, innerHeight));
@@ -183,9 +189,8 @@ function stepTunnel() {
    ══════════════════════════════════════════════════════════════════ */
 
 // Verdigris palette — aged-copper green, glowing when bloomed.
-const V_STONE = 0x0d0d11;      // near-black obsidian, slight cool tint
-const V_GLOW  = 0x4FA37B;      // jade — emissive baseline (in-stone light)
-const V_LINE  = 0x5FD69E;      // bright jade — for the rings/spark (bloom triggers here)
+const V_LINE  = 0x5FD69E;      // bright jade — for the ribbons/particles (bloom triggers here)
+const V_VEIN  = 0x1E3B2A;      // dark green — the veining running through the marble
 
 const coreScene = new THREE.Scene();
 coreScene.background = null;
@@ -193,60 +198,218 @@ const coreCamera = new THREE.PerspectiveCamera(45, 1, 0.1, 100);
 const coreGroup = new THREE.Group();
 coreScene.add(coreGroup);
 
-// Lighting: green from front for the section's color mood, warm rim from behind
-// so the stone's specular reflections don't ALL go green — the two-tone contrast
-// keeps the object reading as real polished stone, not a green-lit plastic prop.
-coreScene.add(new THREE.AmbientLight(0x0a1f14, 0.7));
-const rimGreen = new THREE.PointLight(V_LINE, 4.2, 40);
-rimGreen.position.set(5, 3, 6); coreScene.add(rimGreen);
-const rimWarm = new THREE.PointLight(0xf3d9a8, 1.2, 30);
-rimWarm.position.set(-6, -2, -3); coreScene.add(rimWarm);
+// Lighting for a cream marble stone (not obsidian anymore). Marble reads best
+// with a warm key + a green rim — the warm side keeps the stone from turning
+// entirely green (which would read as "green plastic prop"), the green rim
+// carries the section's mood into the highlights.
+// Lighting intensities kept LOW because the marble is pale — point lights at
+// even moderate intensity blow out one facet into pure white. Ambient carries
+// most of the illumination; the point lights are pushed further from the stone
+// so the falloff smooths their contribution into subtle rim highlights rather
+// than hot spots on the facet closest to each light.
+coreScene.add(new THREE.AmbientLight(0x2a2a28, 0.55));
+const rimGreen = new THREE.PointLight(V_LINE, 0.4, 40);
+rimGreen.position.set(8, 5, 8); coreScene.add(rimGreen);
+const rimWarm = new THREE.PointLight(0xffe4b8, 0.28, 40);
+rimWarm.position.set(-7, -3, -5); coreScene.add(rimWarm);
 
-// The stone itself: polished obsidian dodecahedron. MeshPhysicalMaterial with
-// low roughness + high clearcoat is what makes it read as actually reflective.
-// The environment map (set below, once the renderer exists) is what supplies the
-// scene reflections the material actually shows.
+// ── Procedural marble texture ────────────────────────────────────
+// Generates a canvas image of cream marble with dark-green veining, then uses
+// it as the diffuse map on the stone. Doing this procedurally (rather than
+// shipping a texture asset) means no extra network fetch AND every visitor
+// gets a slightly different seed of marble — but the seed is deterministic
+// per session so it doesn't jitter between renders.
+function makeMarbleTexture(size = 1024) {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext('2d');
+
+  // Base warm cream. Deliberately DARKER than natural cream marble (#d6cebe would
+  // be closer to real polished marble) because at high-intensity lighting the
+  // stone was blowing out completely; this base gives the point/rim lights room
+  // to add highlight without exceeding the bloom threshold and losing the veining.
+  ctx.fillStyle = '#a89f8f';
+  ctx.fillRect(0, 0, size, size);
+
+  // Cloudy base variation — soft radial gradients of slightly warmer/cooler cream
+  const clouds = [['#c9c0af', 0.28], ['#e0d8c7', 0.22], ['#b8b0a0', 0.18]];
+  for (let i = 0; i < 40; i++) {
+    const [col, alpha] = clouds[i % clouds.length];
+    const x = Math.random() * size, y = Math.random() * size;
+    const r = 100 + Math.random() * 300;
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    const [rr, gg, bb] = [parseInt(col.slice(1,3),16), parseInt(col.slice(3,5),16), parseInt(col.slice(5,7),16)];
+    g.addColorStop(0, `rgba(${rr},${gg},${bb},${alpha})`);
+    g.addColorStop(1, `rgba(${rr},${gg},${bb},0)`);
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+  }
+
+  // Green veins — drawn as flowing quadratic curves with varying alpha and
+  // width. Real marble veins branch and taper, so we occasionally split a
+  // vein midway through into a fainter secondary vein.
+  function drawVein(x0, y0, primaryWidth, primaryAlpha) {
+    ctx.strokeStyle = '#1E3B2A';
+    ctx.lineCap = 'round';
+    ctx.lineWidth = primaryWidth;
+    ctx.globalAlpha = primaryAlpha;
+    ctx.beginPath();
+    let x = x0, y = y0;
+    ctx.moveTo(x, y);
+    let branchX = null, branchY = null;
+    const steps = 24 + Math.floor(Math.random() * 12);
+    for (let i = 0; i < steps; i++) {
+      const nx = x + (Math.random() - 0.5) * 220;
+      const ny = y + (Math.random() - 0.5) * 220;
+      const cx = (x + nx) / 2 + (Math.random() - 0.5) * 80;
+      const cy = (y + ny) / 2 + (Math.random() - 0.5) * 80;
+      ctx.quadraticCurveTo(cx, cy, nx, ny);
+      if (i === Math.floor(steps / 2)) { branchX = nx; branchY = ny; }
+      x = nx; y = ny;
+    }
+    ctx.stroke();
+    if (branchX !== null && Math.random() > 0.4) {
+      drawVein(branchX, branchY, primaryWidth * 0.5, primaryAlpha * 0.6);
+    }
+  }
+  // Bolder + more numerous veins than the first pass — the reference marble
+  // has a strong dark-vein signature that reads at any camera angle, so we
+  // want thicker primary veins with higher opacity (was too subtle before).
+  for (let i = 0; i < 10; i++) drawVein(Math.random() * size, Math.random() * size, 3 + Math.random() * 4, 0.75 + Math.random() * 0.2);
+  for (let i = 0; i < 18; i++) { ctx.globalAlpha = 1; drawVein(Math.random() * size, Math.random() * size, 1.2, 0.4 + Math.random() * 0.2); }
+  ctx.globalAlpha = 1;
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  return tex;
+}
+
+// The stone itself: cream marble dodecahedron. Reduced envMapIntensity vs the
+// obsidian version — polished marble reflects less than obsidian and the
+// prominent veining is a stronger visual signature than reflections would be.
+const marbleTex = makeMarbleTexture();
 const coreGeo = new THREE.DodecahedronGeometry(1.4, 0);
 const coreMat = new THREE.MeshPhysicalMaterial({
-  color: V_STONE,
-  metalness: 0.35,
-  roughness: 0.12,
-  clearcoat: 1.0,
-  clearcoatRoughness: 0.08,
-  emissive: V_GLOW,
-  emissiveIntensity: 0.55,     // subtle glow from within — bloom amplifies this
-  envMapIntensity: 1.4,
-  flatShading: true,           // keeps facet planes reading crisp, not smooth-shaded
+  map: marbleTex,
+  color: 0xffffff,
+  metalness: 0.05,
+  roughness: 0.42,
+  clearcoat: 0.7,
+  clearcoatRoughness: 0.18,
+  envMapIntensity: 0.55,
+  flatShading: true,           // preserves crisp faceted planes — matches the reference
 });
 const coreMesh = new THREE.Mesh(coreGeo, coreMat);
 coreGroup.add(coreMesh);
 
-// Inner "heart" — a smaller sphere inside the dodecahedron acting as the light
-// source at its center. With the outer stone's emissive + specular reflections,
-// this suggests something is glowing WITHIN the stone rather than on its surface.
-const heartMat = new THREE.MeshBasicMaterial({ color: V_LINE });
-const heart = new THREE.Mesh(new THREE.SphereGeometry(0.32, 24, 24), heartMat);
-coreGroup.add(heart);
-
-// Three orbital rings on unaligned axes — gyroscopic feel, not flat halo.
-// Thin torus geometry so they read as LINES not disks; MeshBasicMaterial at
-// a bright color so the bloom pass picks them up and gives them real halos.
-function makeRing(radius, tube, opacity) {
-  const geo = new THREE.TorusGeometry(radius, tube, 12, 128);
-  const mat = new THREE.MeshBasicMaterial({ color: V_LINE, transparent: true, opacity });
-  return new THREE.Mesh(geo, mat);
+// "O-AI" engraved on the front face. Rendered as a canvas texture with a real
+// brand-font glyph, applied to a plane just outside the front facet of the
+// stone; because the plane is a CHILD of the stone group, it rotates with the
+// stone — so the engraving stays on the same face as the stone spins, and
+// becomes hidden on the far side (occluded by the stone) when it rotates past.
+// That's the real "engraved into stone" effect: only visible when that face
+// is toward the camera.
+function makeOAITextTexture(size = 512) {
+  const c = document.createElement('canvas');
+  c.width = size; c.height = size / 2;
+  const ctx = c.getContext('2d');
+  ctx.clearRect(0, 0, c.width, c.height);
+  // Slightly darker than the vein color, with a hint of shadow — reads as recessed
+  const grad = ctx.createLinearGradient(0, 0, 0, c.height);
+  grad.addColorStop(0, '#0f1f16');
+  grad.addColorStop(1, '#1a3b28');
+  ctx.fillStyle = grad;
+  ctx.font = `800 ${Math.floor(size * 0.24)}px "Cabinet Grotesk", -apple-system, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('O-AI', c.width / 2, c.height / 2);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
 }
-const ring1 = makeRing(2.4, 0.018, 0.9);   ring1.rotation.set(Math.PI / 2, 0, 0);
-const ring2 = makeRing(2.55, 0.014, 0.75); ring2.rotation.set(Math.PI / 2.4, 0.4, 0);
-const ring3 = makeRing(2.7, 0.012, 0.6);   ring3.rotation.set(0.7, 1.1, 0.3);
-coreGroup.add(ring1, ring2, ring3);
+const textMat = new THREE.MeshBasicMaterial({
+  map: makeOAITextTexture(),
+  transparent: true, depthWrite: false, opacity: 0.85,
+});
+const textPlane = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 0.75), textMat);
+textPlane.position.set(0, 0, 1.42);   // just outside the front face of the r=1.4 stone
+coreGroup.add(textPlane);
+// If our custom font finishes loading AFTER the first draw, redraw the texture
+// once fonts are ready so the "O-AI" mark uses Cabinet Grotesk not the fallback.
+try {
+  document.fonts.ready.then(() => {
+    textMat.map = makeOAITextTexture();
+    textMat.needsUpdate = true;
+  });
+} catch (_) {}
 
-// Spark: a small bright orbiting point, guaranteed to bloom into a strong halo
-const spark = new THREE.Mesh(
-  new THREE.SphereGeometry(0.055, 16, 16),
-  new THREE.MeshBasicMaterial({ color: V_LINE })
-);
-coreScene.add(spark);
+// ── Flowing ribbons of green light around the stone ────────────────
+// TubeGeometry along non-axis-aligned CatmullRomCurve3 curves — real 3D
+// paths that weave around the stone at varying radii and heights, NOT
+// flat rings. Each ribbon has particles traveling along it (a small
+// bright sphere moving with time along the curve's arc-length param),
+// which is what reads as "liquid light flowing along the line" instead
+// of a static torus.
+const ribbonGroup = new THREE.Group();
+coreGroup.add(ribbonGroup);
+
+function makeOrbitCurve(a, b, c, tilt, phase, wave, waveFreq) {
+  const pts = [];
+  const N = 28;
+  for (let i = 0; i <= N; i++) {
+    const t = (i / N) * Math.PI * 2;
+    const r = 2.4 + Math.sin(t * waveFreq + phase) * wave;
+    let x = Math.cos(t + phase) * r * a;
+    let y = Math.sin(t * 1.5 + phase * 1.4) * c;
+    const z = Math.sin(t + phase) * r * b;
+    const xt = x * Math.cos(tilt) - y * Math.sin(tilt);
+    const yt = x * Math.sin(tilt) + y * Math.cos(tilt);
+    pts.push(new THREE.Vector3(xt, yt, z));
+  }
+  return new THREE.CatmullRomCurve3(pts, true, 'catmullrom', 0.5);
+}
+
+const ribbonCurves = [
+  makeOrbitCurve(1.00, 1.00, 0.55, 0.0, 0.0, 0.4, 3),
+  makeOrbitCurve(1.15, 0.90, 0.85, 0.7, 1.3, 0.3, 4),
+  makeOrbitCurve(0.92, 1.12, 1.10, -0.5, 2.6, 0.45, 2),
+  makeOrbitCurve(1.05, 1.05, 0.35, 1.2, 4.0, 0.25, 5),
+];
+// Push ribbon colors into HDR range (RGB > 1.0) so they clearly exceed the raised
+// bloom threshold (0.85, tuned to keep the pale marble from blooming). MeshBasicMaterial
+// pipes RGB straight through — with tone mapping in the composer, values above 1.0
+// give the bloom pass something bright to work with. Real "glowing line" result.
+function hdrLine(mult = 2.4) {
+  const c = new THREE.Color(V_LINE);
+  c.multiplyScalar(mult);
+  return c;
+}
+const ribbonTubes = ribbonCurves.map((curve, i) => {
+  const geo = new THREE.TubeGeometry(curve, 220, 0.018 + i * 0.003, 8, true);
+  const mat = new THREE.MeshBasicMaterial({ color: hdrLine(1.6), transparent: true, opacity: 0.9 });
+  const m = new THREE.Mesh(geo, mat);
+  ribbonGroup.add(m);
+  return m;
+});
+
+// Particles: bright green spheres traveling along each curve's arc-length,
+// each with its own speed + starting offset — reads as flowing liquid light.
+const particleGeo = new THREE.SphereGeometry(1, 10, 10);
+const particles = [];
+ribbonCurves.forEach((curve) => {
+  const count = 5 + Math.floor(Math.random() * 3);
+  for (let i = 0; i < count; i++) {
+    const size = 0.03 + Math.random() * 0.035;
+    // Particles even brighter than ribbons — they're the "bright dots" of light
+    // flowing along the path, must be the strongest bloom sources on screen.
+    const m = new THREE.Mesh(particleGeo, new THREE.MeshBasicMaterial({ color: hdrLine(2.5) }));
+    m.scale.setScalar(size);
+    ribbonGroup.add(m);
+    particles.push({ mesh: m, curve, t: Math.random(), speed: 0.0015 + Math.random() * 0.0025 });
+  }
+});
 
 // PMREM environment for the reflections. Deferred to first render because it
 // needs the renderer to exist first. Uses RoomEnvironment (built-in) rather
@@ -272,7 +435,14 @@ function buildCoreComposer() {
   // luminous (real halos, real light-spread), threshold high enough that the
   // dark obsidian stone doesn't itself bloom — only the emissive/basic bright
   // pixels (rings, spark, emissive glow within the stone) get the treatment.
-  const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.9, 0.55, 0.38);
+  // strength / radius / threshold — tuned live, in order:
+  //   1. threshold RAISED to 0.85 so pale marble stays crisp (was blowing out)
+  //   2. ribbon/particle colors pushed to HDR (>1.0) so they pass the threshold
+  //   3. strength/radius pulled BACK from 1.1/0.6 to 0.55/0.35 because the HDR
+  //      colors combined with the old bloom settings turned the whole viewport
+  //      into a green flood, drowning the marble stone entirely.
+  //   Final result: ribbons glow like actual light, marble stays readable.
+  const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.4, 0.28, 0.85);
   c.addPass(bloom);
   c.addPass(new OutputPass());
   return c;
@@ -287,7 +457,6 @@ addEventListener('resize', () => {
   if (coreComposer) coreComposer.setSize(innerWidth, innerHeight);
 });
 
-let sparkAngle = 0;
 function stepCore() {
   const p = coreProgress();
   // Camera orbits the core once around over the section's scroll range,
@@ -298,26 +467,31 @@ function stepCore() {
   coreCamera.position.set(Math.sin(angle) * radius, height, Math.cos(angle) * radius);
   coreCamera.lookAt(0, 0, 0);
 
-  // Stone itself: slow rotation on Y with subtle X-tilt breathing.
-  // Rings spin on their OWN axes independently of the stone's group rotation
-  // so the three-ring gyroscope reads as three separate systems, not a rigid halo.
-  coreMesh.rotation.y += 0.005;
-  coreMesh.rotation.x = Math.sin(performance.now() * 0.00025) * 0.08;
-  heart.rotation.y -= 0.008;
+  // Stone itself: slow spin + subtle breathing tilt. Text plane and marble
+  // share this rotation because they're both children of coreGroup — so the
+  // engraved "O-AI" stays on the same face of the stone as it turns and gets
+  // occluded on the far side.
+  coreGroup.rotation.y += 0.0025;
+  coreGroup.rotation.x = Math.sin(performance.now() * 0.00025) * 0.06;
 
-  ring1.rotation.z += 0.006;
-  ring2.rotation.x += 0.004;
-  ring2.rotation.y -= 0.005;
-  ring3.rotation.z -= 0.007;
-  ring3.rotation.x += 0.002;
+  // Text plane always faces roughly outward — a subtle billboard hint so the
+  // text stays legible over a wider range of orbit angles without becoming
+  // a full sprite (which would break the "engraved into stone" illusion).
+  textPlane.lookAt(coreCamera.position);
 
-  // Spark orbits on a Lissajous curve for organic-looking motion
-  sparkAngle += 0.03;
-  spark.position.set(
-    Math.cos(sparkAngle) * 2.5,
-    Math.sin(sparkAngle * 1.3) * 0.7,
-    Math.sin(sparkAngle) * 2.5,
-  );
+  // Ribbons themselves drift on independent axes so the flowing paths shift
+  // over time — never a static shape.
+  ribbonGroup.rotation.y -= 0.001;
+  ribbonGroup.rotation.z = Math.sin(performance.now() * 0.00018) * 0.15;
+
+  // Particles flow along their curves — this is what reads as "liquid light"
+  // (bright points traveling the ribbon paths, rather than the ribbon itself
+  // being animated). NOTE: rename the loop variable — 'p' is already the
+  // section-progress value above; shadowing it would break the panel loop.
+  for (const part of particles) {
+    part.t = (part.t + part.speed) % 1;
+    part.mesh.position.copy(part.curve.getPointAt(part.t));
+  }
 
   // Toggle core-side text panels by nearest scroll waypoint
   let nearest = 0, minDist = Infinity;
