@@ -57,10 +57,11 @@ function ensureRenderer() {
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.0;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
-  // Half-res transmission buffer — the emerald re-renders the scene into a
-  // transmission target every frame; this is the single biggest perf lever and
-  // keeps the gem+electricity+bloom at ~60fps with no visible loss on an organic gem.
-  if ('transmissionResolutionScale' in renderer) renderer.transmissionResolutionScale = 0.5;
+  // FULL-resolution transmission buffer — the emerald re-renders the scene into a
+  // transmission target every frame. Half-res read muddy/opaque; full-res makes the gem
+  // genuinely SEE-THROUGH (crisp refraction of the environment + water behind it). Costlier,
+  // but the user has okayed the FPS trade for realism; the adaptive tier can still drop it.
+  if ('transmissionResolutionScale' in renderer) renderer.transmissionResolutionScale = 1.0;
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   renderer.setSize(innerWidth, innerHeight);
   addEventListener('resize', () => renderer.setSize(innerWidth, innerHeight));
@@ -292,9 +293,9 @@ const emeraldMat = new THREE.MeshPhysicalMaterial({
   // attenuationDistance is the master glow-through knob; the shader now multiplies it
   // 0.5..1.8x per zone (and ~2.4x along fractures), so 0.5 gives dark zones ~0.25 (deep
   // teal-black) and glow zones ~0.9 (light survives + glows out the thin edges).
-  attenuationColor: new THREE.Color(0x1f9c5a), attenuationDistance: 0.72,
-  roughness: 0.06, metalness: 0.0, clearcoat: 0.72, clearcoatRoughness: 0.045,
-  specularIntensity: 1.0, specularColor: 0xffffff, envMapIntensity: 1.7,
+  attenuationColor: new THREE.Color(0x2fb56e), attenuationDistance: 1.15,
+  roughness: 0.05, metalness: 0.0, clearcoat: 0.8, clearcoatRoughness: 0.04,
+  specularIntensity: 1.0, specularColor: 0xffffff, envMapIntensity: 2.0,
   iridescence: 0.08, iridescenceIOR: 1.3, iridescenceThicknessRange: [120, 400],
   dispersion: 2.5,
   emissive: 0x000000, emissiveIntensity: 0.0,
@@ -634,10 +635,11 @@ uniform sampler2D uScene;                       // the rendered scene WITHOUT th
 varying float vU, vSeed, vField, vBody;
 varying vec3  vWN, vWP;
 float loopDist(float a,float b){ float d=abs(a-b); return min(d,1.0-d); }
-vec3 envSample(vec3 d){                         // faint dark-room reflection (NOT a mirror)
+vec3 envSample(vec3 d){                         // studio-matched reflection (wet glass, not chrome)
   float up=d.y*0.5+0.5;
-  vec3 c=mix(vec3(0.010,0.028,0.020),vec3(0.028,0.075,0.052),up);
-  c+=pow(max(d.y,0.0),8.0)*vec3(0.05,0.12,0.085);
+  vec3 c=mix(vec3(0.010,0.026,0.018),vec3(0.03,0.08,0.055),up);
+  c+=pow(max(d.y,0.0),4.0)*vec3(0.22,0.42,0.32);                     // soft green top key → wet highlight
+  c+=pow(max(-d.z,0.0),3.0)*vec3(0.05,0.18,0.12);                    // green back rim
   return c; }
 void main(){
   vec3 N=normalize(vWN); if(!gl_FrontFacing) N=-N;
@@ -897,25 +899,42 @@ let coreEnvInstalled = false;
 // a near-black equirectangular gradient with only a dim cool-green glow near the top — so the
 // gem's reflections/IBL are dark and green-tinted, letting the absorptive body read deep and
 // the internal heart/veins provide the glow. Still gives a subtle glassy sheen, no white wash.
-function makeDarkEnvTexture() {
-  const c = document.createElement('canvas'); c.width = 512; c.height = 256;
-  const x = c.getContext('2d');
-  const g = x.createLinearGradient(0, 0, 0, 256);
-  g.addColorStop(0.0, '#1c4630');   // green-grey "sky" — enough to define facets
-  g.addColorStop(0.4, '#0c2116');
-  g.addColorStop(1.0, '#06100b');   // dark "floor"
-  x.fillStyle = g; x.fillRect(0, 0, 512, 256);
-  // brighter overhead key so the crystal facets clearly catch a green highlight (still not white)
-  const k = x.createRadialGradient(256, 30, 0, 256, 30, 190);
-  k.addColorStop(0, 'rgba(150,235,185,0.85)'); k.addColorStop(1, 'rgba(150,235,185,0)');
-  x.fillStyle = k; x.fillRect(0, 0, 512, 256);
-  const t = new THREE.CanvasTexture(c); t.mapping = THREE.EquirectangularReflectionMapping;
-  t.colorSpace = THREE.SRGBColorSpace; return t;
+// Real HDR studio environment: a dark room with EMISSIVE light panels (MeshBasicMaterial
+// colors > 1 → true HDR when PMREM-rendered to a half-float target). This is what gives the
+// gem + water photoreal reflections/refractions: a big soft top key for crisp top-facet
+// highlights, green side accents, a cool back rim, and two small SHARP glints for the wet
+// pin-highlights on the crystal edges. Reflections sweep as coreScene.environmentRotation.y
+// animates. This replaces the old flat green gradient (the #1 reason it read unreal).
+function makeStudioEnvScene() {
+  const s = new THREE.Scene();
+  const shell = new THREE.Mesh(
+    new THREE.SphereGeometry(30, 24, 16),
+    new THREE.MeshBasicMaterial({ color: 0x060f0b, side: THREE.BackSide })
+  );
+  s.add(shell);
+  const panel = (w, h, color, intensity, pos) => {
+    const m = new THREE.Mesh(
+      new THREE.PlaneGeometry(w, h),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(intensity), side: THREE.DoubleSide })
+    );
+    m.position.set(pos[0], pos[1], pos[2]); m.lookAt(0, 0, 0); s.add(m);
+  };
+  panel(18, 11, 0xffffff, 3.4, [0, 16, 7]);      // big soft top key → crisp top-facet highlights
+  panel(13, 20, 0x37ff9c, 1.5, [-17, 2, -5]);    // green accent, left-back
+  panel(11, 15, 0x27cf85, 1.0, [16, 1, 5]);      // dimmer green accent, right
+  panel(15, 9, 0x8effce, 1.2, [0, 4, -17]);      // cool green rim from behind
+  panel(2.6, 2.6, 0xffffff, 7.0, [-6, 9, 9]);    // sharp glint 1 (wet pin-highlight)
+  panel(1.8, 1.8, 0xdafff1, 5.5, [7.5, 6, 8]);   // sharp glint 2
+  return s;
 }
 function installCoreEnv() {
   if (coreEnvInstalled || !renderer) return;
   const pmrem = new THREE.PMREMGenerator(renderer);
-  coreScene.environment = pmrem.fromEquirectangular(makeDarkEnvTexture()).texture;
+  pmrem.compileEquirectangularShader();
+  const envScene = makeStudioEnvScene();
+  coreScene.environment = pmrem.fromScene(envScene, 0.035).texture;   // slight blur, keeps glints sharp
+  envScene.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
+  pmrem.dispose();
   coreEnvInstalled = true;
 }
 
