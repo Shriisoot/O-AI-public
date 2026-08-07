@@ -28,6 +28,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ConvexGeometry } from 'three/addons/geometries/ConvexGeometry.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 const isReducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const skipBtn = document.getElementById('skip-tunnel');
@@ -267,6 +268,21 @@ const emeraldMat = new THREE.MeshPhysicalMaterial({
 const coreMesh = new THREE.Mesh(emeraldGeo, emeraldMat);
 coreGroup.add(coreMesh);
 
+// Centers + uniformly scales a geometry in place so its X/Z half-width matches
+// targetHalfWidth. Used below to bring the real gem model to the same scale the
+// procedural gem was tuned at (R=1.9 in the reveal-mask math further down), so
+// swapping geometry needs no other code changes.
+function centerAndScaleGeometry(geo, targetHalfWidth) {
+  geo.computeBoundingBox();
+  const box = geo.boundingBox, center = new THREE.Vector3(); box.getCenter(center);
+  geo.translate(-center.x, -center.y, -center.z);
+  const size = new THREE.Vector3(); box.getSize(size);
+  const scale = targetHalfWidth / (Math.max(size.x, size.z) / 2);
+  geo.scale(scale, scale, scale);
+  geo.computeBoundingBox();
+  return { scale, size: geo.boundingBox.getSize(new THREE.Vector3()) };
+}
+
 // Bright internal HEART — opaque HDR green core at the centre, so the interior glows and
 // lights the vein region from within (this + the veins are what read as light trapped in the
 // stone). Refracts through the shell + blooms. (Replaces the old dim inner crystal, which
@@ -283,9 +299,9 @@ coreGroup.add(glowHeart);
 // internal veins (light trapped in cracks), and bloom halos them. Opaque (not transmissive)
 // so they land in the shell's transmission buffer. Veins radiate from a couple of hubs
 // (a real crack web, not spaghetti) and pulse slowly (light up from within).
-function makeVeins(seed, { count = 16 } = {}) {
+function makeVeins(seed, { count = 16, hx = 0.7, hy = 1.1, hz = 0.7 } = {}) {
   const rng = mulberry32(seed), grp = new THREE.Group();
-  const inside = () => new THREE.Vector3((rng() * 2 - 1) * 0.7, (rng() * 2 - 1) * 1.1, (rng() * 2 - 1) * 0.7);
+  const inside = () => new THREE.Vector3((rng() * 2 - 1) * hx, (rng() * 2 - 1) * hy, (rng() * 2 - 1) * hz);
   const hubs = [inside(), inside()];
   for (let i = 0; i < count; i++) {
     const a = (rng() < 0.6 ? hubs[i % hubs.length].clone() : inside()), b = inside();
@@ -311,7 +327,7 @@ function makeVeins(seed, { count = 16 } = {}) {
   }
   return grp;
 }
-const veins = makeVeins(31);
+let veins = makeVeins(31);   // reassigned once the real gem model loads (see loader below)
 coreGroup.add(veins);
 function stepVeins(now) {
   const t = now * 0.001;
@@ -326,20 +342,26 @@ function stepVeins(now) {
 // Thin metallic gold on ~1/3 of the real facet seams. NON-emissive — its pop is
 // reflection of the PMREM env, NOT glow (any emissive would bloom into neon and
 // re-create the lightning the user rejected). Sits just proud of the surface.
-(function buildGold() {
-  const edges = new THREE.EdgesGeometry(emeraldGeo, 22);
+const goldMat = new THREE.MeshStandardMaterial({ color: 0xc4922c, metalness: 1.0, roughness: 0.33, envMapIntensity: 1.7 });
+const goldGrp = new THREE.Group();
+coreGroup.add(goldGrp);
+// Rebuildable (not just an init-time IIFE) so swapping in the real gem model can
+// regenerate the seam filigree from its ACTUAL facet edges instead of the procedural
+// stone's. angleThreshold lower (14) for the real gem — it has many small facets, so
+// the 22° threshold tuned for the chunky hex prism would miss real seams there.
+function rebuildGoldFiligree(geo, angleThreshold = 22, hug = 1.008) {
+  goldGrp.clear();
+  const edges = new THREE.EdgesGeometry(geo, angleThreshold);
   const ep = edges.attributes.position, rng = mulberry32(4);
-  const goldMat = new THREE.MeshStandardMaterial({ color: 0xc4922c, metalness: 1.0, roughness: 0.33, envMapIntensity: 1.7 });
-  const goldGrp = new THREE.Group();
   for (let i = 0; i < ep.count; i += 2) {
     if (rng() > 0.34) continue;
-    const a = new THREE.Vector3().fromBufferAttribute(ep, i).multiplyScalar(1.008);
-    const b = new THREE.Vector3().fromBufferAttribute(ep, i + 1).multiplyScalar(1.008);
+    const a = new THREE.Vector3().fromBufferAttribute(ep, i).multiplyScalar(hug);
+    const b = new THREE.Vector3().fromBufferAttribute(ep, i + 1).multiplyScalar(hug);
     if (a.distanceToSquared(b) < 1e-6) continue;
     goldGrp.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.LineCurve3(a, b), 1, 0.009 + rng() * 0.006, 4, false), goldMat));
   }
-  coreGroup.add(goldGrp);
-})();
+}
+rebuildGoldFiligree(emeraldGeo);
 
 // ── Engraved "O-AI" on the front facet ─────────────────────────────
 // A bump/alpha plane sharing the stone's material: only the letter strokes show, cut
@@ -400,6 +422,56 @@ function stepShards(now) {
   }
   shards.instanceMatrix.needsUpdate = true;
 }
+
+// ── Real gem model: swap the procedural hex-prism for the actual "Princess" cut
+// from the user's supplied glTF (assets/gems/gems.gltf) once it loads. Picked over
+// the file's other 8 cuts (Round/Oval/Cushion/Pear/Marquise/Heart/Trillion/Baguette)
+// because its underside X-facet pattern scatters the internal glow into a real
+// starburst, and its sharp right-angle symmetry matches the site's geometric brand
+// language better than the more "bridal" cuts. The model ships NO UVs (same as our
+// procedural geometry) so it drops straight into the existing transmission material,
+// vein, gold-seam and emboss techniques with no shader changes. Scaled to the same
+// R=1.9 half-width the reveal-mask math already assumes, so that code needs no changes.
+new GLTFLoader().load(
+  'assets/gems/gems.gltf',
+  (gltf) => {
+    const node = gltf.scene.getObjectByName('Princess');
+    if (!node || !node.geometry) { console.warn('[core] Princess node not found in gems.gltf — keeping procedural gem'); return; }
+    const geo = node.geometry.clone();
+    // The node carries its own rotation (the file lays every cut on its side, -90° around X,
+    // so they line up in a horizontal row for the export) — apply THAT orientation to the
+    // geometry itself before centering/scaling, or the gem shows in the wrong, unintended
+    // pose (this was visibly wrong on the first load: flat oversized panels, not a standing
+    // faceted stone). node.updateMatrix() bakes position+rotation+scale into one matrix;
+    // we only want the rotation, so re-derive a rotation-only matrix from the node's quaternion.
+    node.updateMatrix();
+    const rotOnly = new THREE.Matrix4().makeRotationFromQuaternion(node.quaternion);
+    geo.applyMatrix4(rotOnly);
+    const { size } = centerAndScaleGeometry(geo, 1.9);
+    coreMesh.geometry.dispose();
+    coreMesh.geometry = geo;
+    rebuildGoldFiligree(geo, 14, 1.012);   // lower angle threshold — real gem has many small facets
+
+    // Re-seed the internal veins to fit the REAL gem's proportions (Princess is a flatter,
+    // squarer box than the tall hex prism the veins were originally tuned for).
+    coreGroup.remove(veins);
+    veins = makeVeins(31, { hx: size.x * 0.32, hy: size.y * 0.32, hz: size.z * 0.32 });
+    coreGroup.add(veins);
+
+    // Emboss sits just proud of the real front-most facet, wherever that ends up.
+    emb.position.set(0, 0, geo.boundingBox.max.z + 0.02);
+
+    // Shards reuse a small clone of the SAME real gem, so debris matches the hero stone.
+    // Same rotation fix as the hero geometry above (node's baked -90° X orientation).
+    const shardGeo2 = node.geometry.clone();
+    shardGeo2.applyMatrix4(rotOnly);
+    centerAndScaleGeometry(shardGeo2, 0.16);
+    shards.geometry.dispose();
+    shards.geometry = shardGeo2;
+  },
+  undefined,
+  (err) => console.warn('[core] gems.gltf failed to load — keeping procedural gem', err)
+);
 
 // ══════════════════════════════════════════════════════════════════
 // LIQUID-GLASS RIBBONS — smooth translucent bands orbiting the gem, with a
