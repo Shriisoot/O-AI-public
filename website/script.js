@@ -292,9 +292,9 @@ const emeraldMat = new THREE.MeshPhysicalMaterial({
   // attenuationDistance is the master glow-through knob; the shader now multiplies it
   // 0.5..1.8x per zone (and ~2.4x along fractures), so 0.5 gives dark zones ~0.25 (deep
   // teal-black) and glow zones ~0.9 (light survives + glows out the thin edges).
-  attenuationColor: new THREE.Color(0x1f9c5a), attenuationDistance: 0.5,
-  roughness: 0.06, metalness: 0.0, clearcoat: 0.62, clearcoatRoughness: 0.05,
-  specularIntensity: 1.0, specularColor: 0xffffff, envMapIntensity: 1.45,
+  attenuationColor: new THREE.Color(0x1f9c5a), attenuationDistance: 0.72,
+  roughness: 0.06, metalness: 0.0, clearcoat: 0.72, clearcoatRoughness: 0.045,
+  specularIntensity: 1.0, specularColor: 0xffffff, envMapIntensity: 1.7,
   iridescence: 0.08, iridescenceIOR: 1.3, iridescenceThicknessRange: [120, 400],
   dispersion: 2.5,
   emissive: 0x000000, emissiveIntensity: 0.0,
@@ -377,14 +377,14 @@ emeraldMat.onBeforeCompile = (sh) => {
     `material.attenuationColor = attenuationColor;
      {
        float atten = attenuationDistance;
-       atten *= mix(0.5, 1.2, smoothstep(0.22,0.82,eZone));   // dark teal-black <-> glowing emerald
-       atten *= mix(1.0, 0.45, eVeins);                       // warm mineral veins are denser
-       atten *= mix(1.0, 0.35, eIncl);                        // inclusions block light
+       atten *= mix(0.72, 1.35, smoothstep(0.22,0.82,eZone)); // brighter, more see-through emerald
+       atten *= mix(1.0, 0.5, eVeins);                        // warm mineral veins are denser
+       atten *= mix(1.0, 0.42, eIncl);                        // inclusions block light
        atten  = mix(atten, atten*1.5, eFrac);                 // cleavage lets light shoot through
        material.attenuationDistance = max(atten, 0.05);
        vec3 ac = attenuationColor;
        ac = mix(ac, vec3(0.55,0.36,0.14), eVeins*0.75);       // golden-brown matrix (LINEAR)
-       ac = mix(ac, vec3(0.04,0.20,0.19), (1.0-smoothstep(0.18,0.6,eZone))*0.55); // near-black teal
+       ac = mix(ac, vec3(0.05,0.24,0.22), (1.0-smoothstep(0.18,0.6,eZone))*0.38); // teal shadows (lighter)
        material.attenuationColor = ac;
      }`
   );
@@ -627,36 +627,45 @@ void main(){
   gl_Position=projectionMatrix*viewMatrix*world; }`;
 const LIQUID_FS = `
 precision highp float;
-uniform float uTime, uIntensity, uQuality;
+uniform float uTime, uIntensity, uQuality, uRefract;
+uniform vec2  uInvRes;
 uniform vec3  uEdge, uLightDir;
+uniform sampler2D uScene;                       // the rendered scene WITHOUT the liquid
 varying float vU, vSeed, vField, vBody;
 varying vec3  vWN, vWP;
 float loopDist(float a,float b){ float d=abs(a-b); return min(d,1.0-d); }
-vec3 envSample(vec3 d){                        // procedural dark-green env (LINEAR, no texture)
+vec3 envSample(vec3 d){                         // faint dark-room reflection (NOT a mirror)
   float up=d.y*0.5+0.5;
-  vec3 c=mix(vec3(0.015,0.045,0.030),vec3(0.05,0.13,0.085),up);
-  c+=pow(max(d.y,0.0),6.0)*vec3(0.18,0.34,0.24);                      // overhead green key
-  c+=pow(max(dot(d,vec3(0.0,0.15,-1.0)),0.0),3.0)*vec3(0.05,0.20,0.12); // gem backglow (-Z)
+  vec3 c=mix(vec3(0.010,0.028,0.020),vec3(0.028,0.075,0.052),up);
+  c+=pow(max(d.y,0.0),8.0)*vec3(0.05,0.12,0.085);
   return c; }
 void main(){
   vec3 N=normalize(vWN); if(!gl_FrontFacing) N=-N;
   vec3 V=normalize(cameraPosition-vWP);
   float F=pow(1.0-max(dot(N,V),0.0),4.0);
-  // volumetric green grafted from the SDF candidate: thin necks glow bright emerald,
-  // fat bulges go deep teal (vField = local metaball thickness).
-  vec3 tint=mix(vec3(0.62,1.15,0.80), vec3(0.10,0.42,0.30), smoothstep(0.2,1.25,vField));
-  vec3 refr=envSample(refract(-V,N,0.75))*tint;                      // green-tinted see-through
-  vec3 refl=envSample(reflect(-V,N));
-  vec3 col=mix(refr,refl,clamp(0.12+0.7*F,0.0,1.0));
-  vec3 H=normalize(V+uLightDir);
-  float spec=pow(max(dot(N,H),0.0),150.0);                          // tighter → a point, not a band
-  col+=spec*vec3(0.7,0.78,0.72)*uQuality;                           // wet catch-light (slightly green, tamer)
-  col+=uEdge*F*1.15;                                                 // jade Fresnel edge
-  col+=uEdge*(0.5+0.5*sin(vU*34.0-uTime*1.6+vSeed*6.28))*0.10*vBody; // shimmer along length
-  float head=exp(-70.0*pow(loopDist(vU,fract(uTime*0.03+vSeed)),2.0));
-  col+=vec3(0.28,1.0,0.60)*head*(0.30+0.6*F)*uQuality;             // green light-run (gentler bloom)
-  float a=clamp(0.05+0.5*F+spec*0.6+head*0.4,0.0,1.0)*vBody*uIntensity;
-  if(a<0.004) discard;
+  // ── SCREEN-SPACE REFRACTION: bend the ACTUAL scene behind the water → real see-through
+  //    glass/water (this is what stops it reading as a mirror or a glowing ribbon). ──
+  vec2 suv = gl_FragCoord.xy * uInvRes;
+  vec3 vN  = mat3(viewMatrix) * N;                                  // view-space normal
+  vec2 off = vN.xy * uRefract * (1.0 - 0.5*F);                      // bend head-on, straighten at grazing
+  vec3 behind = texture2D(uScene, clamp(suv + off, 0.002, 0.998)).rgb;
+  // GREEN water absorption of the transmitted view (keeps it emerald, not milky-white):
+  // thin necks are clear green, bulges deepen to teal.
+  vec3 absorb = mix(vec3(0.34,0.86,0.52), vec3(0.10,0.40,0.26), smoothstep(0.2,1.25,vField));
+  vec3 transmitted = behind * absorb * 0.65;                       // darker → water reads clear, not glowing
+  vec3 refl = envSample(reflect(-V,N));
+  vec3 col = mix(transmitted, refl, F*0.22);                        // mostly see-through; a touch of edge reflection
+  col += uEdge * F * 0.85;                                          // crisp green light along the water edge
+  col += uEdge * (0.5+0.5*sin(vU*30.0-uTime*1.5+vSeed*6.28)) * 0.05 * vBody;  // faint inner shimmer
+  float head = exp(-80.0*pow(loopDist(vU,fract(uTime*0.03+vSeed)),2.0));
+  col += vec3(0.13,0.55,0.33) * head * (0.30+0.5*F) * uQuality;     // travelling green light-run (tamer)
+  vec3 H = normalize(V+uLightDir);
+  float spec = pow(max(dot(N,H),0.0), 95.0);                        // tighter, dimmer sheen — no milky wash
+  col += spec * vec3(0.11,0.16,0.13) * uQuality;                    // subtle wet water sheen
+  // EDGE-DOMINANT alpha: the body is almost invisible (you see the dark bg / gem through it),
+  // the bright green Fresnel rim defines a thin delicate water line — the reference read.
+  float a = clamp(vBody*(0.14+0.80*F), 0.0, 1.0) * (0.6 + 0.4*uIntensity);
+  if(a<0.01) discard;
   gl_FragColor=vec4(col,a); }`;                                      // LINEAR — OutputPass tonemaps
 const DROP_VS = `
 attribute float aSeed;
@@ -669,22 +678,26 @@ void main(){
   gl_Position=projectionMatrix*viewMatrix*world; }`;
 const DROP_FS = `
 precision highp float;
-uniform float uTime,uIntensity,uQuality;
+uniform float uTime,uIntensity,uQuality,uRefract;
+uniform vec2 uInvRes;
 uniform vec3 uTint,uEdge,uLightDir;
+uniform sampler2D uScene;
 varying vec3 vWN,vWP; varying float vSeed;
 vec3 envSample(vec3 d){ float up=d.y*0.5+0.5;
-  vec3 c=mix(vec3(0.015,0.045,0.030),vec3(0.05,0.13,0.085),up);
-  c+=pow(max(d.y,0.0),6.0)*vec3(0.18,0.34,0.24);
-  c+=pow(max(dot(d,vec3(0.0,0.15,-1.0)),0.0),3.0)*vec3(0.05,0.20,0.12); return c; }
+  return mix(vec3(0.010,0.028,0.020),vec3(0.028,0.075,0.052),up); }
 void main(){
   vec3 N=normalize(vWN), V=normalize(cameraPosition-vWP);
   float F=pow(1.0-max(dot(N,V),0.0),4.0);
-  vec3 col=mix(envSample(refract(-V,N,0.72))*uTint, envSample(reflect(-V,N)), clamp(0.15+0.7*F,0.0,1.0));
+  // screen-space refraction → real glassy water droplets that show the scene bent through them
+  vec2 suv = gl_FragCoord.xy * uInvRes;
+  vec3 vN  = mat3(viewMatrix) * N;
+  vec3 behind = texture2D(uScene, clamp(suv + vN.xy*uRefract*1.7, 0.002, 0.998)).rgb;
+  vec3 col = mix(behind*uTint, envSample(reflect(-V,N)), F*0.28);
+  col += uEdge*F*0.9;                                                // green rim
   vec3 H=normalize(V+uLightDir);
-  col+=pow(max(dot(N,H),0.0),120.0)*vec3(1.0)*uQuality;              // wet catch-light (tamer)
-  col+=uEdge*F*1.2;                                                  // green rim
-  col+=vec3(0.26,0.95,0.58)*step(0.6,fract(vSeed*7.31))*(0.22+0.45*F)*uQuality; // glowing subset
-  gl_FragColor=vec4(col, clamp(0.22+0.6*F,0.0,1.0)*uIntensity); }`;
+  col += pow(max(dot(N,H),0.0),80.0)*vec3(0.42)*uQuality;            // soft catch-light
+  col += vec3(0.20,0.78,0.46)*step(0.6,fract(vSeed*7.31))*(0.20+0.4*F)*uQuality; // glowing subset
+  gl_FragColor=vec4(col, clamp(0.42+0.5*F,0.0,1.0)*(0.6+0.4*uIntensity)); }`;
 
 // LIQUID lives on coreScene (NOT coreGroup) → slides for the reveal, never inherits gem spin.
 const liquidGroup = new THREE.Group(); coreScene.add(liquidGroup);
@@ -727,8 +740,9 @@ function buildLiquidStream(curve, seed) {
   g.setIndex(idx); g.computeBoundingSphere(); g.boundingSphere.radius += 1.0;        // warp slack
   const uniforms = {
     uTime: { value: 0 }, uIntensity: { value: 0.6 }, uQuality: { value: 1.0 },
-    uWarp: { value: 0.42 }, uRadius: { value: 0.17 },
+    uWarp: { value: 0.42 }, uRadius: { value: 0.13 },
     uEdge: { value: LIQ_EDGE.clone() }, uLightDir: { value: _uLightDir.clone() },
+    uScene: { value: null }, uInvRes: { value: new THREE.Vector2(1 / innerWidth, 1 / innerHeight) }, uRefract: { value: 0.06 },
   };
   const mat = new THREE.ShaderMaterial({
     uniforms, vertexShader: LIQUID_VS, fragmentShader: LIQUID_FS,
@@ -754,6 +768,7 @@ const dropGeo = new THREE.IcosahedronGeometry(1, 2);
 const dropUniforms = {
   uTime: { value: 0 }, uIntensity: { value: 0.7 }, uQuality: { value: 1.0 },
   uTint: { value: LIQ_TINT.clone() }, uEdge: { value: LIQ_EDGE.clone() }, uLightDir: { value: _uLightDir.clone() },
+  uScene: { value: null }, uInvRes: { value: new THREE.Vector2(1 / innerWidth, 1 / innerHeight) }, uRefract: { value: 0.05 },
 };
 const dropMat = new THREE.ShaderMaterial({
   uniforms: dropUniforms, vertexShader: DROP_VS, fragmentShader: DROP_FS,
@@ -846,12 +861,12 @@ function stepDroplets(now) {
 function makeFloorTex() {
   const c = document.createElement('canvas'); c.width = c.height = 256;
   const x = c.getContext('2d'), g = x.createRadialGradient(128, 128, 0, 128, 128, 128);
-  g.addColorStop(0, 'rgba(84,228,142,0.62)'); g.addColorStop(0.5, 'rgba(34,132,78,0.20)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+  g.addColorStop(0, 'rgba(70,206,126,0.5)'); g.addColorStop(0.5, 'rgba(30,120,72,0.17)'); g.addColorStop(1, 'rgba(0,0,0,0)');
   x.fillStyle = g; x.fillRect(0, 0, 256, 256);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
 const floor = new THREE.Mesh(new THREE.PlaneGeometry(14, 14),
-  new THREE.MeshBasicMaterial({ map: makeFloorTex(), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.6 }));
+  new THREE.MeshBasicMaterial({ map: makeFloorTex(), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.42 }));
 floor.rotation.x = -Math.PI / 2; floor.position.y = -2.7;
 coreScene.add(floor);
 
@@ -948,6 +963,9 @@ const FinishShader = {
     }`,
 };
 let coreComposer = null, coreDepthTex = null, finishPass = null;
+// Half-res capture of the scene WITHOUT the liquid → the screen-space refraction source the
+// water/droplet shaders sample (uScene). Recreated in buildCoreComposer so it tracks size/tier.
+let liquidSceneRT = null;
 // S8 adaptive perf tier: 0 = full, 1 = reduced (lower DPR + softer DoF), 2 = minimal
 // (DPR 1, DoF off, dust hidden). Rebuilding the composer is the clean way to change DPR
 // because buildCoreComposer recreates the shared DepthTexture at the matching size.
@@ -962,6 +980,14 @@ function buildCoreComposer() {
   const c = new EffectComposer(renderer);
   c.setSize(innerWidth, innerHeight);
   c.setPixelRatio(dpr);
+  // Screen-space refraction source: half-res scene capture. gl_FragCoord in the liquid FS
+  // ranges over the composer target (innerWidth*dpr) so uInvRes maps it to [0,1]; the RT's
+  // own half-res only affects sample sharpness (refraction blurs it anyway).
+  const rw = Math.max(2, Math.floor(innerWidth * dpr)), rh = Math.max(2, Math.floor(innerHeight * dpr));
+  if (liquidSceneRT) liquidSceneRT.dispose();
+  liquidSceneRT = new THREE.WebGLRenderTarget(Math.floor(rw * 0.5), Math.floor(rh * 0.5));
+  for (const u of liquidTubeU) u.uInvRes.value.set(1 / rw, 1 / rh);
+  dropUniforms.uInvRes.value.set(1 / rw, 1 / rh);
   // shared DepthTexture on both ping-pong targets so FinishPass's DoF can read scene depth
   coreDepthTex = new THREE.DepthTexture(Math.floor(innerWidth * dpr), Math.floor(innerHeight * dpr));
   coreDepthTex.type = THREE.UnsignedShortType;
@@ -970,7 +996,9 @@ function buildCoreComposer() {
   c.addPass(new RenderPass(coreScene, coreCamera));
   // LINEAR HDR bloom — gem body stays sub-0.78 (sharp); only edge highlights, transmitted
   // glow, ribbon heads and HDR motes halo. No uniform green flood.
-  c.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.5, 0.32, 0.78));
+  // Softer, dreamier bloom: bigger radius spreads the green highlights into a cinematic haze
+  // instead of hard hot spots; threshold 0.80 keeps the gem body + water bodies out of it.
+  c.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.55, 0.6, 0.80));
   c.addPass(new OutputPass());   // the ONE and only ACES + sRGB
   finishPass = new ShaderPass(FinishShader);
   finishPass.uniforms.tDepth.value = coreDepthTex;
@@ -1165,6 +1193,19 @@ function frame() {
     installCoreEnv();               // one-time, requires renderer to exist
     const composer = ensureCoreComposer();
     stepCore();
+    // Capture the scene WITHOUT the liquid → the water's screen-space refraction source.
+    // (perfTier 2 skips it to save the extra scene render; the shader falls back to a black
+    // sample, which still reads as transparent water over the dark background.)
+    if (liquidSceneRT && perfTier < 2) {
+      liquidGroup.visible = false;
+      renderer.setRenderTarget(liquidSceneRT);
+      renderer.render(coreScene, coreCamera);       // autoClear clears the RT first
+      renderer.setRenderTarget(null);
+      liquidGroup.visible = true;
+      const tex = liquidSceneRT.texture;
+      for (const u of liquidTubeU) u.uScene.value = tex;
+      dropUniforms.uScene.value = tex;
+    }
     if (composer) composer.render();
     else renderer.render(coreScene, coreCamera);   // fallback if composer failed
     trackPerf(performance.now());   // adaptive tier only measures the heavy core phase
