@@ -226,9 +226,9 @@ function makeBacklightTexture() {
   const s = 256, cv = document.createElement('canvas'); cv.width = cv.height = s;
   const g = cv.getContext('2d');
   const grd = g.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
-  grd.addColorStop(0.00, 'rgba(178, 255, 208, 1.0)');   // luminous emerald-white core (not pure white)
-  grd.addColorStop(0.32, 'rgba(84, 226, 148, 0.90)');   // wide bright zone → glowing heart, not a pinpoint
-  grd.addColorStop(0.64, 'rgba(24, 112, 68, 0.40)');
+  grd.addColorStop(0.00, 'rgba(120, 205, 158, 0.80)');  // dimmer emerald core — a soft glow, not a hot lens
+  grd.addColorStop(0.34, 'rgba(52, 165, 105, 0.60)');   // wide bright zone → glowing heart, not a pinpoint
+  grd.addColorStop(0.66, 'rgba(16, 82, 50, 0.28)');
   grd.addColorStop(1.00, 'rgba(0, 0, 0, 0.0)');          // transparent rim kills the square silhouette
   g.fillStyle = grd; g.fillRect(0, 0, s, s);
   const tex = new THREE.CanvasTexture(cv);
@@ -236,7 +236,7 @@ function makeBacklightTexture() {
   return tex;
 }
 const backCard = new THREE.Mesh(
-  new THREE.PlaneGeometry(5.6, 5.6),
+  new THREE.PlaneGeometry(6.5, 6.5),
   new THREE.MeshBasicMaterial({ map: makeBacklightTexture(), transparent: true,
     depthWrite: false, blending: THREE.NormalBlending, toneMapped: true })
 );
@@ -289,40 +289,106 @@ const emeraldGeo = makeRawEmeraldGeo(7);
 // normal on top of the flat facets; and a white facet-EDGE highlight that bloom picks up.
 const emeraldMat = new THREE.MeshPhysicalMaterial({
   color: 0xffffff, transmission: 0.96, ior: 1.57, thickness: 2.6,
-  attenuationColor: new THREE.Color(0x1f9c5a), attenuationDistance: 0.42,
-  roughness: 0.06, metalness: 0.0, clearcoat: 0.45, clearcoatRoughness: 0.06,
-  specularIntensity: 1.0, specularColor: 0xffffff, envMapIntensity: 1.25,
-  iridescence: 0.12, iridescenceIOR: 1.3, iridescenceThicknessRange: [120, 400],
-  dispersion: 2.0,
+  // attenuationDistance is the master glow-through knob; the shader now multiplies it
+  // 0.5..1.8x per zone (and ~2.4x along fractures), so 0.5 gives dark zones ~0.25 (deep
+  // teal-black) and glow zones ~0.9 (light survives + glows out the thin edges).
+  attenuationColor: new THREE.Color(0x1f9c5a), attenuationDistance: 0.5,
+  roughness: 0.06, metalness: 0.0, clearcoat: 0.62, clearcoatRoughness: 0.05,
+  specularIntensity: 1.0, specularColor: 0xffffff, envMapIntensity: 1.45,
+  iridescence: 0.08, iridescenceIOR: 1.3, iridescenceThicknessRange: [120, 400],
+  dispersion: 2.5,
   emissive: 0x000000, emissiveIntensity: 0.0,
   transparent: false, depthWrite: true, flatShading: true,
 });
 emeraldMat.onBeforeCompile = (sh) => {
   sh.uniforms.uTime = { value: 0 };
   emeraldMat.userData.sh = sh;
+
+  // VERTEX — object-space position varying (welds the internal pattern to the crystal)
   sh.vertexShader = sh.vertexShader
     .replace('#include <common>', '#include <common>\nvarying vec3 vObjPos;')
     .replace('#include <begin_vertex>', '#include <begin_vertex>\nvObjPos = position;');
+
+  // (A) FRAGMENT <common> — noise helpers (LINEAR). fbm/ridge = veins, plane-distance =
+  // cleavage fractures, sphere blobs = jardín inclusions.
   sh.fragmentShader = sh.fragmentShader
     .replace('#include <common>', `#include <common>
       varying vec3 vObjPos; uniform float uTime;
-      float hashE(vec3 p){return fract(sin(dot(p,vec3(27.1,57.7,113.5)))*43758.5);}
+      float hashE(vec3 p){return fract(sin(dot(p,vec3(27.1,57.7,113.5)))*43758.5453);}
       float vnoiseE(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
         return mix(mix(mix(hashE(i),hashE(i+vec3(1,0,0)),f.x),mix(hashE(i+vec3(0,1,0)),hashE(i+vec3(1,1,0)),f.x),f.y),
                    mix(mix(hashE(i+vec3(0,0,1)),hashE(i+vec3(1,0,1)),f.x),mix(hashE(i+vec3(0,1,1)),hashE(i+vec3(1,1,1)),f.x),f.y),f.z);}
+      float fbmE(vec3 p){float a=0.5,s=0.0;for(int i=0;i<4;i++){s+=a*vnoiseE(p);p*=2.02;a*=0.5;}return s;}
+      float ridgeE(vec3 p){float n=fbmE(p);n=1.0-abs(n*2.0-1.0);return n*n;}
+      float fracturePlanesE(vec3 p){
+        float d=1e3;
+        d=min(d,abs(dot(p,normalize(vec3( 0.70,0.20,0.68)))-0.15));
+        d=min(d,abs(dot(p,normalize(vec3(-0.30,0.90,0.25)))+0.35));
+        d=min(d,abs(dot(p,normalize(vec3( 0.15,-0.50,0.85)))-0.55));
+        float warp=(fbmE(p*2.3)-0.5)*0.25;
+        return smoothstep(0.06,0.0,d+warp);}
+      float inclusionsE(vec3 p){
+        float m=0.0;
+        for(int i=0;i<5;i++){float fi=float(i);
+          vec3 c=(vec3(hashE(vec3(fi,1.0,2.0)),hashE(vec3(fi,5.0,9.0)),hashE(vec3(fi,3.0,7.0)))*2.0-1.0)*1.15;
+          m=max(m,smoothstep(0.22,0.0,length(p-c)));}
+        return m;}
       vec3 triNoiseNormalE(vec3 p){
         float nx=vnoiseE(p*9.0+vec3(uTime*0.02,0.0,0.0));
         float ny=vnoiseE(p*9.0+37.0);
         float nz=vnoiseE(p*9.0+91.0);
         return normalize(vec3(nx-0.5,ny-0.5,nz-0.5));}`)
+
+  // (B) ROUGHNESS — compute ALL internal fields ONCE (reused in normal + transmission),
+  // per-face reflection variance, fracture/inclusion roughening, gentle surface zoning.
     .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-      float frostE = vnoiseE(vObjPos*4.0);
-      roughnessFactor = mix(0.06, 0.22, smoothstep(0.35, 0.75, frostE));`)
+      vec3  eP     = vObjPos;
+      vec3  eG1    = dFdx(eP), eG2 = dFdy(eP);
+      vec3  eFaceN = normalize(cross(eG1, eG2) + 1e-6);      // stable object-space per-face key
+      float eFaceId= hashE(floor(eFaceN*7.0)+0.5);
+      float eZone  = fbmE(eP*1.25 + 11.0);
+      float eVeins = ridgeE(eP*3.1);
+      float eFrac  = fracturePlanesE(eP);
+      float eIncl  = inclusionsE(eP);
+      float eFrost = fbmE(eP*4.0);
+      float eRgh   = mix(0.05, 0.20, smoothstep(0.35,0.75,eFrost));
+      eRgh = mix(eRgh, eRgh+0.14, eFaceId);                  // per-face reflection variance
+      eRgh += 0.30*eFrac + 0.35*eIncl;                       // cleavage + matte inclusions
+      roughnessFactor = clamp(eRgh, 0.03, 0.6);
+      diffuseColor.rgb *= mix(vec3(0.80,0.90,0.85), vec3(1.06,1.08,1.03), smoothstep(0.2,0.8,eZone));`)
+
+  // (C) NORMAL — micro imperfection + per-face tilt (env varies facet-to-facet) + WHITE,
+  // sharper, top-weighted edge highlight (bloom-bait for the wet top speculars).
     .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-      normal = normalize(normal + 0.05 * triNoiseNormalE(vObjPos));
-      float edgeE = smoothstep(0.0, 1.0, length(fwidth(nonPerturbedNormal)) * 8.0);
+      normal = normalize(normal
+        + 0.045*triNoiseNormalE(eP)
+        + 0.020*(vec3(eFaceId, hashE(eFaceN+3.1), hashE(eFaceN+7.7))-0.5));
+      float edgeE = clamp(length(fwidth(nonPerturbedNormal))*12.0, 0.0, 1.0);
       float rimE  = pow(1.0 - abs(dot(normal, normalize(vViewPosition))), 4.0);
-      diffuseColor.rgb += edgeE * rimE * vec3(0.8, 1.0, 0.9) * 0.6;`);
+      vec3  upV   = normalize((viewMatrix*vec4(0.0,1.0,0.0,0.0)).xyz);
+      float topW  = 0.5 + 0.5*clamp(dot(normalize(normal), upV), 0.0, 1.0);
+      diffuseColor.rgb += edgeE*rimE*topW*vec3(1.0)*0.9;`);
+
+  // (D) TRANSMISSION — the internal COLOR VARIATION lives here: modulate the per-fragment
+  // attenuation of the TRANSMITTED backlight (glow stays transmitted, emissive stays 0).
+  // Patch the live r0.180 chunk then splice it in (a string mismatch degrades to a no-op).
+  const TF = THREE.ShaderChunk.transmission_fragment.replace(
+    'material.attenuationColor = attenuationColor;',
+    `material.attenuationColor = attenuationColor;
+     {
+       float atten = attenuationDistance;
+       atten *= mix(0.5, 1.2, smoothstep(0.22,0.82,eZone));   // dark teal-black <-> glowing emerald
+       atten *= mix(1.0, 0.45, eVeins);                       // warm mineral veins are denser
+       atten *= mix(1.0, 0.35, eIncl);                        // inclusions block light
+       atten  = mix(atten, atten*1.5, eFrac);                 // cleavage lets light shoot through
+       material.attenuationDistance = max(atten, 0.05);
+       vec3 ac = attenuationColor;
+       ac = mix(ac, vec3(0.55,0.36,0.14), eVeins*0.75);       // golden-brown matrix (LINEAR)
+       ac = mix(ac, vec3(0.04,0.20,0.19), (1.0-smoothstep(0.18,0.6,eZone))*0.55); // near-black teal
+       material.attenuationColor = ac;
+     }`
+  );
+  sh.fragmentShader = sh.fragmentShader.replace('#include <transmission_fragment>', TF);
 };
 const coreMesh = new THREE.Mesh(emeraldGeo, emeraldMat);
 coreGroup.add(coreMesh);
@@ -377,6 +443,11 @@ coreScene.environmentRotation = new THREE.Euler();
 const goldMat = new THREE.MeshStandardMaterial({ color: 0xc4922c, metalness: 1.0, roughness: 0.33, envMapIntensity: 1.7 });
 const goldGrp = new THREE.Group();
 coreGroup.add(goldGrp);
+// The reference is a RAW crystal with NO applied gold jewelry — the warm accents there are
+// golden-brown MINERAL MATRIX seen through the stone, which the emerald's (D) transmission
+// splice now reproduces (eVeins). The metallic filigree read as an artificial cage, so it's
+// hidden (survives rebuildGoldFiligree, which only clears/adds children). Flip to re-enable.
+goldGrp.visible = false;
 // Rebuildable (not just an init-time IIFE) so swapping in the real gem model can
 // regenerate the seam filigree from its ACTUAL facet edges instead of the procedural
 // stone's. angleThreshold lower (14) for the real gem — it has many small facets, so
@@ -500,34 +571,23 @@ new GLTFLoader().load(
 );
 
 // ══════════════════════════════════════════════════════════════════
-// LIQUID-GLASS RIBBONS — smooth translucent bands orbiting the gem, with a
-// travelling DISSOLVE so parts fade out then reappear (the "disappear a little,
-// comes back"). Fresnel glass shader (faint body, lit rims) at MEDIUM volume.
-// Outputs LINEAR color — OutputPass tone-maps at the end, so NO in-shader
-// tonemapping (that would double-tonemap). Not transmissive → no extra
-// transmission passes.
+// LIVING-LIQUID ORBIT — three ROUND glass tubes (real circular cross-section, so the
+// Fresnel/specular wrap AROUND a body, never a flat strip) whose radius is a 1D-metaball
+// bead field travelling along the arc: it BULGES where beads pile, NECKS to a thread in the
+// troughs, and an erosion alpha-mask BREAKS the stream into blobs that later RECONNECT —
+// mercury / water-in-zero-g, not a ribbon. A curl-noise field ripples the whole spine. One
+// InstancedMesh of refractive glass DROPLETS sheds outward from the beads and re-merges.
+// Refraction is procedural env (LINEAR, no extra pass, gem stays the only transmissive mesh);
+// the volumetric green is grafted from the SDF candidate — thin necks glow bright emerald,
+// fat bulges go deep teal. Lives on coreScene (NOT coreGroup) → slides for the reveal but is
+// mathematically INDEPENDENT of the crystal's spin. Outputs LINEAR (OutputPass tonemaps).
 // ══════════════════════════════════════════════════════════════════
-const ribbonGroup = new THREE.Group(); coreGroup.add(ribbonGroup);
-function ribbonCurve(rx, rz, tilt, yaw, warp, ph) {
-  const p = [], M = 7;
-  for (let k = 0; k < M; k++) {
-    const a = ph + k / M * 6.2832;
-    const v = new THREE.Vector3(Math.cos(a) * rx, Math.sin(a * 2 + ph) * warp, Math.sin(a) * rz);
-    v.applyEuler(new THREE.Euler(tilt, yaw, 0));
-    p.push(v);
-  }
-  return new THREE.CatmullRomCurve3(p, true, 'catmullrom', 0.5);
-}
-// LIVING-LIQUID ribbon shaders. GPU-driven from static buffers (ONE draw call each, zero
-// per-frame CPU): a curl-noise flow field warps the SHARED centerline (edges stay welded),
-// 3D-fbm erosion opens holes that reform, a width-noise necks the band to split it, and
-// three incommensurate travelling HEADS carry the only HDR (blooming) light. Outputs LINEAR.
-const RIBBON_VS = `
-uniform float uTime, uWarp, uWidth, uFlow;
-attribute vec3  aCenter, aBinormal;
-attribute float aSide, aU, aSeed;
-varying float vU, vFres, vWidth, vSeed, vFlow;
-varying vec3  vWLocal;
+const LIQUID_VS = `
+uniform float uTime, uWarp, uRadius;
+attribute float aU, aTheta, aSeed;
+attribute vec3  aCenter, aN, aB;
+varying float vU, vSeed, vField, vBody;
+varying vec3  vWN, vWP;
 vec3 hash3(vec3 p){ p=vec3(dot(p,vec3(127.1,311.7,74.7)),dot(p,vec3(269.5,183.3,246.1)),dot(p,vec3(113.5,271.9,124.6)));
   return fract(sin(p)*43758.5453)*2.0-1.0; }
 float vnoise(vec3 p){ vec3 i=floor(p),f=fract(p),u=f*f*(3.0-2.0*f);
@@ -535,100 +595,196 @@ float vnoise(vec3 p){ vec3 i=floor(p),f=fract(p),u=f*f*(3.0-2.0*f);
                  mix(dot(hash3(i+vec3(0,1,0)),f-vec3(0,1,0)),dot(hash3(i+vec3(1,1,0)),f-vec3(1,1,0)),u.x),u.y),
              mix(mix(dot(hash3(i+vec3(0,0,1)),f-vec3(0,0,1)),dot(hash3(i+vec3(1,0,1)),f-vec3(1,0,1)),u.x),
                  mix(dot(hash3(i+vec3(0,1,1)),f-vec3(0,1,1)),dot(hash3(i+vec3(1,1,1)),f-vec3(1,1,1)),u.x),u.y),u.z); }
-float pot(vec3 p){ return vnoise(p)+0.5*vnoise(p*2.03+11.0)+0.25*vnoise(p*4.11+29.0); }
+float pot(vec3 p){ return vnoise(p)+0.5*vnoise(p*2.03+11.0); }
 vec3 curl(vec3 p){ const float e=0.15; vec2 d=vec2(e,0.0);
   float x=pot(p+vec3(0,17,0)+d.yxy)-pot(p+vec3(0,17,0)-d.yxy);
   float y=pot(p+vec3(31,0,0)+d.yyx)-pot(p+vec3(31,0,0)-d.yyx);
   float z=pot(p+vec3(0,0,53)+d.xyy)-pot(p+vec3(0,0,53)-d.xyy);
   return vec3(x,y,z)/(2.0*e); }
+float loopDist(float a,float b){ float d=abs(a-b); return min(d,1.0-d); }
+float beadField(float u,float t,float seed){          // 1D metaball chain: bulge/neck/merge
+  float r=0.0;
+  for(int k=0;k<4;k++){ float fk=float(k);
+    float c=fract(seed*0.13+fk*0.23+t*(0.020+0.010*fk));
+    float amp=0.55+0.45*sin(t*(0.6+0.35*fk)+fk*2.1+seed*5.0);
+    float dd=loopDist(u,c);
+    r+=amp*exp(-dd*dd*34.0);
+  }
+  return r; }
 void main(){
   vU=aU; vSeed=aSeed;
-  vec3 q1=aCenter*0.55+vec3(0.0,0.0,uTime*0.043);
-  vec3 q2=aCenter*0.55+vec3(uTime*0.067,uTime*0.031,0.0);
-  vec3 flow=curl(q1)+0.6*curl(q2*1.7+7.0);
-  vFlow=dot(flow,aBinormal);
-  vec3 center=aCenter+flow*uWarp;
-  float wN=pot(aCenter*0.9+vec3(0.0,uTime*0.05,aSeed*10.0));
-  vWidth=clamp(0.35+0.9*wN,0.0,1.35);
-  float halfW=uWidth*vWidth;
-  vec3 wp=center+aBinormal*aSide*halfW;
+  vec3 q1=aCenter*0.5+vec3(0.0,0.0,uTime*0.05);
+  vec3 q2=aCenter*0.5+vec3(uTime*0.037,uTime*0.021,0.0);
+  vec3 center=aCenter+(curl(q1)+0.5*curl(q2*1.9+7.0))*uWarp;    // shared low-freq ripple
+  float field=beadField(aU,uTime,aSeed); vField=field;
+  float ero=0.5+0.5*sin(aU*18.0 - uTime*0.9 + vnoise(aCenter*1.3+uTime*0.1)*4.0);
+  vBody=smoothstep(0.12,0.42,field)*smoothstep(0.15,0.55,ero);  // split / reconnect
+  float rad=uRadius*(0.16+1.05*field);                          // bulge / neck thickness
+  vec3 nrm=normalize(cos(aTheta)*aN+sin(aTheta)*aB);            // ROUND cross-section normal
+  vec3 wp=center+nrm*rad;
   vec4 world=modelMatrix*vec4(wp,1.0);
-  vec3 wn=normalize(mat3(modelMatrix)*cross(aBinormal,vec3(0.0,1.0,0.001)));
-  vec3 Vv=normalize(cameraPosition-world.xyz);
-  vFres=pow(1.0-abs(dot(wn,Vv)),3.0);
-  vWLocal=wp;
+  vWN=normalize(mat3(modelMatrix)*nrm); vWP=world.xyz;
   gl_Position=projectionMatrix*viewMatrix*world; }`;
-const RIBBON_FS = `
+const LIQUID_FS = `
 precision highp float;
-uniform float uTime, uIntensity;
-uniform vec3  uTint, uEdge, uHot;
-varying float vU, vFres, vWidth, vSeed, vFlow;
-varying vec3  vWLocal;
-float h31(vec3 p){ return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453); }
-float vn(vec3 p){ vec3 i=floor(p),f=fract(p),u=f*f*(3.0-2.0*f);
-  return mix(mix(mix(h31(i+vec3(0,0,0)),h31(i+vec3(1,0,0)),u.x),mix(h31(i+vec3(0,1,0)),h31(i+vec3(1,1,0)),u.x),u.y),
-             mix(mix(h31(i+vec3(0,0,1)),h31(i+vec3(1,0,1)),u.x),mix(h31(i+vec3(0,1,1)),h31(i+vec3(1,1,1)),u.x),u.y),u.z); }
-float fbm(vec3 p){ return 0.6*vn(p)+0.3*vn(p*2.1+5.0)+0.1*vn(p*4.3+13.0); }
+uniform float uTime, uIntensity, uQuality;
+uniform vec3  uEdge, uLightDir;
+varying float vU, vSeed, vField, vBody;
+varying vec3  vWN, vWP;
 float loopDist(float a,float b){ float d=abs(a-b); return min(d,1.0-d); }
+vec3 envSample(vec3 d){                        // procedural dark-green env (LINEAR, no texture)
+  float up=d.y*0.5+0.5;
+  vec3 c=mix(vec3(0.015,0.045,0.030),vec3(0.05,0.13,0.085),up);
+  c+=pow(max(d.y,0.0),6.0)*vec3(0.18,0.34,0.24);                      // overhead green key
+  c+=pow(max(dot(d,vec3(0.0,0.15,-1.0)),0.0),3.0)*vec3(0.05,0.20,0.12); // gem backglow (-Z)
+  return c; }
 void main(){
-  float ero=fbm(vWLocal*0.8+vec3(0.0,uTime*0.09,vSeed*7.0));
-  float body=smoothstep(0.18,0.55,ero)*smoothstep(0.02,0.30,vWidth);
-  float flowShim=0.5+0.5*sin(vU*40.0-uTime*1.7+vFlow*3.0);
-  float h=0.0;
-  h+=exp(-90.0 *pow(loopDist(vU,fract( uTime*0.031+vSeed)),      2.0));
-  h+=exp(-70.0 *pow(loopDist(vU,fract( uTime*0.017+0.37)),       2.0));
-  h+=exp(-120.0*pow(loopDist(vU,fract(-uTime*0.023+0.71+vSeed)), 2.0));
-  h=clamp(h,0.0,1.0);
-  float rim=vFres;
-  vec3 col=uTint*(0.30+0.70*rim)
-          +uEdge*rim*0.75
-          +uEdge*flowShim*0.20*body;
-  col+=uHot*h*(0.35+0.65*rim);
-  float a=(0.08+0.60*rim)*body*uIntensity;
-  a+=h*0.5*body;
-  if(a<0.003) discard;
-  gl_FragColor=vec4(col,a); }`;
-function hash01(n){ const v = Math.sin(n) * 43758.5453; return v - Math.floor(v); }
-function buildRibbon(curve, speed, seed) {
-  const SAMP = 256, HW = 0.16;
-  const pts = curve.getSpacedPoints(SAMP), fr = curve.computeFrenetFrames(SAMP, true);
-  const pos = [], cen = [], bin = [], side = [], aU = [], aSeed = [], idx = [];
-  for (let i = 0; i <= SAMP; i++) {
-    const c = pts[i], b = fr.binormals[i % SAMP], u = i / SAMP, s = hash01(seed * 97.3 + i * 0.113);
-    pos.push(c.x, c.y, c.z, c.x, c.y, c.z);
-    cen.push(c.x, c.y, c.z, c.x, c.y, c.z);   // both edge verts SHARE the centerline → welded under warp
-    bin.push(b.x, b.y, b.z, b.x, b.y, b.z);
-    side.push(-1, +1); aU.push(u, u); aSeed.push(s, s);
+  vec3 N=normalize(vWN); if(!gl_FrontFacing) N=-N;
+  vec3 V=normalize(cameraPosition-vWP);
+  float F=pow(1.0-max(dot(N,V),0.0),4.0);
+  // volumetric green grafted from the SDF candidate: thin necks glow bright emerald,
+  // fat bulges go deep teal (vField = local metaball thickness).
+  vec3 tint=mix(vec3(0.62,1.15,0.80), vec3(0.10,0.42,0.30), smoothstep(0.2,1.25,vField));
+  vec3 refr=envSample(refract(-V,N,0.75))*tint;                      // green-tinted see-through
+  vec3 refl=envSample(reflect(-V,N));
+  vec3 col=mix(refr,refl,clamp(0.12+0.7*F,0.0,1.0));
+  vec3 H=normalize(V+uLightDir);
+  float spec=pow(max(dot(N,H),0.0),150.0);                          // tighter → a point, not a band
+  col+=spec*vec3(0.7,0.78,0.72)*uQuality;                           // wet catch-light (slightly green, tamer)
+  col+=uEdge*F*1.15;                                                 // jade Fresnel edge
+  col+=uEdge*(0.5+0.5*sin(vU*34.0-uTime*1.6+vSeed*6.28))*0.10*vBody; // shimmer along length
+  float head=exp(-70.0*pow(loopDist(vU,fract(uTime*0.03+vSeed)),2.0));
+  col+=vec3(0.28,1.0,0.60)*head*(0.30+0.6*F)*uQuality;             // green light-run (gentler bloom)
+  float a=clamp(0.05+0.5*F+spec*0.6+head*0.4,0.0,1.0)*vBody*uIntensity;
+  if(a<0.004) discard;
+  gl_FragColor=vec4(col,a); }`;                                      // LINEAR — OutputPass tonemaps
+const DROP_VS = `
+attribute float aSeed;
+varying vec3 vWN,vWP; varying float vSeed;
+void main(){
+  vSeed=aSeed;
+  vec4 world=modelMatrix*instanceMatrix*vec4(position,1.0);          // instanceMatrix: auto USE_INSTANCING
+  vWP=world.xyz;
+  vWN=normalize(mat3(modelMatrix)*mat3(instanceMatrix)*normal);
+  gl_Position=projectionMatrix*viewMatrix*world; }`;
+const DROP_FS = `
+precision highp float;
+uniform float uTime,uIntensity,uQuality;
+uniform vec3 uTint,uEdge,uLightDir;
+varying vec3 vWN,vWP; varying float vSeed;
+vec3 envSample(vec3 d){ float up=d.y*0.5+0.5;
+  vec3 c=mix(vec3(0.015,0.045,0.030),vec3(0.05,0.13,0.085),up);
+  c+=pow(max(d.y,0.0),6.0)*vec3(0.18,0.34,0.24);
+  c+=pow(max(dot(d,vec3(0.0,0.15,-1.0)),0.0),3.0)*vec3(0.05,0.20,0.12); return c; }
+void main(){
+  vec3 N=normalize(vWN), V=normalize(cameraPosition-vWP);
+  float F=pow(1.0-max(dot(N,V),0.0),4.0);
+  vec3 col=mix(envSample(refract(-V,N,0.72))*uTint, envSample(reflect(-V,N)), clamp(0.15+0.7*F,0.0,1.0));
+  vec3 H=normalize(V+uLightDir);
+  col+=pow(max(dot(N,H),0.0),120.0)*vec3(1.0)*uQuality;              // wet catch-light (tamer)
+  col+=uEdge*F*1.2;                                                  // green rim
+  col+=vec3(0.26,0.95,0.58)*step(0.6,fract(vSeed*7.31))*(0.22+0.45*F)*uQuality; // glowing subset
+  gl_FragColor=vec4(col, clamp(0.22+0.6*F,0.0,1.0)*uIntensity); }`;
+
+// LIQUID lives on coreScene (NOT coreGroup) → slides for the reveal, never inherits gem spin.
+const liquidGroup = new THREE.Group(); coreScene.add(liquidGroup);
+function liquidCurve(rx, rz, tilt, yaw, warp, ph) {   // same ellipse builder the ribbons used
+  const p = [], M = 7;
+  for (let k = 0; k < M; k++) {
+    const a = ph + k / M * 6.2832;
+    const v = new THREE.Vector3(Math.cos(a) * rx, Math.sin(a * 2 + ph) * warp, Math.sin(a) * rz);
+    v.applyEuler(new THREE.Euler(tilt, yaw, 0)); p.push(v);
   }
-  for (let i = 0; i < SAMP; i++) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+  return new THREE.CatmullRomCurve3(p, true, 'catmullrom', 0.5);
+}
+const _uLightDir = new THREE.Vector3().copy(keyL.position).normalize();  // static spec direction
+const LIQ_TINT = new THREE.Color(0.45, 1.0, 0.62);    // droplet green glass absorption (LINEAR)
+const LIQ_EDGE = new THREE.Color(0.12, 0.60, 0.30);   // jade Fresnel edge (LINEAR, sub-neon)
+function buildLiquidStream(curve, seed) {
+  const PATH = 200, RING = 9;
+  const pts = curve.getSpacedPoints(PATH), fr = curve.computeFrenetFrames(PATH, true);
+  const aU = [], aTheta = [], aSeed = [], aCenter = [], aN = [], aB = [], idx = [];
+  for (let i = 0; i <= PATH; i++) {
+    const c = pts[i], n = fr.normals[i], b = fr.binormals[i], u = i / PATH;
+    for (let j = 0; j < RING; j++) {
+      const th = j / RING * 6.2831853;
+      aU.push(u); aTheta.push(th); aSeed.push(seed);
+      aCenter.push(c.x, c.y, c.z); aN.push(n.x, n.y, n.z); aB.push(b.x, b.y, b.z);
+    }
+  }
+  for (let i = 0; i < PATH; i++) for (let j = 0; j < RING; j++) {
+    const a = i * RING + j, b = i * RING + (j + 1) % RING, c = (i + 1) * RING + j, d = (i + 1) * RING + (j + 1) % RING;
+    idx.push(a, c, b, b, c, d);
+  }
   const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('aCenter', new THREE.Float32BufferAttribute(cen, 3));
-  g.setAttribute('aBinormal', new THREE.Float32BufferAttribute(bin, 3));
-  g.setAttribute('aSide', new THREE.Float32BufferAttribute(side, 1));
   g.setAttribute('aU', new THREE.Float32BufferAttribute(aU, 1));
+  g.setAttribute('aTheta', new THREE.Float32BufferAttribute(aTheta, 1));
   g.setAttribute('aSeed', new THREE.Float32BufferAttribute(aSeed, 1));
-  g.setIndex(idx); g.computeBoundingSphere();
+  g.setAttribute('aCenter', new THREE.Float32BufferAttribute(aCenter, 3));
+  g.setAttribute('aN', new THREE.Float32BufferAttribute(aN, 3));
+  g.setAttribute('aB', new THREE.Float32BufferAttribute(aB, 3));
+  g.setAttribute('position', new THREE.Float32BufferAttribute(aCenter.slice(), 3)); // required by ShaderMaterial
+  g.setIndex(idx); g.computeBoundingSphere(); g.boundingSphere.radius += 1.0;        // warp slack
   const uniforms = {
-    uTime: { value: 0 }, uIntensity: { value: 0.6 }, uWarp: { value: 0.55 }, uWidth: { value: HW }, uFlow: { value: 1.0 },
-    uTint: { value: new THREE.Color(0.015, 0.10, 0.05) }, // LINEAR deep emerald (luma ~0.07, sub-threshold)
-    uEdge: { value: new THREE.Color(0.10, 0.52, 0.22) },  // LINEAR jade edge (medium, not intense)
-    uHot: { value: new THREE.Color(0.7, 1.9, 1.15) },     // HDR head → the only blooming part (dimmed from plasma-storm)
+    uTime: { value: 0 }, uIntensity: { value: 0.6 }, uQuality: { value: 1.0 },
+    uWarp: { value: 0.42 }, uRadius: { value: 0.17 },
+    uEdge: { value: LIQ_EDGE.clone() }, uLightDir: { value: _uLightDir.clone() },
   };
   const mat = new THREE.ShaderMaterial({
-    uniforms, vertexShader: RIBBON_VS, fragmentShader: RIBBON_FS,
-    transparent: true, depthWrite: false, depthTest: true, side: THREE.DoubleSide, blending: THREE.NormalBlending,
+    uniforms, vertexShader: LIQUID_VS, fragmentShader: LIQUID_FS,
+    // FrontSide (not DoubleSide): the streams are thin enough to still read as full round
+    // tubes, and it kills the white alpha-buildup where front+back walls stacked. Cheaper too.
+    transparent: true, depthWrite: false, depthTest: true, side: THREE.FrontSide, blending: THREE.NormalBlending,
   });
-  const mesh = new THREE.Mesh(g, mat); mesh.frustumCulled = false;
-  ribbonGroup.add(mesh);
-  return { uniforms, curve, pts, fr };   // pts/fr consumed by the particle emitter (S5)
+  const mesh = new THREE.Mesh(g, mat); mesh.frustumCulled = false; mesh.renderOrder = 2; liquidGroup.add(mesh);
+  return { uniforms, pts, normals: fr.normals, binormals: fr.binormals };
 }
-const ribbons = [
-  buildRibbon(ribbonCurve(2.7, 3.3, 0.55, 0.2, 0.35, 0.0), 1.4, 1),
-  buildRibbon(ribbonCurve(3.2, 2.6, -0.70, 1.1, 0.50, 1.7), -1.1, 2),
-  buildRibbon(ribbonCurve(2.9, 2.9, 0.25, -0.9, 0.30, 3.4), 1.7, 3),
+const liquidStreams = [
+  buildLiquidStream(liquidCurve(2.7, 3.3, 0.55, 0.2, 0.35, 0.0), 1.0),
+  buildLiquidStream(liquidCurve(3.2, 2.6, -0.70, 1.1, 0.50, 1.7), 2.0),
+  buildLiquidStream(liquidCurve(2.9, 2.9, 0.25, -0.9, 0.30, 3.4), 3.0),
 ];
-const ribbonU = ribbons.map(r => r.uniforms);
+const liquidTubeU = liquidStreams.map(s => s.uniforms);
+
+// Refractive droplet fleet — 1 draw call, sheds from + re-merges into the same streams.
+const LIQ_DROP_N = 54;
+const dropGeo = new THREE.IcosahedronGeometry(1, 2);
+{ const seeds = new Float32Array(LIQ_DROP_N); for (let i = 0; i < LIQ_DROP_N; i++) seeds[i] = mulberry32(900 + i)();
+  dropGeo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seeds, 1)); }
+const dropUniforms = {
+  uTime: { value: 0 }, uIntensity: { value: 0.7 }, uQuality: { value: 1.0 },
+  uTint: { value: LIQ_TINT.clone() }, uEdge: { value: LIQ_EDGE.clone() }, uLightDir: { value: _uLightDir.clone() },
+};
+const dropMat = new THREE.ShaderMaterial({
+  uniforms: dropUniforms, vertexShader: DROP_VS, fragmentShader: DROP_FS,
+  transparent: true, depthWrite: false, depthTest: true, blending: THREE.NormalBlending,
+});
+const liquidDroplets = new THREE.InstancedMesh(dropGeo, dropMat, LIQ_DROP_N);
+liquidDroplets.frustumCulled = false; liquidDroplets.renderOrder = 3; liquidGroup.add(liquidDroplets);
+const _dropData = []; { const rng = mulberry32(555);
+  for (let i = 0; i < LIQ_DROP_N; i++) _dropData.push({ s: i % 3, phase: rng(), speed: 0.02 + rng() * 0.03,
+    shedPh: rng(), shedSpeed: 0.15 + rng() * 0.25, size: 0.05 + rng() * 0.09, dir: rng() < 0.5 ? -1 : 1 }); }
+// alloc-free temps (the proven stepShards pattern)
+const _dp = new THREE.Vector3(), _dn = new THREE.Vector3(), _db = new THREE.Vector3(), _da = new THREE.Vector3(),
+      _dbp = new THREE.Vector3(), _dq = new THREE.Quaternion(), _dsz = new THREE.Vector3(), _dm = new THREE.Matrix4();
+function _sampleStream(st, u, P, N, B) {
+  const pts = st.pts, NN = st.normals, BB = st.binormals, L = pts.length - 1;
+  const f = (u - Math.floor(u)) * L, i = Math.floor(f), tt = f - i, i2 = (i + 1) % L;
+  P.copy(pts[i]).lerp(pts[i2], tt); N.copy(NN[i]).lerp(NN[i2], tt).normalize(); B.copy(BB[i]).lerp(BB[i2], tt).normalize();
+}
+function stepLiquidDroplets(t) {
+  for (let i = 0; i < liquidDroplets.count; i++) {
+    const d = _dropData[i];
+    _sampleStream(liquidStreams[d.s], d.phase + t * d.speed, _dp, _dn, _db);       // orbit along the stream
+    const cyc = (d.shedPh + t * d.shedSpeed) % 1.0;
+    const out = cyc < 0.2 ? 0.0 : cyc < 0.8 ? (cyc - 0.2) / 0.6 : (1.0 - cyc) / 0.2; // attach → shed → re-merge
+    _da.copy(_dn).multiplyScalar(d.dir).addScaledVector(_db, 0.3).normalize();
+    _dbp.copy(_dp).addScaledVector(_da, out * 0.55).addScaledVector(_dn, Math.sin(t * 1.3 + i) * 0.03);
+    _dq.setFromAxisAngle(_da, t * 0.6 + i); _dsz.setScalar(d.size * (1.0 - 0.4 * out));
+    _dm.compose(_dbp, _dq, _dsz); liquidDroplets.setMatrixAt(i, _dm);
+  }
+  liquidDroplets.instanceMatrix.needsUpdate = true;
+}
 
 // ── Floating water droplets (Points, additive, sub-threshold so no bloom) ─
 function makeDropSprite() {
@@ -704,8 +860,12 @@ coreScene.add(floor);
 function stepCoreFX(now, dt, t, intensity) {
   stepShards(now);
   stepDroplets(now);
-  const inten = 0.3 + 0.35 * intensity;   // medium volume — the gem stays the hero, ribbons are the "aura"
-  for (const u of ribbonU) { u.uTime.value = t; u.uIntensity.value = inten; }
+  const inten = 0.30 + 0.35 * intensity;                 // scroll charge → liquid volume
+  liquidGroup.position.x = coreGroup.position.x;         // slide for the reveal (scroll-pure)
+  liquidGroup.position.y = coreGroup.position.y * 0.5;   // subtle shared bob
+  for (const u of liquidTubeU) { u.uTime.value = t; u.uIntensity.value = inten; }
+  dropUniforms.uTime.value = t; dropUniforms.uIntensity.value = 0.35 + 0.5 * intensity;
+  stepLiquidDroplets(t);
   // dynamic reflections: sweep the env slowly across the facets
   coreScene.environmentRotation.y += dt * 0.05;
   const esh = emeraldMat.userData.sh; if (esh) esh.uniforms.uTime.value = t;
@@ -950,6 +1110,11 @@ function setPerfTier(tier) {
   perfTier = tier;
   coreComposer = buildCoreComposer();      // rebuild → new DPR + matching DepthTexture + fresh finishPass
   dustMesh.visible = tier < 2;             // drop the 640-point cloud at the lowest tier
+  // Liquid quality knobs: fewer droplets + scale reflection/spec/head contributions.
+  liquidDroplets.count = tier === 0 ? LIQ_DROP_N : tier === 1 ? (LIQ_DROP_N * 0.6 | 0) : (LIQ_DROP_N * 0.3 | 0);
+  const _lq = tier === 0 ? 1.0 : tier === 1 ? 0.6 : 0.3;
+  for (const u of liquidTubeU) u.uQuality.value = _lq;
+  dropUniforms.uQuality.value = _lq;
 }
 function trackPerf(nowMs) {
   // A hidden/backgrounded tab throttles rAF; those gaps are not a GPU signal, so don't
