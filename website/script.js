@@ -846,12 +846,12 @@ function stepDroplets(now) {
 function makeFloorTex() {
   const c = document.createElement('canvas'); c.width = c.height = 256;
   const x = c.getContext('2d'), g = x.createRadialGradient(128, 128, 0, 128, 128, 128);
-  g.addColorStop(0, 'rgba(60,200,120,0.5)'); g.addColorStop(0.5, 'rgba(30,120,70,0.18)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+  g.addColorStop(0, 'rgba(84,228,142,0.62)'); g.addColorStop(0.5, 'rgba(34,132,78,0.20)'); g.addColorStop(1, 'rgba(0,0,0,0)');
   x.fillStyle = g; x.fillRect(0, 0, 256, 256);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
-const floor = new THREE.Mesh(new THREE.PlaneGeometry(12, 12),
-  new THREE.MeshBasicMaterial({ map: makeFloorTex(), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.5 }));
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(14, 14),
+  new THREE.MeshBasicMaterial({ map: makeFloorTex(), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.6 }));
 floor.rotation.x = -Math.PI / 2; floor.position.y = -2.7;
 coreScene.add(floor);
 
@@ -936,6 +936,12 @@ const FinishShader = {
       vec3 sharp=vec3(texture2D(tDiffuse,uv+ca*uTexel).r, texture2D(tDiffuse,uv).g, texture2D(tDiffuse,uv-ca*uTexel).b);
       vec3 col=mix(sharp, blur, coc);
       col*=mix(1.0, smoothstep(0.85,0.35,r), uVignette);
+      // Volumetric top-light shaft (display-space fake): a soft beam from above catching haze,
+      // slightly left of centre like the reference. Brightest at the top, narrows horizontally,
+      // fades toward the floor. Glows BEHIND the DOM text so it never washes copy.
+      float beamX = exp(-pow((uv.x-0.47)*3.2, 2.0));
+      float beamY = smoothstep(-0.15, 1.0, uv.y);
+      col += vec3(0.05, 0.082, 0.062) * beamX * beamY;
       float g=fract(sin(dot(uv, vec2(12.9898,78.233))+uTime)*43758.5453);
       col+=(g-0.5)*uGrain*smoothstep(0.02,0.25,luma(col));
       gl_FragColor=vec4(col,1.0);
