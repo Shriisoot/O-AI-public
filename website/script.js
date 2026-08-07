@@ -215,14 +215,30 @@ const rimL = new THREE.DirectionalLight(0x2bff8f, 3.2); rimL.position.set(-6.5, 
 const fillL = new THREE.DirectionalLight(0x2a4a55, 0.45); fillL.position.set(-3, -2.5, 4);
 const backL = new THREE.DirectionalLight(0x5fe0a0, 3.2); backL.position.set(0, 1.6, -7); // drives the through-glow (green, not white, so no hot white blobs)
 coreScene.add(keyL, rimL, fillL, backL);
-if (typeof window !== 'undefined') window.__core = { keyL, rimL, fillL, backL };  // debug handles (back-light-kill test)
 
-// BACKLIGHT CARD — the glow SOURCE the gem transmits. LIT (never emissive). Lives in
-// coreScene (NOT coreGroup) so the gem's spin/wobble doesn't swing it out from behind;
-// per-frame it tracks only the horizontal slide (backCard.position.x = coreGroup.position.x).
+// BACKLIGHT SOFTBOX — the glow SOURCE the gem transmits (exactly like a studio softbox
+// behind a gemstone). A radial gradient (bright emerald core → transparent rim) so that,
+// seen THROUGH the transmissive gem, it reads as a soft organic glow orb — not the hard
+// bright square a flat lit plane produced. The EMERALD stays emissive-0; the glow is
+// purely transmitted light, honouring the brief. Lives in coreScene (NOT coreGroup) so the
+// gem's spin/wobble never swings it out from behind; per-frame it tracks only the slide.x.
+function makeBacklightTexture() {
+  const s = 256, cv = document.createElement('canvas'); cv.width = cv.height = s;
+  const g = cv.getContext('2d');
+  const grd = g.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
+  grd.addColorStop(0.00, 'rgba(178, 255, 208, 1.0)');   // luminous emerald-white core (not pure white)
+  grd.addColorStop(0.32, 'rgba(84, 226, 148, 0.90)');   // wide bright zone → glowing heart, not a pinpoint
+  grd.addColorStop(0.64, 'rgba(24, 112, 68, 0.40)');
+  grd.addColorStop(1.00, 'rgba(0, 0, 0, 0.0)');          // transparent rim kills the square silhouette
+  g.fillStyle = grd; g.fillRect(0, 0, s, s);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
 const backCard = new THREE.Mesh(
-  new THREE.PlaneGeometry(5, 5),
-  new THREE.MeshStandardMaterial({ color: 0x0a1f14, roughness: 1.0, metalness: 0.0 })
+  new THREE.PlaneGeometry(5.6, 5.6),
+  new THREE.MeshBasicMaterial({ map: makeBacklightTexture(), transparent: true,
+    depthWrite: false, blending: THREE.NormalBlending, toneMapped: true })
 );
 backCard.position.set(0, 0, -3.2);
 coreScene.add(backCard);
@@ -304,13 +320,12 @@ emeraldMat.onBeforeCompile = (sh) => {
       roughnessFactor = mix(0.06, 0.22, smoothstep(0.35, 0.75, frostE));`)
     .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
       normal = normalize(normal + 0.05 * triNoiseNormalE(vObjPos));
-      float edgeE = smoothstep(0.0, 1.0, length(fwidth(geometryNormal)) * 8.0);
+      float edgeE = smoothstep(0.0, 1.0, length(fwidth(nonPerturbedNormal)) * 8.0);
       float rimE  = pow(1.0 - abs(dot(normal, normalize(vViewPosition))), 4.0);
       diffuseColor.rgb += edgeE * rimE * vec3(0.8, 1.0, 0.9) * 0.6;`);
 };
 const coreMesh = new THREE.Mesh(emeraldGeo, emeraldMat);
 coreGroup.add(coreMesh);
-if (typeof window !== 'undefined') { window.__core = window.__core || {}; window.__core.emeraldMat = emeraldMat; }
 
 // Centers + uniformly scales a geometry in place so its X/Z half-width matches
 // targetHalfWidth. Used below to bring the real gem model to the same scale the
@@ -503,43 +518,102 @@ function ribbonCurve(rx, rz, tilt, yaw, warp, ph) {
   }
   return new THREE.CatmullRomCurve3(p, true, 'catmullrom', 0.5);
 }
-const RIBBON_VS = `attribute float aU; varying float vU, vFres;
-void main(){ vU = aU;
-  vec4 wp = modelMatrix * vec4(position,1.0);
-  vec3 wn = normalize(mat3(modelMatrix) * normal);
-  vec3 V = normalize(cameraPosition - wp.xyz);
-  vFres = pow(1.0 - abs(dot(wn, V)), 3.0);
-  gl_Position = projectionMatrix * viewMatrix * wp; }`;
-const RIBBON_FS = `uniform float uTime,uSpeed,uWaves,uCut,uSoft,uIntensity; uniform vec3 uTint,uEdge;
-varying float vU,vFres;
+// LIVING-LIQUID ribbon shaders. GPU-driven from static buffers (ONE draw call each, zero
+// per-frame CPU): a curl-noise flow field warps the SHARED centerline (edges stay welded),
+// 3D-fbm erosion opens holes that reform, a width-noise necks the band to split it, and
+// three incommensurate travelling HEADS carry the only HDR (blooming) light. Outputs LINEAR.
+const RIBBON_VS = `
+uniform float uTime, uWarp, uWidth, uFlow;
+attribute vec3  aCenter, aBinormal;
+attribute float aSide, aU, aSeed;
+varying float vU, vFres, vWidth, vSeed, vFlow;
+varying vec3  vWLocal;
+vec3 hash3(vec3 p){ p=vec3(dot(p,vec3(127.1,311.7,74.7)),dot(p,vec3(269.5,183.3,246.1)),dot(p,vec3(113.5,271.9,124.6)));
+  return fract(sin(p)*43758.5453)*2.0-1.0; }
+float vnoise(vec3 p){ vec3 i=floor(p),f=fract(p),u=f*f*(3.0-2.0*f);
+  return mix(mix(mix(dot(hash3(i+vec3(0,0,0)),f-vec3(0,0,0)),dot(hash3(i+vec3(1,0,0)),f-vec3(1,0,0)),u.x),
+                 mix(dot(hash3(i+vec3(0,1,0)),f-vec3(0,1,0)),dot(hash3(i+vec3(1,1,0)),f-vec3(1,1,0)),u.x),u.y),
+             mix(mix(dot(hash3(i+vec3(0,0,1)),f-vec3(0,0,1)),dot(hash3(i+vec3(1,0,1)),f-vec3(1,0,1)),u.x),
+                 mix(dot(hash3(i+vec3(0,1,1)),f-vec3(0,1,1)),dot(hash3(i+vec3(1,1,1)),f-vec3(1,1,1)),u.x),u.y),u.z); }
+float pot(vec3 p){ return vnoise(p)+0.5*vnoise(p*2.03+11.0)+0.25*vnoise(p*4.11+29.0); }
+vec3 curl(vec3 p){ const float e=0.15; vec2 d=vec2(e,0.0);
+  float x=pot(p+vec3(0,17,0)+d.yxy)-pot(p+vec3(0,17,0)-d.yxy);
+  float y=pot(p+vec3(31,0,0)+d.yyx)-pot(p+vec3(31,0,0)-d.yyx);
+  float z=pot(p+vec3(0,0,53)+d.xyy)-pot(p+vec3(0,0,53)-d.xyy);
+  return vec3(x,y,z)/(2.0*e); }
 void main(){
-  float m = 0.5 + 0.5*sin(vU*6.2831853*uWaves - uTime*uSpeed);
-  m *= 0.85 + 0.15*sin(vU*12.566 + uTime*0.7);
-  float vis = smoothstep(uCut-uSoft, uCut+uSoft, m);
-  float edge = smoothstep(uCut-uSoft-0.12, uCut-uSoft, m) * (1.0 - smoothstep(uCut-uSoft, uCut, m));
-  vec3 col = uTint*(0.35+0.9*vFres) + uEdge*vFres*0.6 + uEdge*edge*1.6;
-  float a = (0.10 + 0.55*vFres) * vis * uIntensity;
-  if (a < 0.002) discard;
-  gl_FragColor = vec4(col, a); }`;
-function buildRibbon(curve, speed) {
-  const SAMP = 220, HW = 0.13;
+  vU=aU; vSeed=aSeed;
+  vec3 q1=aCenter*0.55+vec3(0.0,0.0,uTime*0.043);
+  vec3 q2=aCenter*0.55+vec3(uTime*0.067,uTime*0.031,0.0);
+  vec3 flow=curl(q1)+0.6*curl(q2*1.7+7.0);
+  vFlow=dot(flow,aBinormal);
+  vec3 center=aCenter+flow*uWarp;
+  float wN=pot(aCenter*0.9+vec3(0.0,uTime*0.05,aSeed*10.0));
+  vWidth=clamp(0.35+0.9*wN,0.0,1.35);
+  float halfW=uWidth*vWidth;
+  vec3 wp=center+aBinormal*aSide*halfW;
+  vec4 world=modelMatrix*vec4(wp,1.0);
+  vec3 wn=normalize(mat3(modelMatrix)*cross(aBinormal,vec3(0.0,1.0,0.001)));
+  vec3 Vv=normalize(cameraPosition-world.xyz);
+  vFres=pow(1.0-abs(dot(wn,Vv)),3.0);
+  vWLocal=wp;
+  gl_Position=projectionMatrix*viewMatrix*world; }`;
+const RIBBON_FS = `
+precision highp float;
+uniform float uTime, uIntensity;
+uniform vec3  uTint, uEdge, uHot;
+varying float vU, vFres, vWidth, vSeed, vFlow;
+varying vec3  vWLocal;
+float h31(vec3 p){ return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453); }
+float vn(vec3 p){ vec3 i=floor(p),f=fract(p),u=f*f*(3.0-2.0*f);
+  return mix(mix(mix(h31(i+vec3(0,0,0)),h31(i+vec3(1,0,0)),u.x),mix(h31(i+vec3(0,1,0)),h31(i+vec3(1,1,0)),u.x),u.y),
+             mix(mix(h31(i+vec3(0,0,1)),h31(i+vec3(1,0,1)),u.x),mix(h31(i+vec3(0,1,1)),h31(i+vec3(1,1,1)),u.x),u.y),u.z); }
+float fbm(vec3 p){ return 0.6*vn(p)+0.3*vn(p*2.1+5.0)+0.1*vn(p*4.3+13.0); }
+float loopDist(float a,float b){ float d=abs(a-b); return min(d,1.0-d); }
+void main(){
+  float ero=fbm(vWLocal*0.8+vec3(0.0,uTime*0.09,vSeed*7.0));
+  float body=smoothstep(0.18,0.55,ero)*smoothstep(0.02,0.30,vWidth);
+  float flowShim=0.5+0.5*sin(vU*40.0-uTime*1.7+vFlow*3.0);
+  float h=0.0;
+  h+=exp(-90.0 *pow(loopDist(vU,fract( uTime*0.031+vSeed)),      2.0));
+  h+=exp(-70.0 *pow(loopDist(vU,fract( uTime*0.017+0.37)),       2.0));
+  h+=exp(-120.0*pow(loopDist(vU,fract(-uTime*0.023+0.71+vSeed)), 2.0));
+  h=clamp(h,0.0,1.0);
+  float rim=vFres;
+  vec3 col=uTint*(0.30+0.70*rim)
+          +uEdge*rim*0.75
+          +uEdge*flowShim*0.20*body;
+  col+=uHot*h*(0.35+0.65*rim);
+  float a=(0.08+0.60*rim)*body*uIntensity;
+  a+=h*0.5*body;
+  if(a<0.003) discard;
+  gl_FragColor=vec4(col,a); }`;
+function hash01(n){ const v = Math.sin(n) * 43758.5453; return v - Math.floor(v); }
+function buildRibbon(curve, speed, seed) {
+  const SAMP = 256, HW = 0.16;
   const pts = curve.getSpacedPoints(SAMP), fr = curve.computeFrenetFrames(SAMP, true);
-  const pos = [], nor = [], aU = [], idx = [];
+  const pos = [], cen = [], bin = [], side = [], aU = [], aSeed = [], idx = [];
   for (let i = 0; i <= SAMP; i++) {
-    const c = pts[i], b = fr.binormals[i % SAMP], n = fr.normals[i % SAMP], u = i / SAMP;
-    pos.push(c.x - b.x * HW, c.y - b.y * HW, c.z - b.z * HW, c.x + b.x * HW, c.y + b.y * HW, c.z + b.z * HW);
-    nor.push(n.x, n.y, n.z, n.x, n.y, n.z); aU.push(u, u);
+    const c = pts[i], b = fr.binormals[i % SAMP], u = i / SAMP, s = hash01(seed * 97.3 + i * 0.113);
+    pos.push(c.x, c.y, c.z, c.x, c.y, c.z);
+    cen.push(c.x, c.y, c.z, c.x, c.y, c.z);   // both edge verts SHARE the centerline → welded under warp
+    bin.push(b.x, b.y, b.z, b.x, b.y, b.z);
+    side.push(-1, +1); aU.push(u, u); aSeed.push(s, s);
   }
   for (let i = 0; i < SAMP; i++) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('aCenter', new THREE.Float32BufferAttribute(cen, 3));
+  g.setAttribute('aBinormal', new THREE.Float32BufferAttribute(bin, 3));
+  g.setAttribute('aSide', new THREE.Float32BufferAttribute(side, 1));
   g.setAttribute('aU', new THREE.Float32BufferAttribute(aU, 1));
-  g.setIndex(idx);
+  g.setAttribute('aSeed', new THREE.Float32BufferAttribute(aSeed, 1));
+  g.setIndex(idx); g.computeBoundingSphere();
   const uniforms = {
-    uTime: { value: 0 }, uSpeed: { value: speed }, uWaves: { value: 2.0 }, uCut: { value: 0.55 },
-    uSoft: { value: 0.14 }, uIntensity: { value: 0.6 },
-    uTint: { value: new THREE.Color(0.10, 0.42, 0.24) }, uEdge: { value: new THREE.Color(0.35, 1.05, 0.60) },
+    uTime: { value: 0 }, uIntensity: { value: 0.6 }, uWarp: { value: 0.55 }, uWidth: { value: HW }, uFlow: { value: 1.0 },
+    uTint: { value: new THREE.Color(0.015, 0.10, 0.05) }, // LINEAR deep emerald (luma ~0.07, sub-threshold)
+    uEdge: { value: new THREE.Color(0.10, 0.52, 0.22) },  // LINEAR jade edge (medium, not intense)
+    uHot: { value: new THREE.Color(0.7, 1.9, 1.15) },     // HDR head → the only blooming part (dimmed from plasma-storm)
   };
   const mat = new THREE.ShaderMaterial({
     uniforms, vertexShader: RIBBON_VS, fragmentShader: RIBBON_FS,
@@ -547,13 +621,14 @@ function buildRibbon(curve, speed) {
   });
   const mesh = new THREE.Mesh(g, mat); mesh.frustumCulled = false;
   ribbonGroup.add(mesh);
-  return uniforms;
+  return { uniforms, curve, pts, fr };   // pts/fr consumed by the particle emitter (S5)
 }
-const ribbonU = [
-  buildRibbon(ribbonCurve(2.7, 3.3, 0.55, 0.2, 0.35, 0.0), 1.4),
-  buildRibbon(ribbonCurve(3.2, 2.6, -0.70, 1.1, 0.50, 1.7), -1.1),
-  buildRibbon(ribbonCurve(2.9, 2.9, 0.25, -0.9, 0.30, 3.4), 1.7),
+const ribbons = [
+  buildRibbon(ribbonCurve(2.7, 3.3, 0.55, 0.2, 0.35, 0.0), 1.4, 1),
+  buildRibbon(ribbonCurve(3.2, 2.6, -0.70, 1.1, 0.50, 1.7), -1.1, 2),
+  buildRibbon(ribbonCurve(2.9, 2.9, 0.25, -0.9, 0.30, 3.4), 1.7, 3),
 ];
+const ribbonU = ribbons.map(r => r.uniforms);
 
 // ── Floating water droplets (Points, additive, sub-threshold so no bloom) ─
 function makeDropSprite() {
@@ -577,6 +652,29 @@ const dMat = new THREE.PointsMaterial({ size: 0.06, map: makeDropSprite(), color
   transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: true, sizeAttenuation: true });
 const dropletsMesh = new THREE.Points(dGeo, dMat); dropletsMesh.frustumCulled = false;
 coreGroup.add(dropletsMesh);
+
+// ── Ambient emerald DUST — a deep field of tiny sub-threshold motes that gives the
+// scene atmospheric depth (never blooms; LINEAR luma well under 0.78). Static positions
+// (no CPU per frame) drifting only via a cheap sine in the vertex... kept as a static
+// cloud that rotates slowly with a tiny group spin for parallax. ONE draw call.
+const DUST_N = 640, duPos = new Float32Array(DUST_N * 3);
+{
+  const rng = mulberry32(717);
+  for (let i = 0; i < DUST_N; i++) {
+    // shell-biased scatter so dust surrounds the gem in depth, denser near it
+    const rad = 1.6 + Math.pow(rng(), 0.6) * 4.6, u = rng() * 6.283, v = Math.acos(2 * rng() - 1);
+    duPos[i * 3] = Math.sin(v) * Math.cos(u) * rad;
+    duPos[i * 3 + 1] = Math.cos(v) * rad * 0.8;
+    duPos[i * 3 + 2] = Math.sin(v) * Math.sin(u) * rad;
+  }
+}
+const duGeo = new THREE.BufferGeometry(); duGeo.setAttribute('position', new THREE.BufferAttribute(duPos, 3));
+const dustMesh = new THREE.Points(duGeo, new THREE.PointsMaterial({
+  size: 0.03, map: makeDropSprite(), color: new THREE.Color(0.06, 0.22, 0.12),   // dim emerald, never blooms
+  transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: true, sizeAttenuation: true,
+}));
+dustMesh.frustumCulled = false;
+coreGroup.add(dustMesh);
 function stepDroplets(now) {
   for (let i = 0; i < DROP_N; i++) {
     const d = drops[i];
@@ -606,12 +704,13 @@ coreScene.add(floor);
 function stepCoreFX(now, dt, t, intensity) {
   stepShards(now);
   stepDroplets(now);
-  const inten = 0.55 + 0.45 * intensity;
+  const inten = 0.3 + 0.35 * intensity;   // medium volume — the gem stays the hero, ribbons are the "aura"
   for (const u of ribbonU) { u.uTime.value = t; u.uIntensity.value = inten; }
   // dynamic reflections: sweep the env slowly across the facets
   coreScene.environmentRotation.y += dt * 0.05;
   const esh = emeraldMat.userData.sh; if (esh) esh.uniforms.uTime.value = t;
   backCard.position.x = coreGroup.position.x;   // backlight tracks the slide (not the spin)
+  if (finishPass) finishPass.uniforms.uTime.value = t;   // animate film grain
 }
 
 // PMREM environment for the reflections. Deferred to first render because it
@@ -645,24 +744,73 @@ function installCoreEnv() {
   coreEnvInstalled = true;
 }
 
-// EffectComposer for bloom. Built lazily so it uses the shared renderer once
-// it's created. Rebuilt on resize (composer's internal targets need matching size).
-let coreComposer = null;
+// POST CHAIN (S7): RenderPass → UnrealBloom(LINEAR HDR) → OutputPass(the ONE ACES+sRGB)
+// → FinishPass (display-space, subtle DoF + chromatic aberration + vignette + film grain).
+// EffectComposer auto-renders the LAST enabled pass to screen, so OutputPass stops rendering
+// to screen once FinishPass is appended. FinishPass applies NO tonemap (would double it).
+const FinishShader = {
+  uniforms: {
+    tDiffuse: { value: null }, tDepth: { value: null },
+    uTexel: { value: new THREE.Vector2(1 / innerWidth, 1 / innerHeight) },
+    uTime: { value: 0 }, uFocus: { value: 8.5 }, uAperture: { value: 0.05 },
+    uCA: { value: 1.1 }, uVignette: { value: 0.24 }, uGrain: { value: 0.025 },
+    uNearFar: { value: new THREE.Vector2(0.1, 100) },
+  },
+  vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+  fragmentShader: `
+    uniform sampler2D tDiffuse, tDepth; uniform vec2 uTexel, uNearFar;
+    uniform float uTime, uFocus, uAperture, uCA, uVignette, uGrain; varying vec2 vUv;
+    float lin(float d){ float z=d*2.0-1.0; return (2.0*uNearFar.x*uNearFar.y)/(uNearFar.y+uNearFar.x - z*(uNearFar.y-uNearFar.x)); }
+    float luma(vec3 c){ return dot(c, vec3(0.299,0.587,0.114)); }
+    void main(){
+      vec2 uv=vUv; vec2 c=uv-0.5; float r=length(c);
+      float coc=clamp(abs(lin(texture2D(tDepth,uv).x)-uFocus)*uAperture, 0.0, 1.0);
+      float br=coc*3.0;
+      vec2 ca=c*uCA*(0.5+r);
+      vec3 sum=vec3(0.0);
+      for(int i=0;i<6;i++){ float a=float(i)*1.0472; vec2 o=vec2(cos(a),sin(a))*uTexel*br;
+        sum.r+=texture2D(tDiffuse,uv+o+ca*uTexel).r;
+        sum.g+=texture2D(tDiffuse,uv+o).g;
+        sum.b+=texture2D(tDiffuse,uv+o-ca*uTexel).b; }
+      vec3 blur=sum/6.0;
+      vec3 sharp=vec3(texture2D(tDiffuse,uv+ca*uTexel).r, texture2D(tDiffuse,uv).g, texture2D(tDiffuse,uv-ca*uTexel).b);
+      vec3 col=mix(sharp, blur, coc);
+      col*=mix(1.0, smoothstep(0.85,0.35,r), uVignette);
+      float g=fract(sin(dot(uv, vec2(12.9898,78.233))+uTime)*43758.5453);
+      col+=(g-0.5)*uGrain*smoothstep(0.02,0.25,luma(col));
+      gl_FragColor=vec4(col,1.0);
+    }`,
+};
+let coreComposer = null, coreDepthTex = null, finishPass = null;
+// S8 adaptive perf tier: 0 = full, 1 = reduced (lower DPR + softer DoF), 2 = minimal
+// (DPR 1, DoF off, dust hidden). Rebuilding the composer is the clean way to change DPR
+// because buildCoreComposer recreates the shared DepthTexture at the matching size.
+let perfTier = 0;
+function perfPixelRatio() {
+  const dpr = Math.min(devicePixelRatio, 2);
+  return perfTier === 0 ? dpr : perfTier === 1 ? Math.min(dpr, 1.25) : 1.0;
+}
 function buildCoreComposer() {
   if (!renderer) return null;
+  const dpr = perfPixelRatio();
   const c = new EffectComposer(renderer);
   c.setSize(innerWidth, innerHeight);
-  c.setPixelRatio(Math.min(devicePixelRatio, 2));
+  c.setPixelRatio(dpr);
+  // shared DepthTexture on both ping-pong targets so FinishPass's DoF can read scene depth
+  coreDepthTex = new THREE.DepthTexture(Math.floor(innerWidth * dpr), Math.floor(innerHeight * dpr));
+  coreDepthTex.type = THREE.UnsignedShortType;
+  c.renderTarget1.depthTexture = coreDepthTex;
+  c.renderTarget2.depthTexture = coreDepthTex;
   c.addPass(new RenderPass(coreScene, coreCamera));
-  // Emerald bloom (design-synthesis negotiated values): threshold 0.78 lets the
-  // glow core + specular hotspots + HDR electricity halo, while the gem BODY
-  // (emissiveIntensity 0.32) stays under threshold and reads as glass — NOT a
-  // uniform green flood. Strength/radius kept modest so the additive electricity
-  // doesn't re-flood the viewport. Tune HDR magnitudes (CORE_C, glowCore mult),
-  // not these, if the arcs need more pop.
-  const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.5, 0.32, 0.78);
-  c.addPass(bloom);
-  c.addPass(new OutputPass());
+  // LINEAR HDR bloom — gem body stays sub-0.78 (sharp); only edge highlights, transmitted
+  // glow, ribbon heads and HDR motes halo. No uniform green flood.
+  c.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.5, 0.32, 0.78));
+  c.addPass(new OutputPass());   // the ONE and only ACES + sRGB
+  finishPass = new ShaderPass(FinishShader);
+  finishPass.uniforms.tDepth.value = coreDepthTex;
+  finishPass.uniforms.uTexel.value.set(1 / innerWidth, 1 / innerHeight);
+  finishPass.uniforms.uAperture.value = perfTier === 0 ? 0.05 : perfTier === 1 ? 0.03 : 0.0;
+  c.addPass(finishPass);
   return c;
 }
 function ensureCoreComposer() {
@@ -670,10 +818,8 @@ function ensureCoreComposer() {
   coreComposer = buildCoreComposer();
   return coreComposer;
 }
-// Rebuild composer + resize on window resize so bloom targets stay correct
-addEventListener('resize', () => {
-  if (coreComposer) coreComposer.setSize(innerWidth, innerHeight);
-});
+// Rebuild the composer on resize so the DepthTexture + bloom targets + uTexel track the size.
+addEventListener('resize', () => { if (coreComposer) coreComposer = buildCoreComposer(); });
 
 // smoothstep + lerp for the scroll timeline
 const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -687,6 +833,34 @@ const REVEALS = [
   { i: 3, start: 0.64, side: 'right' },
 ];
 
+// ── CAMERA CHOREOGRAPHY (S6) — the camera is never locked: damped ambient float on
+// incommensurate sines + a tiny FOV "breath" + mouse parallax, all exponentially smoothed.
+// CRITICAL invariants for the slide-reveal: camera is set BEFORE the mask projection (so
+// cx/edges track it), worldHalfW stays on the CONSTANT 45/8.5 (never the animated fov/z) so
+// the slide amplitude never pulses, and lookAt never follows the gem's x.
+const _camPos = new THREE.Vector3(0, 0.3, 8.5);
+const _par = { x: 0, y: 0 }, _parT = { x: 0, y: 0 };
+const _coarsePointer = matchMedia('(pointer:coarse)').matches;
+if (!_coarsePointer && !isReducedMotion) {
+  addEventListener('pointermove', (e) => {
+    if (e.pointerType === 'touch') return;
+    _parT.x = (e.clientX / innerWidth * 2 - 1) * 0.30;
+    _parT.y = -(e.clientY / innerHeight * 2 - 1) * 0.20;
+  }, { passive: true });
+  addEventListener('blur', () => { _parT.x = 0; _parT.y = 0; });
+}
+function stepCamera(t, dt) {
+  _par.x += (_parT.x - _par.x) * 0.05; _par.y += (_parT.y - _par.y) * 0.05;
+  const tx = Math.sin(t * 0.11) * 0.12 + Math.sin(t * 0.19 + 1.7) * 0.06 + _par.x;
+  const ty = 0.30 + Math.sin(t * 0.09 + 1.3) * 0.08 + Math.sin(t * 0.16) * 0.04 + _par.y;
+  const tz = 8.5 + Math.sin(t * 0.07) * 0.10;
+  const k = 1 - Math.exp(-dt / 0.30);
+  _camPos.x += (tx - _camPos.x) * k; _camPos.y += (ty - _camPos.y) * k; _camPos.z += (tz - _camPos.z) * k;
+  coreCamera.position.copy(_camPos);
+  coreCamera.fov = 45 + Math.sin(t * 0.13) * 0.5; coreCamera.updateProjectionMatrix();
+  coreCamera.lookAt(0, Math.sin(t * 0.08) * 0.02, 0);   // tiny vertical drift only — never follow gem.x
+}
+
 let _lastCoreT = performance.now();
 function stepCore() {
   const p = coreProgress();
@@ -694,10 +868,8 @@ function stepCore() {
   const dt = Math.min(0.05, (now - _lastCoreT) / 1000); _lastCoreT = now;
   const t = now * 0.001;
 
-  // Camera (choreography added in S6; kept fixed here). Set BEFORE the mask projection so
-  // the reveal edges always track wherever the camera actually is.
-  coreCamera.position.set(0, 0.3, 8.5);
-  coreCamera.lookAt(0, 0, 0);
+  // Camera choreography — set BEFORE the mask projection so the reveal edges track it.
+  stepCamera(t, dt);
 
   // Gem slide -1..1 derived PURELY from scroll progress (no eased state var) so a
   // Skip/jump lands on a correct static pose instantly instead of visibly catching up.
@@ -708,9 +880,14 @@ function stepCore() {
   else if (p < 0.90) slide = lerp(1, -1, ss(0.64, 0.82, p));
   else slide = lerp(-1, 0, ss(0.90, 1, p));
   const worldHalfW = Math.tan(THREE.MathUtils.degToRad(45 / 2)) * 8.5 * coreCamera.aspect;
-  coreGroup.position.x = slide * worldHalfW * 0.42;
-  coreGroup.position.y = Math.sin(performance.now() * 0.00025) * 0.05;   // breathe
-  coreGroup.rotation.y += 0.0022;                                        // spin
+  coreGroup.position.x = slide * worldHalfW * 0.42;   // scroll-pure (reveal-critical), never eased
+  // Weightless ambient gem motion — float + wobble on incommensurate sines + a whisper of
+  // parallax counter-rotation. These channels (y + rotation) do NOT move the world-space
+  // left/right silhouette probe, so the R=1.9 reveal math is unaffected.
+  coreGroup.position.y = Math.sin(t * 0.25) * 0.08 + Math.sin(t * 0.41 + 1.1) * 0.04;
+  coreGroup.rotation.x = Math.sin(t * 0.17) * 0.05 + _par.y * 0.05;
+  coreGroup.rotation.z = Math.sin(t * 0.13 + 2.0) * 0.04;
+  coreGroup.rotation.y += 0.0022;                                        // slow artifact spin
 
   // Project the gem centre + its left/right silhouette edges to screen px, so the
   // CSS mask edge tracks the gem's REAL projected outline (wobbles as it breathes).
@@ -762,6 +939,36 @@ function resizeCameras() {
 resizeCameras();
 addEventListener('resize', resizeCameras);
 
+/* ── S8 adaptive perf tier ──────────────────────────────────────────
+   Rolling frame-time monitor sampled ONLY during the (heavy) core phase.
+   Sustained slowness steps the tier DOWN (cheaper); sustained headroom
+   steps it back UP. Hysteresis + a cooldown after each change prevents
+   oscillation, and a change never fires more than once per cooldown. */
+const PERF = { buf: new Float32Array(45), n: 0, i: 0, last: 0, cd: 0 };
+function setPerfTier(tier) {
+  if (tier === perfTier) return;
+  perfTier = tier;
+  coreComposer = buildCoreComposer();      // rebuild → new DPR + matching DepthTexture + fresh finishPass
+  dustMesh.visible = tier < 2;             // drop the 640-point cloud at the lowest tier
+}
+function trackPerf(nowMs) {
+  // A hidden/backgrounded tab throttles rAF; those gaps are not a GPU signal, so don't
+  // let them degrade quality. Skip while hidden, and clamp any single sample so one stall
+  // frame (e.g. the first frame back from a background tab) can't dominate the average.
+  if (typeof document !== 'undefined' && document.hidden) { PERF.last = 0; return; }
+  if (PERF.last) {
+    PERF.buf[PERF.i] = Math.min(nowMs - PERF.last, 100); PERF.i = (PERF.i + 1) % PERF.buf.length;
+    PERF.n = Math.min(PERF.n + 1, PERF.buf.length);
+  }
+  PERF.last = nowMs;
+  if (PERF.cd > 0) { PERF.cd--; return; }
+  if (PERF.n < PERF.buf.length) return;
+  let s = 0; for (let k = 0; k < PERF.n; k++) s += PERF.buf[k];
+  const avg = s / PERF.n;                   // ms/frame
+  if (avg > 22 && perfTier < 2) { setPerfTier(perfTier + 1); PERF.cd = 90; }
+  else if (avg < 13 && perfTier > 0) { setPerfTier(perfTier - 1); PERF.cd = 120; }
+}
+
 function frame() {
   const phase = currentPhase();
   // Sync DOM state (tunnel text vs core text vs post content) with the phase
@@ -782,12 +989,16 @@ function frame() {
   if (inTunnel) {
     stepTunnel();
     renderer.render(tunnelScene, tunnelCamera);
+    PERF.last = 0;                  // don't let the phase gap register as a slow frame
   } else if (inCore) {
     installCoreEnv();               // one-time, requires renderer to exist
     const composer = ensureCoreComposer();
     stepCore();
     if (composer) composer.render();
     else renderer.render(coreScene, coreCamera);   // fallback if composer failed
+    trackPerf(performance.now());   // adaptive tier only measures the heavy core phase
+  } else {
+    PERF.last = 0;
   }
   // In 'post' the canvas is faded out via CSS — we don't render anything
   requestAnimationFrame(frame);
