@@ -620,7 +620,7 @@ void main(){
   float field=beadField(aU,uTime,aSeed); vField=field;
   float ero=0.5+0.5*sin(aU*18.0 - uTime*0.9 + vnoise(aCenter*1.3+uTime*0.1)*4.0);
   vBody=smoothstep(0.12,0.42,field)*smoothstep(0.15,0.55,ero);  // split / reconnect
-  float rad=uRadius*(0.16+1.05*field);                          // bulge / neck thickness
+  float rad=uRadius*(0.22+0.72*field);                          // thinner, gentler bulge / neck
   vec3 nrm=normalize(cos(aTheta)*aN+sin(aTheta)*aB);            // ROUND cross-section normal
   vec3 wp=center+nrm*rad;
   vec4 world=modelMatrix*vec4(wp,1.0);
@@ -656,17 +656,17 @@ void main(){
   vec3 absorb = mix(vec3(0.34,0.86,0.52), vec3(0.10,0.40,0.26), smoothstep(0.2,1.25,vField));
   vec3 transmitted = behind * absorb * 0.65;                       // darker → water reads clear, not glowing
   vec3 refl = envSample(reflect(-V,N));
-  vec3 col = mix(transmitted, refl, F*0.22);                        // mostly see-through; a touch of edge reflection
-  col += uEdge * F * 0.85;                                          // crisp green light along the water edge
-  col += uEdge * (0.5+0.5*sin(vU*30.0-uTime*1.5+vSeed*6.28)) * 0.05 * vBody;  // faint inner shimmer
+  vec3 col = mix(transmitted, refl, F*0.15);                        // mostly see-through; barely any reflection
+  col += uEdge * F * 0.9;                                           // crisp GREEN light along the water edge
+  col += uEdge * (0.5+0.5*sin(vU*30.0-uTime*1.5+vSeed*6.28)) * 0.04 * vBody;  // faint inner shimmer
   float head = exp(-80.0*pow(loopDist(vU,fract(uTime*0.03+vSeed)),2.0));
-  col += vec3(0.13,0.55,0.33) * head * (0.30+0.5*F) * uQuality;     // travelling green light-run (tamer)
+  col += vec3(0.12,0.5,0.30) * head * (0.30+0.5*F) * uQuality;      // travelling green light-run
   vec3 H = normalize(V+uLightDir);
-  float spec = pow(max(dot(N,H),0.0), 95.0);                        // tighter, dimmer sheen — no milky wash
-  col += spec * vec3(0.11,0.16,0.13) * uQuality;                    // subtle wet water sheen
+  float spec = pow(max(dot(N,H),0.0), 130.0);                       // tight, small wet glint (not a wash)
+  col += spec * vec3(0.16,0.22,0.18) * uQuality;                    // small wet catch-light
   // EDGE-DOMINANT alpha: the body is almost invisible (you see the dark bg / gem through it),
   // the bright green Fresnel rim defines a thin delicate water line — the reference read.
-  float a = clamp(vBody*(0.14+0.80*F), 0.0, 1.0) * (0.6 + 0.4*uIntensity);
+  float a = clamp(vBody*(0.10+0.82*F), 0.0, 1.0) * (0.42 + 0.34*uIntensity);
   if(a<0.01) discard;
   gl_FragColor=vec4(col,a); }`;                                      // LINEAR — OutputPass tonemaps
 const DROP_VS = `
@@ -742,7 +742,7 @@ function buildLiquidStream(curve, seed) {
   g.setIndex(idx); g.computeBoundingSphere(); g.boundingSphere.radius += 1.0;        // warp slack
   const uniforms = {
     uTime: { value: 0 }, uIntensity: { value: 0.6 }, uQuality: { value: 1.0 },
-    uWarp: { value: 0.42 }, uRadius: { value: 0.13 },
+    uWarp: { value: 0.30 }, uRadius: { value: 0.10 },
     uEdge: { value: LIQ_EDGE.clone() }, uLightDir: { value: _uLightDir.clone() },
     uScene: { value: null }, uInvRes: { value: new THREE.Vector2(1 / innerWidth, 1 / innerHeight) }, uRefract: { value: 0.06 },
   };
