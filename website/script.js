@@ -27,6 +27,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { ConvexGeometry } from 'three/addons/geometries/ConvexGeometry.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
@@ -204,16 +205,27 @@ const coreCamera = new THREE.PerspectiveCamera(45, 1, 0.1, 100);
 const coreGroup = new THREE.Group();
 coreScene.add(coreGroup);
 
-// DARK cinematic emerald lighting (not the old marble setup): near-black ambient so the
-// stone doesn't wash out to grey, and ONE dim GREEN key that just grazes the facets for a
-// silhouette sheen. NO warm/white light — that was for the pale marble and it whitened the
-// gem's facets into blobs. The gem's colour + glow now come from absorption + the internal
-// heart/veins, not from lights.
-coreScene.add(new THREE.AmbientLight(0x14201a, 0.4));
-const rimGreen = new THREE.PointLight(0x4fd694, 1.6, 40);
-rimGreen.position.set(5, 5, 7); coreScene.add(rimGreen);
-const rimCool = new THREE.PointLight(0x3a6a8c, 0.35, 40);
-rimCool.position.set(-7, -2, -4); coreScene.add(rimCool);
+// CINEMATIC LIGHT RIG — soft white KEY, emerald RIM, dim FILL, strong BACK. The BACK light
+// (+ the lit backlight card below) is what makes the gem GLOW: light physically transmits
+// THROUGH the stone. No emissive glow anymore (see S3). Shadow maps off — a transmissive
+// body casts a wrong/opaque shadow.
+coreScene.add(new THREE.AmbientLight(0x0c1712, 0.25));
+const keyL = new THREE.DirectionalLight(0xfff3e6, 2.2); keyL.position.set(4.5, 6, 5);
+const rimL = new THREE.DirectionalLight(0x2bff8f, 3.2); rimL.position.set(-6.5, 2.2, 3.5);
+const fillL = new THREE.DirectionalLight(0x2a4a55, 0.45); fillL.position.set(-3, -2.5, 4);
+const backL = new THREE.DirectionalLight(0x5fe0a0, 3.2); backL.position.set(0, 1.6, -7); // drives the through-glow (green, not white, so no hot white blobs)
+coreScene.add(keyL, rimL, fillL, backL);
+if (typeof window !== 'undefined') window.__core = { keyL, rimL, fillL, backL };  // debug handles (back-light-kill test)
+
+// BACKLIGHT CARD — the glow SOURCE the gem transmits. LIT (never emissive). Lives in
+// coreScene (NOT coreGroup) so the gem's spin/wobble doesn't swing it out from behind;
+// per-frame it tracks only the horizontal slide (backCard.position.x = coreGroup.position.x).
+const backCard = new THREE.Mesh(
+  new THREE.PlaneGeometry(5, 5),
+  new THREE.MeshStandardMaterial({ color: 0x0a1f14, roughness: 1.0, metalness: 0.0 })
+);
+backCard.position.set(0, 0, -3.2);
+coreScene.add(backCard);
 
 // ══════════════════════════════════════════════════════════════════
 // THE RAW EMERALD — a real mined-emerald crystal (emerald-photoreal design).
@@ -251,22 +263,54 @@ function makeRawEmeraldGeo(seed, { ry = 1.15, r = 1.05, taperTop = 0.82 } = {}) 
 // the veins, not the body. transparent:false keeps it opaque-queue so inner detail
 // refracts through + it depth-occludes the ribbons behind it.
 const emeraldGeo = makeRawEmeraldGeo(7);
-// The DEEP green comes from strong volumetric ABSORPTION (short attenuationDistance +
-// saturated green attenuationColor), NOT a dark surface color — that's how a real emerald
-// stays glassy/see-into AND deep green: light saturates as it crosses the thick body, so the
-// core is deep emerald and thin edges are lighter, and the bright internal veins/heart show
-// through tinted green. High transmission + low roughness = you can see INTO it.
+// MUSEUM-GRADE BACKLIT EMERALD. The green is 100% volumetric ABSORPTION (neutral white
+// surface color; attenuation supplies all the hue). The glow is 100% TRANSMITTED light —
+// emissive is OFF, so the body stays under the bloom threshold and reads SHARP. The single
+// most important number is attenuationDistance 1.15 (was 0.15): short = opaque-black, this
+// lets the backlight survive the journey through the stone and glow out the thin edges.
+// onBeforeCompile injects (all LINEAR — OutputPass is the only tonemap): frosted triplanar
+// roughness = pseudo-SSS scattering of the transmitted backlight; a micro-imperfection
+// normal on top of the flat facets; and a white facet-EDGE highlight that bloom picks up.
 const emeraldMat = new THREE.MeshPhysicalMaterial({
-  color: 0xdfffe9, transmission: 0.82, ior: 1.577, thickness: 3.0,
-  attenuationColor: new THREE.Color(0x0f9d4a), attenuationDistance: 0.15,
-  roughness: 0.14, metalness: 0.0, clearcoat: 0.6, clearcoatRoughness: 0.12,
-  reflectivity: 0.5, specularIntensity: 1.0, envMapIntensity: 0.9,  // env is now DARK, so this gives glassy sheen without paling
-  iridescence: 0.10, iridescenceIOR: 1.3,
-  emissive: new THREE.Color(0x073d1d), emissiveIntensity: 0.05,
+  color: 0xffffff, transmission: 0.96, ior: 1.57, thickness: 2.6,
+  attenuationColor: new THREE.Color(0x1f9c5a), attenuationDistance: 0.42,
+  roughness: 0.06, metalness: 0.0, clearcoat: 0.45, clearcoatRoughness: 0.06,
+  specularIntensity: 1.0, specularColor: 0xffffff, envMapIntensity: 1.25,
+  iridescence: 0.12, iridescenceIOR: 1.3, iridescenceThicknessRange: [120, 400],
+  dispersion: 2.0,
+  emissive: 0x000000, emissiveIntensity: 0.0,
   transparent: false, depthWrite: true, flatShading: true,
 });
+emeraldMat.onBeforeCompile = (sh) => {
+  sh.uniforms.uTime = { value: 0 };
+  emeraldMat.userData.sh = sh;
+  sh.vertexShader = sh.vertexShader
+    .replace('#include <common>', '#include <common>\nvarying vec3 vObjPos;')
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvObjPos = position;');
+  sh.fragmentShader = sh.fragmentShader
+    .replace('#include <common>', `#include <common>
+      varying vec3 vObjPos; uniform float uTime;
+      float hashE(vec3 p){return fract(sin(dot(p,vec3(27.1,57.7,113.5)))*43758.5);}
+      float vnoiseE(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+        return mix(mix(mix(hashE(i),hashE(i+vec3(1,0,0)),f.x),mix(hashE(i+vec3(0,1,0)),hashE(i+vec3(1,1,0)),f.x),f.y),
+                   mix(mix(hashE(i+vec3(0,0,1)),hashE(i+vec3(1,0,1)),f.x),mix(hashE(i+vec3(0,1,1)),hashE(i+vec3(1,1,1)),f.x),f.y),f.z);}
+      vec3 triNoiseNormalE(vec3 p){
+        float nx=vnoiseE(p*9.0+vec3(uTime*0.02,0.0,0.0));
+        float ny=vnoiseE(p*9.0+37.0);
+        float nz=vnoiseE(p*9.0+91.0);
+        return normalize(vec3(nx-0.5,ny-0.5,nz-0.5));}`)
+    .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+      float frostE = vnoiseE(vObjPos*4.0);
+      roughnessFactor = mix(0.06, 0.22, smoothstep(0.35, 0.75, frostE));`)
+    .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+      normal = normalize(normal + 0.05 * triNoiseNormalE(vObjPos));
+      float edgeE = smoothstep(0.0, 1.0, length(fwidth(geometryNormal)) * 8.0);
+      float rimE  = pow(1.0 - abs(dot(normal, normalize(vViewPosition))), 4.0);
+      diffuseColor.rgb += edgeE * rimE * vec3(0.8, 1.0, 0.9) * 0.6;`);
+};
 const coreMesh = new THREE.Mesh(emeraldGeo, emeraldMat);
 coreGroup.add(coreMesh);
+if (typeof window !== 'undefined') { window.__core = window.__core || {}; window.__core.emeraldMat = emeraldMat; }
 
 // Centers + uniformly scales a geometry in place so its X/Z half-width matches
 // targetHalfWidth. Used below to bring the real gem model to the same scale the
@@ -283,60 +327,33 @@ function centerAndScaleGeometry(geo, targetHalfWidth) {
   return { scale, size: geo.boundingBox.getSize(new THREE.Vector3()) };
 }
 
-// Bright internal HEART — opaque HDR green core at the centre, so the interior glows and
-// lights the vein region from within (this + the veins are what read as light trapped in the
-// stone). Refracts through the shell + blooms. (Replaces the old dim inner crystal, which
-// was OPAQUE and occluded the veins behind it.)
-const glowHeart = new THREE.Mesh(
-  new THREE.IcosahedronGeometry(0.5, 1),
-  new THREE.MeshBasicMaterial({ color: new THREE.Color(0.18, 2.7, 0.85) })   // bright green heart, glows through the shell
+// ── MINERAL INCLUSION FLECKS ───────────────────────────────────────
+// Replaces the old emissive glowHeart + HDR veins (which faked the glow with light-EMITTING
+// geometry — against the brief). These are OPAQUE and only CATCH the rim/back light (never
+// emit), reading as tiny mineral sparkles / jardín through the transmissive shell. Opaque
+// MeshStandard → no extra transmission pass. They ride inside the shell and slide/wobble
+// with the gem (children of coreGroup).
+const FLECK_N = 10;
+const fleckMesh = new THREE.InstancedMesh(
+  new THREE.IcosahedronGeometry(0.035, 0),
+  new THREE.MeshStandardMaterial({ color: 0xdfeee4, metalness: 0.6, roughness: 0.25 }),
+  FLECK_N
 );
-coreGroup.add(glowHeart);
+{
+  const rng = mulberry32(31);
+  const _m = new THREE.Matrix4(), _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _s = new THREE.Vector3();
+  for (let i = 0; i < FLECK_N; i++) {
+    _p.set((rng() * 2 - 1) * 0.6, (rng() * 2 - 1) * 0.9, (rng() * 2 - 1) * 0.6);
+    _q.setFromEuler(new THREE.Euler(rng() * 6.28, rng() * 6.28, rng() * 6.28));
+    _s.setScalar(0.6 + rng() * 1.4);
+    _m.compose(_p, _q, _s); fleckMesh.setMatrixAt(i, _m);
+  }
+}
+coreGroup.add(fleckMesh);
 
-// ── GLOWING INTERNAL FRACTURE VEINS — the hero effect ──────────────
-// A web of thin OPAQUE HDR-green tubes living INSIDE the shell. Because the shell is
-// transmissive + rough (0.24), the tubes seen through it are refracted/blurred into soft
-// internal veins (light trapped in cracks), and bloom halos them. Opaque (not transmissive)
-// so they land in the shell's transmission buffer. Veins radiate from a couple of hubs
-// (a real crack web, not spaghetti) and pulse slowly (light up from within).
-function makeVeins(seed, { count = 16, hx = 0.7, hy = 1.1, hz = 0.7 } = {}) {
-  const rng = mulberry32(seed), grp = new THREE.Group();
-  const inside = () => new THREE.Vector3((rng() * 2 - 1) * hx, (rng() * 2 - 1) * hy, (rng() * 2 - 1) * hz);
-  const hubs = [inside(), inside()];
-  for (let i = 0; i < count; i++) {
-    const a = (rng() < 0.6 ? hubs[i % hubs.length].clone() : inside()), b = inside();
-    const SEG = 7, pts = [a.clone()];
-    for (let s = 1; s < SEG; s++) {
-      const t = s / SEG, pt = a.clone().lerp(b, t);
-      const amp = 0.28 * (1 - Math.abs(2 * t - 1));   // taper displacement to the ends
-      pt.x += (rng() - 0.5) * amp; pt.y += (rng() - 0.5) * amp; pt.z += (rng() - 0.5) * amp;
-      pts.push(pt);
-    }
-    pts.push(b.clone());
-    const geo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 20, 0.010 + rng() * 0.016, 4, false);
-    const base = new THREE.Color(0.10, 2.6, 0.95);    // LINEAR HDR green → crosses bloom threshold
-    const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: base.clone(), toneMapped: true }));
-    m.userData = { base, phase: rng() * 6.283, sp: 0.7 + rng() * 0.9 };
-    grp.add(m);
-  }
-  // a few bright inclusion node flecks at the hubs
-  for (const h of hubs) {
-    const node = new THREE.Mesh(new THREE.IcosahedronGeometry(0.05, 0),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color(0.2, 3.0, 1.1) }));
-    node.position.copy(h); grp.add(node);
-  }
-  return grp;
-}
-let veins = makeVeins(31);   // reassigned once the real gem model loads (see loader below)
-coreGroup.add(veins);
-function stepVeins(now) {
-  const t = now * 0.001;
-  for (const m of veins.children) {
-    const u = m.userData; if (!u.base) continue;
-    const k = 0.55 + 0.9 * (0.45 + 0.55 * Math.sin(t * u.sp + u.phase));   // slow breathe
-    m.material.color.copy(u.base).multiplyScalar(k);
-  }
-}
+// Slowly rotate the (dark) environment so its reflections sweep across the gem's facets as
+// it turns — dynamic reflections without the cost of Screen-Space Reflections.
+coreScene.environmentRotation = new THREE.Euler();
 
 // ── GOLD seam filigree ─────────────────────────────────────────────
 // Thin metallic gold on ~1/3 of the real facet seams. NON-emissive — its pop is
@@ -390,7 +407,7 @@ const SHARD_N = 16;
 const shardGeo = makeRawEmeraldGeo(51, { ry: 0.16, r: 0.16 });
 const shardMat = new THREE.MeshPhysicalMaterial({
   color: 0x1f7a4a, roughness: 0.15, metalness: 0.0, clearcoat: 0.6,
-  emissive: new THREE.Color(0x0c5a2c), emissiveIntensity: 0.4, envMapIntensity: 1.2, flatShading: true,
+  emissive: new THREE.Color(0x0c5a2c), emissiveIntensity: 0.1, envMapIntensity: 1.2, flatShading: true,
 });
 const shards = new THREE.InstancedMesh(shardGeo, shardMat, SHARD_N);
 shards.frustumCulled = false;
@@ -451,12 +468,6 @@ new GLTFLoader().load(
     coreMesh.geometry.dispose();
     coreMesh.geometry = geo;
     rebuildGoldFiligree(geo, 14, 1.012);   // lower angle threshold — real gem has many small facets
-
-    // Re-seed the internal veins to fit the REAL gem's proportions (Princess is a flatter,
-    // squarer box than the tall hex prism the veins were originally tuned for).
-    coreGroup.remove(veins);
-    veins = makeVeins(31, { hx: size.x * 0.32, hy: size.y * 0.32, hz: size.z * 0.32 });
-    coreGroup.add(veins);
 
     // Emboss sits just proud of the real front-most facet, wherever that ends up.
     emb.position.set(0, 0, geo.boundingBox.max.z + 0.02);
@@ -591,12 +602,16 @@ floor.rotation.x = -Math.PI / 2; floor.position.y = -2.7;
 coreScene.add(floor);
 
 // One combined per-frame FX step, called from stepCore(). intensity 0..1 = scroll charge.
-function stepCoreFX(now, intensity) {
-  stepVeins(now);
+// t = seconds, dt = frame delta (clamped) — both computed once per core frame in stepCore.
+function stepCoreFX(now, dt, t, intensity) {
   stepShards(now);
   stepDroplets(now);
-  const t = now * 0.001, inten = 0.55 + 0.45 * intensity;
+  const inten = 0.55 + 0.45 * intensity;
   for (const u of ribbonU) { u.uTime.value = t; u.uIntensity.value = inten; }
+  // dynamic reflections: sweep the env slowly across the facets
+  coreScene.environmentRotation.y += dt * 0.05;
+  const esh = emeraldMat.userData.sh; if (esh) esh.uniforms.uTime.value = t;
+  backCard.position.x = coreGroup.position.x;   // backlight tracks the slide (not the spin)
 }
 
 // PMREM environment for the reflections. Deferred to first render because it
@@ -672,11 +687,15 @@ const REVEALS = [
   { i: 3, start: 0.64, side: 'right' },
 ];
 
+let _lastCoreT = performance.now();
 function stepCore() {
   const p = coreProgress();
+  const now = performance.now();
+  const dt = Math.min(0.05, (now - _lastCoreT) / 1000); _lastCoreT = now;
+  const t = now * 0.001;
 
-  // FIXED camera — the "not normal scrolling" is now the gem sliding + text
-  // emerging from behind it, not an orbit.
+  // Camera (choreography added in S6; kept fixed here). Set BEFORE the mask projection so
+  // the reveal edges always track wherever the camera actually is.
   coreCamera.position.set(0, 0.3, 8.5);
   coreCamera.lookAt(0, 0, 0);
 
@@ -692,7 +711,6 @@ function stepCore() {
   coreGroup.position.x = slide * worldHalfW * 0.42;
   coreGroup.position.y = Math.sin(performance.now() * 0.00025) * 0.05;   // breathe
   coreGroup.rotation.y += 0.0022;                                        // spin
-  glowHeart.rotation.y -= 0.0016;                                        // internal parallax shimmer
 
   // Project the gem centre + its left/right silhouette edges to screen px, so the
   // CSS mask edge tracks the gem's REAL projected outline (wobbles as it breathes).
@@ -730,7 +748,7 @@ function stepCore() {
   corePanels[0].style.maskImage = corePanels[0].style.webkitMaskImage = 'none';
   corePanels[4].style.maskImage = corePanels[4].style.webkitMaskImage = 'none';
 
-  stepCoreFX(performance.now(), p);   // veins pulse, ribbons dissolve, shards/droplets drift (all follow the slide)
+  stepCoreFX(now, dt, t, p);   // ribbons, particles, env sweep, backlight tracking (all follow the slide)
 }
 
 /* ══════════════════════════════════════════════════════════════════
