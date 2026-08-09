@@ -657,7 +657,11 @@ void main(){
   float tt=t+0.02;
   for(int i=0;i<12;i++){ if(map(ro+rd*tt)>0.0) break; tt+=0.06; if(tt>tF) break; }
   float thick=clamp(tt-t,0.0,2.2);
-  vec3 N=calcNormal(hp); vec3 V=-rd;
+  vec3 N=calcNormal(hp);
+  // living-water surface ripple (animated) → a shimmering wet surface, not static glass
+  float rp = sin(dot(hp,vec3(9.0,7.0,11.0))+uTime*2.2)*0.5 + sin(dot(hp,vec3(-6.0,13.0,5.0))-uTime*1.6)*0.5;
+  N = normalize(N + rp*0.06*vec3(1.0,0.85,1.0));
+  vec3 V=-rd;
   float ndv=clamp(dot(N,V),0.0,1.0);
   float fres=mix(0.03,1.0,pow(1.0-ndv,5.0));
   // screen-space refraction → real see-through GREEN water (shows the gem/bg bent through it)
@@ -667,9 +671,9 @@ void main(){
   vec3 absorb=exp(-thick*vec3(2.7,0.7,1.8));          // GREEN volumetric absorption (r/b die first)
   vec3 refr=behind*absorb + absorb*vec3(0.010,0.05,0.03);   // tinted see-through + faint green body
   vec3 refl=envSample(reflect(-V,N));
-  vec3 base=mix(refr, refl, fres*0.45);
+  vec3 base=mix(refr, refl, fres*0.6);                // wetter — more of the studio key reflects at edges
   vec3 L=normalize(uKeyDir); vec3 H=normalize(L+V);
-  float spec=pow(max(dot(N,H),0.0),170.0);            // small sharp wet glint
+  float spec=pow(max(dot(N,H),0.0),120.0)*1.3;        // brighter wet glints (bloom picks them up)
   float g=glowAt(hp);
   vec3 edge=vec3(0.10,0.85,0.42)*fres;                // bright-green Fresnel rim
   vec3 flow=vec3(0.14,0.95,0.52)*g;                   // green light running along the stream
