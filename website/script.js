@@ -671,9 +671,9 @@ void main(){
   vec3 absorb=exp(-thick*vec3(2.7,0.7,1.8));          // GREEN volumetric absorption (r/b die first)
   vec3 refr=behind*absorb + absorb*vec3(0.010,0.05,0.03);   // tinted see-through + faint green body
   vec3 refl=envSample(reflect(-V,N));
-  vec3 base=mix(refr, refl, fres*0.6);                // wetter — more of the studio key reflects at edges
+  vec3 base=mix(refr, refl, fres*0.48);               // wet, but reflection dialled back a touch
   vec3 L=normalize(uKeyDir); vec3 H=normalize(L+V);
-  float spec=pow(max(dot(N,H),0.0),120.0)*1.3;        // brighter wet glints (bloom picks them up)
+  float spec=pow(max(dot(N,H),0.0),130.0)*0.85;       // smaller, softer wet glints
   float g=glowAt(hp);
   vec3 edge=vec3(0.10,0.85,0.42)*fres;                // bright-green Fresnel rim
   vec3 flow=vec3(0.14,0.95,0.52)*g;                   // green light running along the stream
@@ -975,6 +975,21 @@ const FinishShader = {
       vec3 blur=sum/6.0;
       vec3 sharp=vec3(texture2D(tDiffuse,uv+ca*uTexel).r, texture2D(tDiffuse,uv).g, texture2D(tDiffuse,uv-ca*uTexel).b);
       vec3 col=mix(sharp, blur, coc);
+      // ── WATERY FLOOR REFLECTION: mirror the rendered scene (gem + water + orbit) across a
+      //    horizon onto the bottom. Because it mirrors ACTUAL pixels it tracks the orbit's
+      //    left/right slide automatically (never stuck in the centre), with a wet ripple that
+      //    breaks it up, a green absorptive tint, and a fade toward the bottom. ──
+      float horizon = 0.26;
+      if (uv.y < horizon) {
+        float ripple = sin(uv.x*38.0 + uTime*1.4)*0.0035
+                     + sin(uv.x*84.0 - uTime*2.1)*0.0018
+                     + sin(uv.y*60.0 + uTime*1.1)*0.0016;
+        float reflY = 2.0*horizon - uv.y;                       // mirror across the waterline
+        vec2 rUV = clamp(vec2(uv.x + ripple, reflY + ripple), vec2(0.001), vec2(0.999));
+        vec3 refl = texture2D(tDiffuse, rUV).rgb * vec3(0.42, 0.72, 0.55);  // green watery tint
+        float depth = (horizon - uv.y) / horizon;               // 0 at waterline → 1 at bottom
+        col += refl * (1.0 - depth) * 0.6;                       // brightest at the waterline
+      }
       col*=mix(1.0, smoothstep(0.85,0.35,r), uVignette);
       // Volumetric top-light shaft (display-space fake): a soft beam from above catching haze,
       // slightly left of centre like the reference. Brightest at the top, narrows horizontally,
