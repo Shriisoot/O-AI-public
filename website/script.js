@@ -403,6 +403,9 @@ emeraldMat.onBeforeCompile = (sh) => {
 };
 const coreMesh = new THREE.Mesh(emeraldGeo, emeraldMat);
 coreGroup.add(coreMesh);
+// HERO IS NOW THE LIQUID-METAL CORE (raymarched, below) — the emerald gem is retired but kept
+// in the graph (hidden) so it can be flipped back on. coreGroup still slides for the reveal.
+coreMesh.visible = false;
 
 // Centers + uniformly scales a geometry in place so its X/Z half-width matches
 // targetHalfWidth. Used below to bring the real gem model to the same scale the
@@ -441,7 +444,7 @@ const fleckMesh = new THREE.InstancedMesh(
     _m.compose(_p, _q, _s); fleckMesh.setMatrixAt(i, _m);
   }
 }
-coreGroup.add(fleckMesh);
+coreGroup.add(fleckMesh); fleckMesh.visible = false;   // gem retired (liquid-metal core)
 
 // Slowly rotate the (dark) environment so its reflections sweep across the gem's facets as
 // it turns — dynamic reflections without the cost of Screen-Space Reflections.
@@ -496,7 +499,7 @@ const emb = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 0.75), new THREE.MeshPhy
   polygonOffset: true, polygonOffsetFactor: -2,
 }));
 emb.position.set(0, 0.15, 1.02);
-coreGroup.add(emb);
+coreGroup.add(emb); emb.visible = false;               // gem retired (liquid-metal core)
 try { document.fonts.ready.then(() => { emb.material.bumpMap = emb.material.alphaMap = makeTextBump('O-AI'); emb.material.needsUpdate = true; }); } catch (_) {}
 
 // ── Floating emerald shards (ONE InstancedMesh, opaque, 1 draw call) ─
@@ -611,45 +614,40 @@ precision highp float;
 uniform float uTime, uIntensity, uRefract;
 uniform vec2  uInvRes;
 uniform int   uSteps;
+uniform float uCoreR;
 uniform vec3  uCamPos, uCenter, uBoxHalf, uKeyDir;
-uniform mat3  uRot[3];
-uniform vec4  uParm[3];
 uniform mat4  uViewProj;                 // projectionMatrix is NOT injected into the fragment shader
-uniform sampler2D uScene;
 in  vec3 vWorld;
 out vec4 fragColor;
 float smin(float a,float b,float k){ float h=clamp(0.5+0.5*(b-a)/k,0.0,1.0); return mix(b,a,h)-k*h*(1.0-h); }
-float streamDist(vec3 p,int s){
-  vec3 q=uRot[s]*p; vec4 pm=uParm[s];
-  float a=pm.x,b=pm.y,R=pm.z,sp=pm.w; float ph=float(s)*2.09+uTime*sp;
-  float ang=atan(q.z,q.x);
-  float yw=sin(ang*2.0+ph)*0.5+sin(ang*3.0-ph*1.3)*0.22;
-  vec3 ringP=vec3(cos(ang)*a, yw, sin(ang)*b);
-  float d=length(q-ringP);
-  float neck=(0.5+0.5*sin(ang*3.0-uTime*1.1+ph))*(0.55+0.45*sin(ang*6.0+uTime*0.7+ph*1.7));
-  float rad=R*(1.15*neck-0.10);
-  return d-rad; }
-float streamGlow(vec3 p,int s){
-  vec3 q=uRot[s]*p; vec4 pm=uParm[s]; float sp=pm.w, ph=float(s)*2.09+uTime*sp;
-  float ang=atan(q.z,q.x);
-  return pow(0.5+0.5*sin(ang*5.0-uTime*2.3+ph),6.0); }
+// CENTRAL CHURNING LIQUID-METAL CORE: a sphere whose surface lumps rise, merge and shed,
+// plus a few satellites that separate and return. smin() are the surface-tension welds — so
+// it flows and morphs like mercury and never obviously loops.
 float map(vec3 p){
-  float d=streamDist(p,0);
-  d=smin(d,streamDist(p,1),0.55);                      // higher k → the streams MERGE into a
-  d=smin(d,streamDist(p,2),0.55);                      // continuous flowing body (less isolated blobs)
-  for(int i=0;i<3;i++){ vec4 pm=uParm[i];
-    float a=uTime*(0.5+0.15*float(i))+float(i)*2.4;
-    vec3 local=vec3(cos(a)*pm.x*1.06, sin(a*2.0+uTime*0.3)*0.7, sin(a)*pm.y*1.06);
-    vec3 dp=transpose(uRot[i])*local;
-    float pulse=0.05+0.04*sin(uTime*1.6+float(i)*2.1); // smaller shed globs, blended in harder
-    d=smin(d, length(p-dp)-pulse, 0.42); }
+  float d = length(p) - uCoreR;                         // base core
+  for(int i=0;i<5;i++){ float fi=float(i);
+    float a=uTime*(0.30+0.11*fi)+fi*1.7;
+    float b=uTime*(0.24+0.09*fi)+fi*2.3;
+    vec3 c=vec3(cos(a)*sin(b), cos(b)*0.85, sin(a)*sin(b))*(uCoreR*0.92);
+    float r=0.42+0.20*sin(uTime*1.0+fi*2.0);
+    d=smin(d, length(p-c)-r, 0.5); }                    // lumps churn on the surface
+  for(int i=0;i<3;i++){ float fi=float(i);
+    float orb=uTime*(0.5+0.22*fi)+fi*2.4;
+    float rad=uCoreR+0.7+0.6*sin(uTime*0.7+fi*1.9);     // orbit distance pulses → shed + return
+    vec3 c=vec3(cos(orb)*rad, sin(orb*1.3+fi)*0.7, sin(orb)*rad);
+    d=smin(d, length(p-c)-(0.16+0.07*sin(uTime+fi)), 0.45); }
   return d; }
-float glowAt(vec3 p){ return max(max(streamGlow(p,0),streamGlow(p,1)),streamGlow(p,2)); }
 vec3 calcNormal(vec3 p){ const vec2 e=vec2(1.0,-1.0)*0.0015;
   return normalize(e.xyy*map(p+e.xyy)+e.yyx*map(p+e.yyx)+e.yxy*map(p+e.yxy)+e.xxx*map(p+e.xxx)); }
+// Rich studio env the chrome REFLECTS: dark surround → green-grey sky, a soft top key, two
+// sharp glints (moving mirror-highlights), a dim green floor bounce. This is what sells metal.
 vec3 envSample(vec3 d){ float up=clamp(d.y*0.5+0.5,0.0,1.0);
-  vec3 c=mix(vec3(0.012,0.03,0.022), vec3(0.03,0.09,0.06), up);
-  c+=pow(max(d.y,0.0),4.0)*vec3(0.20,0.40,0.30); return c; }
+  vec3 c=mix(vec3(0.004,0.010,0.008), vec3(0.018,0.055,0.038), up);               // DARK surround → chrome contrast
+  c+=pow(max(d.y,0.0),2.6)*vec3(0.65,0.95,0.80);                                  // bright soft top key
+  c+=pow(max(dot(d,normalize(vec3(-0.5,0.35,0.6))),0.0),22.0)*vec3(1.8,2.1,1.95); // sharp glint 1
+  c+=pow(max(dot(d,normalize(vec3(0.6,0.15,0.5))),0.0),36.0)*vec3(0.9,1.5,1.2);   // sharp glint 2
+  c+=pow(max(dot(d,normalize(vec3(0.0,-0.6,0.4))),0.0),8.0)*vec3(0.02,0.10,0.07); // dim green floor bounce
+  return c; }
 void main(){
   vec3 ro=uCamPos-uCenter;
   vec3 rd=normalize(vWorld-uCamPos);
@@ -664,33 +662,24 @@ void main(){
     if(d<0.0015){ hit=true; break; }
     t+=d*0.85; if(t>tF) break; }
   if(!hit) discard;
-  float tt=t+0.02;
-  for(int i=0;i<12;i++){ if(map(ro+rd*tt)>0.0) break; tt+=0.06; if(tt>tF) break; }
-  float thick=clamp(tt-t,0.0,2.2);
   vec3 N=calcNormal(hp);
-  // living-water surface ripple (animated) → a shimmering wet surface, not static glass
-  float rp = sin(dot(hp,vec3(9.0,7.0,11.0))+uTime*2.2)*0.5 + sin(dot(hp,vec3(-6.0,13.0,5.0))-uTime*1.6)*0.5;
-  N = normalize(N + rp*0.06*vec3(1.0,0.85,1.0));
+  // flowing surface ripple (2 octaves) → churning liquid metal, not a static ball
+  float rp = sin(dot(hp,vec3(9.0,7.0,11.0))+uTime*2.0)*0.5 + sin(dot(hp,vec3(-6.0,13.0,5.0))-uTime*1.5)*0.5
+           + sin(dot(hp,vec3(19.0,23.0,17.0))+uTime*3.1)*0.22;
+  N = normalize(N + rp*0.08*vec3(1.0,0.9,1.0));
   vec3 V=-rd;
   float ndv=clamp(dot(N,V),0.0,1.0);
-  float fres=mix(0.03,1.0,pow(1.0-ndv,5.0));
-  // screen-space refraction → real see-through GREEN water (shows the gem/bg bent through it)
-  vec2 suv=gl_FragCoord.xy*uInvRes;
-  vec3 vN=mat3(viewMatrix)*N;
-  vec3 behind=texture(uScene, clamp(suv - vN.xy*uRefract*(0.5+0.5*thick), 0.002, 0.998)).rgb;
-  vec3 absorb=exp(-thick*vec3(2.7,0.7,1.8));          // GREEN volumetric absorption (r/b die first)
-  vec3 refr=behind*absorb + absorb*vec3(0.010,0.05,0.03);   // tinted see-through + faint green body
+  float fres=mix(0.06,1.0,pow(1.0-ndv,4.5));          // metal: low base, hot mirror at the rim
+  // LIQUID METAL: reflect the (dark) studio env = chrome; emerald tint modulates, whitens at rim.
   vec3 refl=envSample(reflect(-V,N));
-  vec3 base=mix(refr, refl, fres*0.48);               // wet, but reflection dialled back a touch
+  vec3 tint=mix(vec3(0.28,0.85,0.5), vec3(0.85,1.0,0.92), fres);
+  vec3 col=refl*tint*1.25;
   vec3 L=normalize(uKeyDir); vec3 H=normalize(L+V);
-  float spec=pow(max(dot(N,H),0.0),130.0)*0.85;       // smaller, softer wet glints
-  float g=glowAt(hp);
-  vec3 edge=vec3(0.10,0.85,0.42)*fres;                // bright-green Fresnel rim
-  vec3 flow=vec3(0.14,0.95,0.52)*g;                   // green light running along the stream
-  vec3 col=base + edge*0.55 + flow*0.42 + vec3(spec)*0.8;
-  float alpha=clamp(mix(0.16,0.9,fres)+spec*0.7+g*0.2, 0.0, 1.0)*uIntensity;
+  col += pow(max(dot(N,H),0.0),200.0)*vec3(2.2);      // sharp hot glint (HDR → bloom)
+  col += fres*vec3(0.12,0.85,0.42)*0.5;               // green Fresnel edge glow
+  float alpha=clamp(0.90+0.10*fres, 0.0, 1.0);        // opaque metal
   if(alpha<0.004) discard;
-  // write true hit depth so the OPAQUE gem occludes correctly (tiny bias → liquid hugs the gem)
+  // write true hit depth so it occludes the background + particles correctly
   vec4 clip=uViewProj*vec4(hp+uCenter, 1.0);
   gl_FragDepth=clamp((clip.z/clip.w)*0.5+0.5-5e-5, 0.0, 1.0);
   fragColor=vec4(col, alpha); }`;                     // LINEAR — OutputPass tonemaps
@@ -705,25 +694,24 @@ void main(){
   gl_Position=projectionMatrix*viewMatrix*world; }`;
 const DROP_FS = `
 precision highp float;
-uniform float uTime,uIntensity,uQuality,uRefract;
-uniform vec2 uInvRes;
-uniform vec3 uTint,uEdge,uLightDir;
-uniform sampler2D uScene;
+uniform float uTime,uIntensity,uQuality;
+uniform vec3 uLightDir;
 varying vec3 vWN,vWP; varying float vSeed;
-vec3 envSample(vec3 d){ float up=d.y*0.5+0.5;
-  return mix(vec3(0.010,0.028,0.020),vec3(0.028,0.075,0.052),up); }
+vec3 envSample(vec3 d){ float up=clamp(d.y*0.5+0.5,0.0,1.0);
+  vec3 c=mix(vec3(0.015,0.04,0.03), vec3(0.06,0.16,0.11), up);
+  c+=pow(max(d.y,0.0),3.0)*vec3(0.5,0.8,0.65);
+  c+=pow(max(dot(d,normalize(vec3(-0.5,0.35,0.6))),0.0),24.0)*vec3(1.4,1.7,1.55); return c; }
 void main(){
   vec3 N=normalize(vWN), V=normalize(cameraPosition-vWP);
   float F=pow(1.0-max(dot(N,V),0.0),4.0);
-  vec2 suv = gl_FragCoord.xy * uInvRes;
-  vec3 vN  = mat3(viewMatrix) * N;
-  vec3 behind = texture2D(uScene, clamp(suv + vN.xy*uRefract*1.7, 0.002, 0.998)).rgb;
-  vec3 col = mix(behind*uTint, envSample(reflect(-V,N)), F*0.28);
-  col += uEdge*F*0.9;                                                // green rim
+  // chrome droplets — reflect the same studio env as the core
+  vec3 refl=envSample(reflect(-V,N));
+  vec3 tint=mix(vec3(0.24,0.74,0.44), vec3(0.8,1.0,0.9), F);
+  vec3 col=refl*tint*1.1;
   vec3 H=normalize(V+uLightDir);
-  col += pow(max(dot(N,H),0.0),80.0)*vec3(0.42)*uQuality;            // soft catch-light
-  col += vec3(0.20,0.78,0.46)*step(0.6,fract(vSeed*7.31))*(0.20+0.4*F)*uQuality; // glowing subset
-  gl_FragColor=vec4(col, clamp(0.42+0.5*F,0.0,1.0)*(0.6+0.4*uIntensity)); }`;
+  col += pow(max(dot(N,H),0.0),150.0)*vec3(1.8)*uQuality;            // sharp catch-light
+  col += F*vec3(0.12,0.8,0.4)*0.4;                                   // green rim
+  gl_FragColor=vec4(col, 0.95); }`;
 
 // LIQUID lives on coreScene (NOT coreGroup) → slides for the reveal, never inherits gem spin.
 const liquidGroup = new THREE.Group(); coreScene.add(liquidGroup);
@@ -752,19 +740,13 @@ const liquidMat = new THREE.ShaderMaterial({
     uSteps: { value: 44 },
     uCamPos: { value: new THREE.Vector3() },
     uCenter: { value: new THREE.Vector3() },
-    uBoxHalf: { value: new THREE.Vector3(4.2, 2.8, 4.2) },
+    uBoxHalf: { value: new THREE.Vector3(3.5, 3.5, 3.5) },
+    uCoreR: { value: 1.6 },
     uKeyDir: { value: _uLightDir.clone() },
     uViewProj: { value: new THREE.Matrix4() },
-    uScene: { value: null },
-    uRot: { value: [streamRot(0.5, 0.2), streamRot(-0.7, 1.1), streamRot(0.25, -0.9)] },
-    uParm: { value: [
-      new THREE.Vector4(3.0, 2.5, 0.42, 0.35),
-      new THREE.Vector4(2.6, 3.1, 0.38, -0.28),
-      new THREE.Vector4(2.8, 2.8, 0.34, 0.42),
-    ] },
   },
 });
-const liquidMesh = new THREE.Mesh(new THREE.BoxGeometry(8.4, 5.6, 8.4), liquidMat);
+const liquidMesh = new THREE.Mesh(new THREE.BoxGeometry(7.0, 7.0, 7.0), liquidMat);
 liquidMesh.frustumCulled = false; liquidMesh.renderOrder = 2; liquidGroup.add(liquidMesh);
 const _liqCamW = new THREE.Matrix4();   // preallocated (zero per-frame alloc)
 
@@ -1034,9 +1016,6 @@ function buildCoreComposer() {
   // ranges over the composer target (innerWidth*dpr) so uInvRes maps it to [0,1]; the RT's
   // own half-res only affects sample sharpness (refraction blurs it anyway).
   const rw = Math.max(2, Math.floor(innerWidth * dpr)), rh = Math.max(2, Math.floor(innerHeight * dpr));
-  if (liquidSceneRT) liquidSceneRT.dispose();
-  liquidSceneRT = new THREE.WebGLRenderTarget(Math.floor(rw * 0.5), Math.floor(rh * 0.5));
-  liquidMat.uniforms.uInvRes.value.set(1 / rw, 1 / rh);
   dropUniforms.uInvRes.value.set(1 / rw, 1 / rh);
   // shared DepthTexture on both ping-pong targets so FinishPass's DoF can read scene depth
   coreDepthTex = new THREE.DepthTexture(Math.floor(innerWidth * dpr), Math.floor(innerHeight * dpr));
@@ -1242,19 +1221,9 @@ function frame() {
     installCoreEnv();               // one-time, requires renderer to exist
     const composer = ensureCoreComposer();
     stepCore();
-    // Capture the scene WITHOUT the liquid → the water's screen-space refraction source.
-    // (perfTier 2 skips it to save the extra scene render; the shader falls back to a black
-    // sample, which still reads as transparent water over the dark background.)
-    if (liquidSceneRT && perfTier < 2) {
-      liquidGroup.visible = false;
-      renderer.setRenderTarget(liquidSceneRT);
-      renderer.render(coreScene, coreCamera);       // autoClear clears the RT first
-      renderer.setRenderTarget(null);
-      liquidGroup.visible = true;
-      const tex = liquidSceneRT.texture;
-      liquidMat.uniforms.uScene.value = tex;
-      dropUniforms.uScene.value = tex;
-    }
+    // (The liquid-metal core REFLECTS the env — no screen-space refraction source needed, so
+    //  the extra scene-capture pass the water used is gone. Net perf win + the gem's
+    //  transmission pass is also gone now that the gem is hidden.)
     if (composer) composer.render();
     else renderer.render(coreScene, coreCamera);   // fallback if composer failed
     trackPerf(performance.now());   // adaptive tier only measures the heavy core phase
