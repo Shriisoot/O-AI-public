@@ -583,92 +583,102 @@ new GLTFLoader().load(
 // fat bulges go deep teal. Lives on coreScene (NOT coreGroup) → slides for the reveal but is
 // mathematically INDEPENDENT of the crystal's spin. Outputs LINEAR (OutputPass tonemaps).
 // ══════════════════════════════════════════════════════════════════
+// ══════════════════════════════════════════════════════════════════
+// LIVING-LIQUID ORBIT — RAYMARCHED METABALL FLUID (real green water, NOT tubes)
+// A single bounding-box mesh sphere-traces a smooth-union SDF of 3 elliptical fluid streams
+// + shed droplet-spheres. The polynomial smooth-min fillets ARE surface tension: the streams
+// bulge, neck, pinch, MERGE and split like real liquid — impossible with swept-tube geometry
+// (which is why the old version read as ribbons). Screen-space refraction (uScene) makes it
+// genuinely SEE-THROUGH green water; gl_FragDepth lets the opaque gem occlude it correctly.
+// GLSL3, LINEAR out, tier-capped march steps. Lives on coreScene → free of the gem's spin.
+// ══════════════════════════════════════════════════════════════════
 const LIQUID_VS = `
-uniform float uTime, uWarp, uRadius;
-attribute float aU, aTheta, aSeed;
-attribute vec3  aCenter, aN, aB;
-varying float vU, vSeed, vField, vBody;
-varying vec3  vWN, vWP;
-vec3 hash3(vec3 p){ p=vec3(dot(p,vec3(127.1,311.7,74.7)),dot(p,vec3(269.5,183.3,246.1)),dot(p,vec3(113.5,271.9,124.6)));
-  return fract(sin(p)*43758.5453)*2.0-1.0; }
-float vnoise(vec3 p){ vec3 i=floor(p),f=fract(p),u=f*f*(3.0-2.0*f);
-  return mix(mix(mix(dot(hash3(i+vec3(0,0,0)),f-vec3(0,0,0)),dot(hash3(i+vec3(1,0,0)),f-vec3(1,0,0)),u.x),
-                 mix(dot(hash3(i+vec3(0,1,0)),f-vec3(0,1,0)),dot(hash3(i+vec3(1,1,0)),f-vec3(1,1,0)),u.x),u.y),
-             mix(mix(dot(hash3(i+vec3(0,0,1)),f-vec3(0,0,1)),dot(hash3(i+vec3(1,0,1)),f-vec3(1,0,1)),u.x),
-                 mix(dot(hash3(i+vec3(0,1,1)),f-vec3(0,1,1)),dot(hash3(i+vec3(1,1,1)),f-vec3(1,1,1)),u.x),u.y),u.z); }
-float pot(vec3 p){ return vnoise(p)+0.5*vnoise(p*2.03+11.0); }
-vec3 curl(vec3 p){ const float e=0.15; vec2 d=vec2(e,0.0);
-  float x=pot(p+vec3(0,17,0)+d.yxy)-pot(p+vec3(0,17,0)-d.yxy);
-  float y=pot(p+vec3(31,0,0)+d.yyx)-pot(p+vec3(31,0,0)-d.yyx);
-  float z=pot(p+vec3(0,0,53)+d.xyy)-pot(p+vec3(0,0,53)-d.xyy);
-  return vec3(x,y,z)/(2.0*e); }
-float loopDist(float a,float b){ float d=abs(a-b); return min(d,1.0-d); }
-float beadField(float u,float t,float seed){          // 1D metaball chain: bulge/neck/merge
-  float r=0.0;
-  for(int k=0;k<4;k++){ float fk=float(k);
-    float c=fract(seed*0.13+fk*0.23+t*(0.020+0.010*fk));
-    float amp=0.55+0.45*sin(t*(0.6+0.35*fk)+fk*2.1+seed*5.0);
-    float dd=loopDist(u,c);
-    r+=amp*exp(-dd*dd*34.0);
-  }
-  return r; }
-void main(){
-  vU=aU; vSeed=aSeed;
-  vec3 q1=aCenter*0.5+vec3(0.0,0.0,uTime*0.05);
-  vec3 q2=aCenter*0.5+vec3(uTime*0.037,uTime*0.021,0.0);
-  vec3 center=aCenter+(curl(q1)+0.5*curl(q2*1.9+7.0))*uWarp;    // shared low-freq ripple
-  float field=beadField(aU,uTime,aSeed); vField=field;
-  float ero=0.5+0.5*sin(aU*18.0 - uTime*0.9 + vnoise(aCenter*1.3+uTime*0.1)*4.0);
-  vBody=smoothstep(0.12,0.42,field)*smoothstep(0.15,0.55,ero);  // split / reconnect
-  float rad=uRadius*(0.22+0.72*field);                          // thinner, gentler bulge / neck
-  vec3 nrm=normalize(cos(aTheta)*aN+sin(aTheta)*aB);            // ROUND cross-section normal
-  vec3 wp=center+nrm*rad;
-  vec4 world=modelMatrix*vec4(wp,1.0);
-  vWN=normalize(mat3(modelMatrix)*nrm); vWP=world.xyz;
-  gl_Position=projectionMatrix*viewMatrix*world; }`;
+out vec3 vWorld;
+void main(){ vec4 wp = modelMatrix * vec4(position, 1.0); vWorld = wp.xyz;
+  gl_Position = projectionMatrix * viewMatrix * wp; }`;
 const LIQUID_FS = `
 precision highp float;
-uniform float uTime, uIntensity, uQuality, uRefract;
+uniform float uTime, uIntensity, uRefract;
 uniform vec2  uInvRes;
-uniform vec3  uEdge, uLightDir;
-uniform sampler2D uScene;                       // the rendered scene WITHOUT the liquid
-varying float vU, vSeed, vField, vBody;
-varying vec3  vWN, vWP;
-float loopDist(float a,float b){ float d=abs(a-b); return min(d,1.0-d); }
-vec3 envSample(vec3 d){                         // studio-matched reflection (wet glass, not chrome)
-  float up=d.y*0.5+0.5;
-  vec3 c=mix(vec3(0.010,0.026,0.018),vec3(0.03,0.08,0.055),up);
-  c+=pow(max(d.y,0.0),4.0)*vec3(0.22,0.42,0.32);                     // soft green top key → wet highlight
-  c+=pow(max(-d.z,0.0),3.0)*vec3(0.05,0.18,0.12);                    // green back rim
-  return c; }
+uniform int   uSteps;
+uniform vec3  uCamPos, uCenter, uBoxHalf, uKeyDir;
+uniform mat3  uRot[3];
+uniform vec4  uParm[3];
+uniform sampler2D uScene;
+in  vec3 vWorld;
+out vec4 fragColor;
+float smin(float a,float b,float k){ float h=clamp(0.5+0.5*(b-a)/k,0.0,1.0); return mix(b,a,h)-k*h*(1.0-h); }
+float streamDist(vec3 p,int s){
+  vec3 q=uRot[s]*p; vec4 pm=uParm[s];
+  float a=pm.x,b=pm.y,R=pm.z,sp=pm.w; float ph=float(s)*2.09+uTime*sp;
+  float ang=atan(q.z,q.x);
+  float yw=sin(ang*2.0+ph)*0.5+sin(ang*3.0-ph*1.3)*0.22;
+  vec3 ringP=vec3(cos(ang)*a, yw, sin(ang)*b);
+  float d=length(q-ringP);
+  float neck=(0.5+0.5*sin(ang*3.0-uTime*1.1+ph))*(0.55+0.45*sin(ang*6.0+uTime*0.7+ph*1.7));
+  float rad=R*(1.15*neck-0.10);
+  return d-rad; }
+float streamGlow(vec3 p,int s){
+  vec3 q=uRot[s]*p; vec4 pm=uParm[s]; float sp=pm.w, ph=float(s)*2.09+uTime*sp;
+  float ang=atan(q.z,q.x);
+  return pow(0.5+0.5*sin(ang*5.0-uTime*2.3+ph),6.0); }
+float map(vec3 p){
+  float d=streamDist(p,0);
+  d=smin(d,streamDist(p,1),0.35);
+  d=smin(d,streamDist(p,2),0.35);
+  for(int i=0;i<3;i++){ vec4 pm=uParm[i];
+    float a=uTime*(0.5+0.15*float(i))+float(i)*2.4;
+    vec3 local=vec3(cos(a)*pm.x*1.06, sin(a*2.0+uTime*0.3)*0.7, sin(a)*pm.y*1.06);
+    vec3 dp=transpose(uRot[i])*local;
+    float pulse=0.09+0.06*sin(uTime*1.6+float(i)*2.1);
+    d=smin(d, length(p-dp)-pulse, 0.28); }
+  return d; }
+float glowAt(vec3 p){ return max(max(streamGlow(p,0),streamGlow(p,1)),streamGlow(p,2)); }
+vec3 calcNormal(vec3 p){ const vec2 e=vec2(1.0,-1.0)*0.0015;
+  return normalize(e.xyy*map(p+e.xyy)+e.yyx*map(p+e.yyx)+e.yxy*map(p+e.yxy)+e.xxx*map(p+e.xxx)); }
+vec3 envSample(vec3 d){ float up=clamp(d.y*0.5+0.5,0.0,1.0);
+  vec3 c=mix(vec3(0.012,0.03,0.022), vec3(0.03,0.09,0.06), up);
+  c+=pow(max(d.y,0.0),4.0)*vec3(0.20,0.40,0.30); return c; }
 void main(){
-  vec3 N=normalize(vWN); if(!gl_FrontFacing) N=-N;
-  vec3 V=normalize(cameraPosition-vWP);
-  float F=pow(1.0-max(dot(N,V),0.0),4.0);
-  // ── SCREEN-SPACE REFRACTION: bend the ACTUAL scene behind the water → real see-through
-  //    glass/water (this is what stops it reading as a mirror or a glowing ribbon). ──
-  vec2 suv = gl_FragCoord.xy * uInvRes;
-  vec3 vN  = mat3(viewMatrix) * N;                                  // view-space normal
-  vec2 off = vN.xy * uRefract * (1.0 - 0.5*F);                      // bend head-on, straighten at grazing
-  vec3 behind = texture2D(uScene, clamp(suv + off, 0.002, 0.998)).rgb;
-  // GREEN water absorption of the transmitted view (keeps it emerald, not milky-white):
-  // thin necks are clear green, bulges deepen to teal.
-  vec3 absorb = mix(vec3(0.34,0.86,0.52), vec3(0.10,0.40,0.26), smoothstep(0.2,1.25,vField));
-  vec3 transmitted = behind * absorb * 0.65;                       // darker → water reads clear, not glowing
-  vec3 refl = envSample(reflect(-V,N));
-  vec3 col = mix(transmitted, refl, F*0.15);                        // mostly see-through; barely any reflection
-  col += uEdge * F * 0.9;                                           // crisp GREEN light along the water edge
-  col += uEdge * (0.5+0.5*sin(vU*30.0-uTime*1.5+vSeed*6.28)) * 0.04 * vBody;  // faint inner shimmer
-  float head = exp(-80.0*pow(loopDist(vU,fract(uTime*0.03+vSeed)),2.0));
-  col += vec3(0.12,0.5,0.30) * head * (0.30+0.5*F) * uQuality;      // travelling green light-run
-  vec3 H = normalize(V+uLightDir);
-  float spec = pow(max(dot(N,H),0.0), 130.0);                       // tight, small wet glint (not a wash)
-  col += spec * vec3(0.16,0.22,0.18) * uQuality;                    // small wet catch-light
-  // EDGE-DOMINANT alpha: the body is almost invisible (you see the dark bg / gem through it),
-  // the bright green Fresnel rim defines a thin delicate water line — the reference read.
-  float a = clamp(vBody*(0.10+0.82*F), 0.0, 1.0) * (0.42 + 0.34*uIntensity);
-  if(a<0.01) discard;
-  gl_FragColor=vec4(col,a); }`;                                      // LINEAR — OutputPass tonemaps
+  vec3 ro=uCamPos-uCenter;
+  vec3 rd=normalize(vWorld-uCamPos);
+  vec3 invd=1.0/rd;
+  vec3 tA=(-uBoxHalf-ro)*invd, tB=(uBoxHalf-ro)*invd;
+  vec3 tsm=min(tA,tB), tbg=max(tA,tB);
+  float tN=max(max(tsm.x,tsm.y),tsm.z), tF=min(min(tbg.x,tbg.y),tbg.z);
+  if(tF<max(tN,0.0)) discard;
+  float t=max(tN,0.0); bool hit=false; vec3 hp=ro;
+  for(int i=0;i<48;i++){ if(i>=uSteps) break;
+    hp=ro+rd*t; float d=map(hp);
+    if(d<0.0015){ hit=true; break; }
+    t+=d*0.85; if(t>tF) break; }
+  if(!hit) discard;
+  float tt=t+0.02;
+  for(int i=0;i<12;i++){ if(map(ro+rd*tt)>0.0) break; tt+=0.06; if(tt>tF) break; }
+  float thick=clamp(tt-t,0.0,2.2);
+  vec3 N=calcNormal(hp); vec3 V=-rd;
+  float ndv=clamp(dot(N,V),0.0,1.0);
+  float fres=mix(0.03,1.0,pow(1.0-ndv,5.0));
+  // screen-space refraction → real see-through GREEN water (shows the gem/bg bent through it)
+  vec2 suv=gl_FragCoord.xy*uInvRes;
+  vec3 vN=mat3(viewMatrix)*N;
+  vec3 behind=texture(uScene, clamp(suv - vN.xy*uRefract*(0.5+0.5*thick), 0.002, 0.998)).rgb;
+  vec3 absorb=exp(-thick*vec3(2.7,0.7,1.8));          // GREEN volumetric absorption (r/b die first)
+  vec3 refr=behind*absorb + absorb*vec3(0.010,0.05,0.03);   // tinted see-through + faint green body
+  vec3 refl=envSample(reflect(-V,N));
+  vec3 base=mix(refr, refl, fres*0.45);
+  vec3 L=normalize(uKeyDir); vec3 H=normalize(L+V);
+  float spec=pow(max(dot(N,H),0.0),170.0);            // small sharp wet glint
+  float g=glowAt(hp);
+  vec3 edge=vec3(0.10,0.85,0.42)*fres;                // bright-green Fresnel rim
+  vec3 flow=vec3(0.14,0.95,0.52)*g;                   // green light running along the stream
+  vec3 col=base + edge*0.55 + flow*0.42 + vec3(spec)*0.8;
+  float alpha=clamp(mix(0.16,0.9,fres)+spec*0.7+g*0.2, 0.0, 1.0)*uIntensity;
+  if(alpha<0.004) discard;
+  // write true hit depth so the OPAQUE gem occludes correctly (tiny bias → liquid hugs the gem)
+  vec4 clip=projectionMatrix*viewMatrix*vec4(hp+uCenter, 1.0);
+  gl_FragDepth=clamp((clip.z/clip.w)*0.5+0.5-5e-5, 0.0, 1.0);
+  fragColor=vec4(col, alpha); }`;                     // LINEAR — OutputPass tonemaps
 const DROP_VS = `
 attribute float aSeed;
 varying vec3 vWN,vWP; varying float vSeed;
@@ -690,7 +700,6 @@ vec3 envSample(vec3 d){ float up=d.y*0.5+0.5;
 void main(){
   vec3 N=normalize(vWN), V=normalize(cameraPosition-vWP);
   float F=pow(1.0-max(dot(N,V),0.0),4.0);
-  // screen-space refraction → real glassy water droplets that show the scene bent through them
   vec2 suv = gl_FragCoord.xy * uInvRes;
   vec3 vN  = mat3(viewMatrix) * N;
   vec3 behind = texture2D(uScene, clamp(suv + vN.xy*uRefract*1.7, 0.002, 0.998)).rgb;
@@ -703,64 +712,45 @@ void main(){
 
 // LIQUID lives on coreScene (NOT coreGroup) → slides for the reveal, never inherits gem spin.
 const liquidGroup = new THREE.Group(); coreScene.add(liquidGroup);
-function liquidCurve(rx, rz, tilt, yaw, warp, ph) {   // same ellipse builder the ribbons used
-  const p = [], M = 7;
-  for (let k = 0; k < M; k++) {
-    const a = ph + k / M * 6.2832;
-    const v = new THREE.Vector3(Math.cos(a) * rx, Math.sin(a * 2 + ph) * warp, Math.sin(a) * rz);
-    v.applyEuler(new THREE.Euler(tilt, yaw, 0)); p.push(v);
-  }
-  return new THREE.CatmullRomCurve3(p, true, 'catmullrom', 0.5);
-}
 const _uLightDir = new THREE.Vector3().copy(keyL.position).normalize();  // static spec direction
-const LIQ_TINT = new THREE.Color(0.45, 1.0, 0.62);    // droplet green glass absorption (LINEAR)
-const LIQ_EDGE = new THREE.Color(0.12, 0.60, 0.30);   // jade Fresnel edge (LINEAR, sub-neon)
-function buildLiquidStream(curve, seed) {
-  const PATH = 200, RING = 9;
-  const pts = curve.getSpacedPoints(PATH), fr = curve.computeFrenetFrames(PATH, true);
-  const aU = [], aTheta = [], aSeed = [], aCenter = [], aN = [], aB = [], idx = [];
-  for (let i = 0; i <= PATH; i++) {
-    const c = pts[i], n = fr.normals[i], b = fr.binormals[i], u = i / PATH;
-    for (let j = 0; j < RING; j++) {
-      const th = j / RING * 6.2831853;
-      aU.push(u); aTheta.push(th); aSeed.push(seed);
-      aCenter.push(c.x, c.y, c.z); aN.push(n.x, n.y, n.z); aB.push(b.x, b.y, b.z);
-    }
-  }
-  for (let i = 0; i < PATH; i++) for (let j = 0; j < RING; j++) {
-    const a = i * RING + j, b = i * RING + (j + 1) % RING, c = (i + 1) * RING + j, d = (i + 1) * RING + (j + 1) % RING;
-    idx.push(a, c, b, b, c, d);
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('aU', new THREE.Float32BufferAttribute(aU, 1));
-  g.setAttribute('aTheta', new THREE.Float32BufferAttribute(aTheta, 1));
-  g.setAttribute('aSeed', new THREE.Float32BufferAttribute(aSeed, 1));
-  g.setAttribute('aCenter', new THREE.Float32BufferAttribute(aCenter, 3));
-  g.setAttribute('aN', new THREE.Float32BufferAttribute(aN, 3));
-  g.setAttribute('aB', new THREE.Float32BufferAttribute(aB, 3));
-  g.setAttribute('position', new THREE.Float32BufferAttribute(aCenter.slice(), 3)); // required by ShaderMaterial
-  g.setIndex(idx); g.computeBoundingSphere(); g.boundingSphere.radius += 1.0;        // warp slack
-  const uniforms = {
-    uTime: { value: 0 }, uIntensity: { value: 0.6 }, uQuality: { value: 1.0 },
-    uWarp: { value: 0.30 }, uRadius: { value: 0.10 },
-    uEdge: { value: LIQ_EDGE.clone() }, uLightDir: { value: _uLightDir.clone() },
-    uScene: { value: null }, uInvRes: { value: new THREE.Vector2(1 / innerWidth, 1 / innerHeight) }, uRefract: { value: 0.06 },
-  };
-  const mat = new THREE.ShaderMaterial({
-    uniforms, vertexShader: LIQUID_VS, fragmentShader: LIQUID_FS,
-    // FrontSide (not DoubleSide): the streams are thin enough to still read as full round
-    // tubes, and it kills the white alpha-buildup where front+back walls stacked. Cheaper too.
-    transparent: true, depthWrite: false, depthTest: true, side: THREE.FrontSide, blending: THREE.NormalBlending,
-  });
-  const mesh = new THREE.Mesh(g, mat); mesh.frustumCulled = false; mesh.renderOrder = 2; liquidGroup.add(mesh);
-  return { uniforms, pts, normals: fr.normals, binormals: fr.binormals };
+const LIQ_TINT = new THREE.Color(0.30, 1.0, 0.55);    // droplet green glass absorption (LINEAR)
+const LIQ_EDGE = new THREE.Color(0.10, 0.60, 0.28);   // jade Fresnel edge (LINEAR)
+// 3 orbital streams (a, b = ellipse radii; tilt/yaw = plane; sp = orbit speed). The raymarch
+// SDF and the droplet emitter both read these, so beads shed from the same streams.
+function streamRot(tilt, yaw) {
+  return new THREE.Matrix3().setFromMatrix4(
+    new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(tilt, yaw, 0)).invert());
 }
-const liquidStreams = [
-  buildLiquidStream(liquidCurve(2.7, 3.3, 0.55, 0.2, 0.35, 0.0), 1.0),
-  buildLiquidStream(liquidCurve(3.2, 2.6, -0.70, 1.1, 0.50, 1.7), 2.0),
-  buildLiquidStream(liquidCurve(2.9, 2.9, 0.25, -0.9, 0.30, 3.4), 3.0),
+const STREAM_PARAMS = [
+  { a: 3.0, b: 2.5, tilt: 0.5, yaw: 0.2, sp: 0.35, euler: new THREE.Euler(0.5, 0.2, 0) },
+  { a: 2.6, b: 3.1, tilt: -0.7, yaw: 1.1, sp: -0.28, euler: new THREE.Euler(-0.7, 1.1, 0) },
+  { a: 2.8, b: 2.8, tilt: 0.25, yaw: -0.9, sp: 0.42, euler: new THREE.Euler(0.25, -0.9, 0) },
 ];
-const liquidTubeU = liquidStreams.map(s => s.uniforms);
+const liquidMat = new THREE.ShaderMaterial({
+  glslVersion: THREE.GLSL3,
+  vertexShader: LIQUID_VS, fragmentShader: LIQUID_FS,
+  transparent: true, depthTest: true, depthWrite: false,
+  side: THREE.BackSide, blending: THREE.NormalBlending,
+  uniforms: {
+    uTime: { value: 0 }, uIntensity: { value: 0.85 }, uRefract: { value: 0.09 },
+    uInvRes: { value: new THREE.Vector2(1 / innerWidth, 1 / innerHeight) },
+    uSteps: { value: 44 },
+    uCamPos: { value: new THREE.Vector3() },
+    uCenter: { value: new THREE.Vector3() },
+    uBoxHalf: { value: new THREE.Vector3(4.2, 2.8, 4.2) },
+    uKeyDir: { value: _uLightDir.clone() },
+    uScene: { value: null },
+    uRot: { value: [streamRot(0.5, 0.2), streamRot(-0.7, 1.1), streamRot(0.25, -0.9)] },
+    uParm: { value: [
+      new THREE.Vector4(3.0, 2.5, 0.42, 0.35),
+      new THREE.Vector4(2.6, 3.1, 0.38, -0.28),
+      new THREE.Vector4(2.8, 2.8, 0.34, 0.42),
+    ] },
+  },
+});
+const liquidMesh = new THREE.Mesh(new THREE.BoxGeometry(8.4, 5.6, 8.4), liquidMat);
+liquidMesh.frustumCulled = false; liquidMesh.renderOrder = 2; liquidGroup.add(liquidMesh);
+const _liqCamW = new THREE.Matrix4();   // preallocated (zero per-frame alloc)
 
 // Refractive droplet fleet — 1 draw call, sheds from + re-merges into the same streams.
 const LIQ_DROP_N = 54;
@@ -784,19 +774,23 @@ const _dropData = []; { const rng = mulberry32(555);
 // alloc-free temps (the proven stepShards pattern)
 const _dp = new THREE.Vector3(), _dn = new THREE.Vector3(), _db = new THREE.Vector3(), _da = new THREE.Vector3(),
       _dbp = new THREE.Vector3(), _dq = new THREE.Quaternion(), _dsz = new THREE.Vector3(), _dm = new THREE.Matrix4();
-function _sampleStream(st, u, P, N, B) {
-  const pts = st.pts, NN = st.normals, BB = st.binormals, L = pts.length - 1;
-  const f = (u - Math.floor(u)) * L, i = Math.floor(f), tt = f - i, i2 = (i + 1) % L;
-  P.copy(pts[i]).lerp(pts[i2], tt); N.copy(NN[i]).lerp(NN[i2], tt).normalize(); B.copy(BB[i]).lerp(BB[i2], tt).normalize();
+// Sample an analytic ellipse orbit (matches the raymarch stream) → position P, outward normal N.
+function _sampleStream(sIdx, u, P, N) {
+  const s = STREAM_PARAMS[sIdx];
+  const ang = u * 6.2831853;
+  const yw = Math.sin(ang * 2 + sIdx) * 0.5;
+  _dp.set(Math.cos(ang) * s.a, yw, Math.sin(ang) * s.b).applyEuler(s.euler);
+  P.copy(_dp);
+  N.set(Math.cos(ang), 0.25, Math.sin(ang)).applyEuler(s.euler).normalize();
 }
 function stepLiquidDroplets(t) {
   for (let i = 0; i < liquidDroplets.count; i++) {
     const d = _dropData[i];
-    _sampleStream(liquidStreams[d.s], d.phase + t * d.speed, _dp, _dn, _db);       // orbit along the stream
+    _sampleStream(d.s, d.phase + t * d.speed, _dp, _dn);            // orbit along the stream
     const cyc = (d.shedPh + t * d.shedSpeed) % 1.0;
     const out = cyc < 0.2 ? 0.0 : cyc < 0.8 ? (cyc - 0.2) / 0.6 : (1.0 - cyc) / 0.2; // attach → shed → re-merge
-    _da.copy(_dn).multiplyScalar(d.dir).addScaledVector(_db, 0.3).normalize();
-    _dbp.copy(_dp).addScaledVector(_da, out * 0.55).addScaledVector(_dn, Math.sin(t * 1.3 + i) * 0.03);
+    _da.copy(_dn).multiplyScalar(d.dir).normalize();
+    _dbp.copy(_dp).addScaledVector(_da, out * 0.6).addScaledVector(_dn, Math.sin(t * 1.3 + i) * 0.03);
     _dq.setFromAxisAngle(_da, t * 0.6 + i); _dsz.setScalar(d.size * (1.0 - 0.4 * out));
     _dm.compose(_dbp, _dq, _dsz); liquidDroplets.setMatrixAt(i, _dm);
   }
@@ -880,7 +874,10 @@ function stepCoreFX(now, dt, t, intensity) {
   const inten = 0.30 + 0.35 * intensity;                 // scroll charge → liquid volume
   liquidGroup.position.x = coreGroup.position.x;         // slide for the reveal (scroll-pure)
   liquidGroup.position.y = coreGroup.position.y * 0.5;   // subtle shared bob
-  for (const u of liquidTubeU) { u.uTime.value = t; u.uIntensity.value = inten; }
+  { const lu = liquidMat.uniforms;                       // drive the raymarched fluid
+    lu.uTime.value = t; lu.uIntensity.value = 0.55 + 0.45 * intensity;
+    lu.uCamPos.value.copy(coreCamera.position);
+    lu.uCenter.value.copy(liquidGroup.position); }       // SDF is centred at the group's world pos
   dropUniforms.uTime.value = t; dropUniforms.uIntensity.value = 0.35 + 0.5 * intensity;
   stepLiquidDroplets(t);
   // dynamic reflections: sweep the env slowly across the facets
@@ -1005,7 +1002,7 @@ function buildCoreComposer() {
   const rw = Math.max(2, Math.floor(innerWidth * dpr)), rh = Math.max(2, Math.floor(innerHeight * dpr));
   if (liquidSceneRT) liquidSceneRT.dispose();
   liquidSceneRT = new THREE.WebGLRenderTarget(Math.floor(rw * 0.5), Math.floor(rh * 0.5));
-  for (const u of liquidTubeU) u.uInvRes.value.set(1 / rw, 1 / rh);
+  liquidMat.uniforms.uInvRes.value.set(1 / rw, 1 / rh);
   dropUniforms.uInvRes.value.set(1 / rw, 1 / rh);
   // shared DepthTexture on both ping-pong targets so FinishPass's DoF can read scene depth
   coreDepthTex = new THREE.DepthTexture(Math.floor(innerWidth * dpr), Math.floor(innerHeight * dpr));
@@ -1163,11 +1160,10 @@ function setPerfTier(tier) {
   perfTier = tier;
   coreComposer = buildCoreComposer();      // rebuild → new DPR + matching DepthTexture + fresh finishPass
   dustMesh.visible = tier < 2;             // drop the 640-point cloud at the lowest tier
-  // Liquid quality knobs: fewer droplets + scale reflection/spec/head contributions.
+  // Liquid quality knobs: raymarch step cap + fewer droplets.
+  liquidMat.uniforms.uSteps.value = tier === 0 ? 44 : tier === 1 ? 30 : 20;
   liquidDroplets.count = tier === 0 ? LIQ_DROP_N : tier === 1 ? (LIQ_DROP_N * 0.6 | 0) : (LIQ_DROP_N * 0.3 | 0);
-  const _lq = tier === 0 ? 1.0 : tier === 1 ? 0.6 : 0.3;
-  for (const u of liquidTubeU) u.uQuality.value = _lq;
-  dropUniforms.uQuality.value = _lq;
+  dropUniforms.uQuality.value = tier === 0 ? 1.0 : tier === 1 ? 0.6 : 0.3;
 }
 function trackPerf(nowMs) {
   // A hidden/backgrounded tab throttles rAF; those gaps are not a GPU signal, so don't
@@ -1222,7 +1218,7 @@ function frame() {
       renderer.setRenderTarget(null);
       liquidGroup.visible = true;
       const tex = liquidSceneRT.texture;
-      for (const u of liquidTubeU) u.uScene.value = tex;
+      liquidMat.uniforms.uScene.value = tex;
       dropUniforms.uScene.value = tex;
     }
     if (composer) composer.render();
