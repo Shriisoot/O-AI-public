@@ -227,9 +227,11 @@ function makeBacklightTexture() {
   const s = 256, cv = document.createElement('canvas'); cv.width = cv.height = s;
   const g = cv.getContext('2d');
   const grd = g.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
-  grd.addColorStop(0.00, 'rgba(120, 205, 158, 0.80)');  // dimmer emerald core — a soft glow, not a hot lens
-  grd.addColorStop(0.34, 'rgba(52, 165, 105, 0.60)');   // wide bright zone → glowing heart, not a pinpoint
-  grd.addColorStop(0.66, 'rgba(16, 82, 50, 0.28)');
+  // Dim, soft backlight — the studio HDR env now carries the through-glow, so this only needs
+  // to lift the gem's back a touch. Kept low so it never blazes through as a hot square.
+  grd.addColorStop(0.00, 'rgba(60, 120, 88, 0.34)');
+  grd.addColorStop(0.34, 'rgba(34, 100, 64, 0.24)');
+  grd.addColorStop(0.66, 'rgba(12, 58, 36, 0.12)');
   grd.addColorStop(1.00, 'rgba(0, 0, 0, 0.0)');          // transparent rim kills the square silhouette
   g.fillStyle = grd; g.fillRect(0, 0, s, s);
   const tex = new THREE.CanvasTexture(cv);
@@ -633,14 +635,14 @@ float streamGlow(vec3 p,int s){
   return pow(0.5+0.5*sin(ang*5.0-uTime*2.3+ph),6.0); }
 float map(vec3 p){
   float d=streamDist(p,0);
-  d=smin(d,streamDist(p,1),0.35);
-  d=smin(d,streamDist(p,2),0.35);
+  d=smin(d,streamDist(p,1),0.55);                      // higher k → the streams MERGE into a
+  d=smin(d,streamDist(p,2),0.55);                      // continuous flowing body (less isolated blobs)
   for(int i=0;i<3;i++){ vec4 pm=uParm[i];
     float a=uTime*(0.5+0.15*float(i))+float(i)*2.4;
     vec3 local=vec3(cos(a)*pm.x*1.06, sin(a*2.0+uTime*0.3)*0.7, sin(a)*pm.y*1.06);
     vec3 dp=transpose(uRot[i])*local;
-    float pulse=0.09+0.06*sin(uTime*1.6+float(i)*2.1);
-    d=smin(d, length(p-dp)-pulse, 0.28); }
+    float pulse=0.05+0.04*sin(uTime*1.6+float(i)*2.1); // smaller shed globs, blended in harder
+    d=smin(d, length(p-dp)-pulse, 0.42); }
   return d; }
 float glowAt(vec3 p){ return max(max(streamGlow(p,0),streamGlow(p,1)),streamGlow(p,2)); }
 vec3 calcNormal(vec3 p){ const vec2 e=vec2(1.0,-1.0)*0.0015;
@@ -767,7 +769,7 @@ liquidMesh.frustumCulled = false; liquidMesh.renderOrder = 2; liquidGroup.add(li
 const _liqCamW = new THREE.Matrix4();   // preallocated (zero per-frame alloc)
 
 // Refractive droplet fleet — 1 draw call, sheds from + re-merges into the same streams.
-const LIQ_DROP_N = 54;
+const LIQ_DROP_N = 30;
 const dropGeo = new THREE.IcosahedronGeometry(1, 2);
 { const seeds = new Float32Array(LIQ_DROP_N); for (let i = 0; i < LIQ_DROP_N; i++) seeds[i] = mulberry32(900 + i)();
   dropGeo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seeds, 1)); }
@@ -784,7 +786,7 @@ const liquidDroplets = new THREE.InstancedMesh(dropGeo, dropMat, LIQ_DROP_N);
 liquidDroplets.frustumCulled = false; liquidDroplets.renderOrder = 3; liquidGroup.add(liquidDroplets);
 const _dropData = []; { const rng = mulberry32(555);
   for (let i = 0; i < LIQ_DROP_N; i++) _dropData.push({ s: i % 3, phase: rng(), speed: 0.02 + rng() * 0.03,
-    shedPh: rng(), shedSpeed: 0.15 + rng() * 0.25, size: 0.05 + rng() * 0.09, dir: rng() < 0.5 ? -1 : 1 }); }
+    shedPh: rng(), shedSpeed: 0.15 + rng() * 0.25, size: 0.03 + rng() * 0.055, dir: rng() < 0.5 ? -1 : 1 }); }
 // alloc-free temps (the proven stepShards pattern)
 const _dp = new THREE.Vector3(), _dn = new THREE.Vector3(), _db = new THREE.Vector3(), _da = new THREE.Vector3(),
       _dbp = new THREE.Vector3(), _dq = new THREE.Quaternion(), _dsz = new THREE.Vector3(), _dm = new THREE.Matrix4();
