@@ -319,20 +319,25 @@ emeraldMat.onBeforeCompile = (sh) => {
       float vnoiseE(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
         return mix(mix(mix(hashE(i),hashE(i+vec3(1,0,0)),f.x),mix(hashE(i+vec3(0,1,0)),hashE(i+vec3(1,1,0)),f.x),f.y),
                    mix(mix(hashE(i+vec3(0,0,1)),hashE(i+vec3(1,0,1)),f.x),mix(hashE(i+vec3(0,1,1)),hashE(i+vec3(1,1,1)),f.x),f.y),f.z);}
-      float fbmE(vec3 p){float a=0.5,s=0.0;for(int i=0;i<4;i++){s+=a*vnoiseE(p);p*=2.02;a*=0.5;}return s;}
+      float fbmE(vec3 p){float a=0.5,s=0.0;for(int i=0;i<6;i++){s+=a*vnoiseE(p);p*=2.03;a*=0.5;}return s;}
       float ridgeE(vec3 p){float n=fbmE(p);n=1.0-abs(n*2.0-1.0);return n*n;}
+      // Many cleavage planes + a fine secondary crack layer → rich internal fracture detail.
       float fracturePlanesE(vec3 p){
         float d=1e3;
         d=min(d,abs(dot(p,normalize(vec3( 0.70,0.20,0.68)))-0.15));
         d=min(d,abs(dot(p,normalize(vec3(-0.30,0.90,0.25)))+0.35));
         d=min(d,abs(dot(p,normalize(vec3( 0.15,-0.50,0.85)))-0.55));
-        float warp=(fbmE(p*2.3)-0.5)*0.25;
-        return smoothstep(0.06,0.0,d+warp);}
+        d=min(d,abs(dot(p,normalize(vec3( 0.85,-0.20,-0.48)))+0.10));
+        d=min(d,abs(dot(p,normalize(vec3(-0.55,0.35,0.75)))-0.72));
+        d=min(d,abs(dot(p,normalize(vec3( 0.42,0.66,-0.62)))+0.48));
+        float warp=(fbmE(p*2.3)-0.5)*0.25 + (fbmE(p*7.5)-0.5)*0.08;   // coarse + fine crack wander
+        return smoothstep(0.05,0.0,d+warp);}
       float inclusionsE(vec3 p){
         float m=0.0;
-        for(int i=0;i<5;i++){float fi=float(i);
-          vec3 c=(vec3(hashE(vec3(fi,1.0,2.0)),hashE(vec3(fi,5.0,9.0)),hashE(vec3(fi,3.0,7.0)))*2.0-1.0)*1.15;
-          m=max(m,smoothstep(0.22,0.0,length(p-c)));}
+        for(int i=0;i<9;i++){float fi=float(i);
+          vec3 c=(vec3(hashE(vec3(fi,1.0,2.0)),hashE(vec3(fi,5.0,9.0)),hashE(vec3(fi,3.0,7.0)))*2.0-1.0)*1.2;
+          float rad=0.10+0.16*hashE(vec3(fi,8.0,4.0));            // varied inclusion sizes
+          m=max(m,smoothstep(rad,0.0,length(p-c)));}
         return m;}
       vec3 triNoiseNormalE(vec3 p){
         float nx=vnoiseE(p*9.0+vec3(uTime*0.02,0.0,0.0));
@@ -352,18 +357,21 @@ emeraldMat.onBeforeCompile = (sh) => {
       float eFrac  = fracturePlanesE(eP);
       float eIncl  = inclusionsE(eP);
       float eFrost = fbmE(eP*4.0);
+      float eFine  = fbmE(eP*9.0 + 5.0);                     // fine internal mottling (4k detail)
       float eRgh   = mix(0.05, 0.20, smoothstep(0.35,0.75,eFrost));
       eRgh = mix(eRgh, eRgh+0.14, eFaceId);                  // per-face reflection variance
-      eRgh += 0.30*eFrac + 0.35*eIncl;                       // cleavage + matte inclusions
+      eRgh += 0.30*eFrac + 0.35*eIncl + 0.05*eFine;          // cleavage + inclusions + fine grain
       roughnessFactor = clamp(eRgh, 0.03, 0.6);
-      diffuseColor.rgb *= mix(vec3(0.80,0.90,0.85), vec3(1.06,1.08,1.03), smoothstep(0.2,0.8,eZone));`)
+      diffuseColor.rgb *= mix(vec3(0.80,0.90,0.85), vec3(1.06,1.08,1.03), smoothstep(0.2,0.8,eZone));
+      diffuseColor.rgb *= 0.90 + 0.20*eFine;                 // fine mottled variation`)
 
   // (C) NORMAL — micro imperfection + per-face tilt (env varies facet-to-facet) + WHITE,
   // sharper, top-weighted edge highlight (bloom-bait for the wet top speculars).
     .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
       normal = normalize(normal
         + 0.045*triNoiseNormalE(eP)
-        + 0.020*(vec3(eFaceId, hashE(eFaceN+3.1), hashE(eFaceN+7.7))-0.5));
+        + 0.020*(vec3(eFaceId, hashE(eFaceN+3.1), hashE(eFaceN+7.7))-0.5)
+        + 0.016*triNoiseNormalE(eP*3.6+13.0));               // fine micro-scratches / surface grain
       float edgeE = clamp(length(fwidth(nonPerturbedNormal))*12.0, 0.0, 1.0);
       float rimE  = pow(1.0 - abs(dot(normal, normalize(vViewPosition))), 4.0);
       vec3  upV   = normalize((viewMatrix*vec4(0.0,1.0,0.0,0.0)).xyz);
