@@ -604,6 +604,7 @@ uniform int   uSteps;
 uniform vec3  uCamPos, uCenter, uBoxHalf, uKeyDir;
 uniform mat3  uRot[3];
 uniform vec4  uParm[3];
+uniform mat4  uViewProj;                 // projectionMatrix is NOT injected into the fragment shader
 uniform sampler2D uScene;
 in  vec3 vWorld;
 out vec4 fragColor;
@@ -676,7 +677,7 @@ void main(){
   float alpha=clamp(mix(0.16,0.9,fres)+spec*0.7+g*0.2, 0.0, 1.0)*uIntensity;
   if(alpha<0.004) discard;
   // write true hit depth so the OPAQUE gem occludes correctly (tiny bias → liquid hugs the gem)
-  vec4 clip=projectionMatrix*viewMatrix*vec4(hp+uCenter, 1.0);
+  vec4 clip=uViewProj*vec4(hp+uCenter, 1.0);
   gl_FragDepth=clamp((clip.z/clip.w)*0.5+0.5-5e-5, 0.0, 1.0);
   fragColor=vec4(col, alpha); }`;                     // LINEAR — OutputPass tonemaps
 const DROP_VS = `
@@ -739,6 +740,7 @@ const liquidMat = new THREE.ShaderMaterial({
     uCenter: { value: new THREE.Vector3() },
     uBoxHalf: { value: new THREE.Vector3(4.2, 2.8, 4.2) },
     uKeyDir: { value: _uLightDir.clone() },
+    uViewProj: { value: new THREE.Matrix4() },
     uScene: { value: null },
     uRot: { value: [streamRot(0.5, 0.2), streamRot(-0.7, 1.1), streamRot(0.25, -0.9)] },
     uParm: { value: [
@@ -877,7 +879,10 @@ function stepCoreFX(now, dt, t, intensity) {
   { const lu = liquidMat.uniforms;                       // drive the raymarched fluid
     lu.uTime.value = t; lu.uIntensity.value = 0.55 + 0.45 * intensity;
     lu.uCamPos.value.copy(coreCamera.position);
-    lu.uCenter.value.copy(liquidGroup.position); }       // SDF is centred at the group's world pos
+    lu.uCenter.value.copy(liquidGroup.position);         // SDF is centred at the group's world pos
+    coreCamera.updateMatrixWorld();
+    _liqCamW.copy(coreCamera.matrixWorld).invert();      // = viewMatrix
+    lu.uViewProj.value.multiplyMatrices(coreCamera.projectionMatrix, _liqCamW); }
   dropUniforms.uTime.value = t; dropUniforms.uIntensity.value = 0.35 + 0.5 * intensity;
   stepLiquidDroplets(t);
   // dynamic reflections: sweep the env slowly across the facets
