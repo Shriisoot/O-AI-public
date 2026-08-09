@@ -643,6 +643,7 @@ vec3 calcNormal(vec3 p){ const vec2 e=vec2(1.0,-1.0)*0.0015;
 // sharp glints (moving mirror-highlights), a dim green floor bounce. This is what sells metal.
 vec3 envSample(vec3 d){ float up=clamp(d.y*0.5+0.5,0.0,1.0);
   vec3 c=mix(vec3(0.004,0.010,0.008), vec3(0.018,0.055,0.038), up);               // DARK surround → chrome contrast
+  c+=exp(-pow(d.y*9.0,2.0))*vec3(0.30,0.55,0.44);                                 // bright HORIZON band (chrome signature)
   c+=pow(max(d.y,0.0),2.6)*vec3(0.65,0.95,0.80);                                  // bright soft top key
   c+=pow(max(dot(d,normalize(vec3(-0.5,0.35,0.6))),0.0),22.0)*vec3(1.8,2.1,1.95); // sharp glint 1
   c+=pow(max(dot(d,normalize(vec3(0.6,0.15,0.5))),0.0),36.0)*vec3(0.9,1.5,1.2);   // sharp glint 2
@@ -667,13 +668,17 @@ void main(){
   float rp = sin(dot(hp,vec3(9.0,7.0,11.0))+uTime*2.0)*0.5 + sin(dot(hp,vec3(-6.0,13.0,5.0))-uTime*1.5)*0.5
            + sin(dot(hp,vec3(19.0,23.0,17.0))+uTime*3.1)*0.22;
   N = normalize(N + rp*0.08*vec3(1.0,0.9,1.0));
+  // cheap SDF ambient occlusion → darkens the crevices where lumps meet (real depth)
+  float ao=0.0, sca=1.0;
+  for(int i=0;i<5;i++){ float h=0.03+0.13*float(i); ao+=(h-map(hp+N*h))*sca; sca*=0.6; }
+  ao=clamp(1.0-1.7*ao, 0.0, 1.0);
   vec3 V=-rd;
   float ndv=clamp(dot(N,V),0.0,1.0);
   float fres=mix(0.06,1.0,pow(1.0-ndv,4.5));          // metal: low base, hot mirror at the rim
   // LIQUID METAL: reflect the (dark) studio env = chrome; emerald tint modulates, whitens at rim.
   vec3 refl=envSample(reflect(-V,N));
   vec3 tint=mix(vec3(0.28,0.85,0.5), vec3(0.85,1.0,0.92), fres);
-  vec3 col=refl*tint*1.25;
+  vec3 col=refl*tint*1.25*mix(0.5,1.0,ao);            // AO darkens crevices
   vec3 L=normalize(uKeyDir); vec3 H=normalize(L+V);
   col += pow(max(dot(N,H),0.0),200.0)*vec3(2.2);      // sharp hot glint (HDR → bloom)
   col += fres*vec3(0.12,0.85,0.42)*0.5;               // green Fresnel edge glow
