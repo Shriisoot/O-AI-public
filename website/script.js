@@ -614,8 +614,8 @@ precision highp float;
 uniform float uTime, uIntensity, uRefract;
 uniform vec2  uInvRes;
 uniform int   uSteps;
-uniform float uCoreR;
-uniform vec3  uCamPos, uCenter, uBoxHalf, uKeyDir;
+uniform float uCoreR, uTouchStr;
+uniform vec3  uCamPos, uCenter, uBoxHalf, uKeyDir, uTouch;   // uTouch = cursor point on the core (local)
 uniform mat4  uViewProj;                 // projectionMatrix is NOT injected into the fragment shader
 in  vec3 vWorld;
 out vec4 fragColor;
@@ -636,6 +636,8 @@ float map(vec3 p){
     float rad=uCoreR+0.7+0.6*sin(uTime*0.7+fi*1.9);     // orbit distance pulses → shed + return
     vec3 c=vec3(cos(orb)*rad, sin(orb*1.3+fi)*0.7, sin(orb)*rad);
     d=smin(d, length(p-c)-(0.16+0.07*sin(uTime+fi)), 0.45); }
+  // CURSOR-REACTIVE: the metal reaches toward the cursor (a soft bulge that welds to the core)
+  d = smin(d, length(p-uTouch) - uTouchStr*0.55, 0.6);
   return d; }
 vec3 calcNormal(vec3 p){ const vec2 e=vec2(1.0,-1.0)*0.0015;
   return normalize(e.xyy*map(p+e.xyy)+e.yyx*map(p+e.yyx)+e.yxy*map(p+e.yxy)+e.xxx*map(p+e.xxx)); }
@@ -682,6 +684,14 @@ void main(){
   vec3 L=normalize(uKeyDir); vec3 H=normalize(L+V);
   col += pow(max(dot(N,H),0.0),200.0)*vec3(2.2);      // sharp hot glint (HDR → bloom)
   col += fres*vec3(0.12,0.85,0.42)*0.5;               // green Fresnel edge glow
+  // MOLTEN CORE: hot emerald plasma glowing from the crevices (1-ao) + a bright flare that
+  // follows the cursor touch — the metal 'reacts with energy' where you press it.
+  float molten = 0.30 + 0.30*sin(uTime*2.0);
+  col += vec3(0.25,1.15,0.55) * (1.0-ao) * molten * 0.6;
+  col += vec3(0.5,1.8,0.9) * uTouchStr * exp(-length(hp-uTouch)*1.4) * 0.9;   // touch flare
+  // IRIDESCENT SHEEN: thin-film oil-slick rainbow, only at the grazing rim (subtle, premium)
+  vec3 sheen = 0.5 + 0.5*cos(6.2831*fres*vec3(1.0,0.9,0.8) + vec3(0.0,2.1,4.2));
+  col += sheen * pow(fres,2.5) * 0.16;
   float alpha=clamp(0.90+0.10*fres, 0.0, 1.0);        // opaque metal
   if(alpha<0.004) discard;
   // write true hit depth so it occludes the background + particles correctly
@@ -749,8 +759,35 @@ const liquidMat = new THREE.ShaderMaterial({
     uCoreR: { value: 1.6 },
     uKeyDir: { value: _uLightDir.clone() },
     uViewProj: { value: new THREE.Matrix4() },
+    uTouch: { value: new THREE.Vector3(0, 0, 1.6) },   // cursor point on the core (local space)
+    uTouchStr: { value: 0 },                           // 0 = no touch, eases to 1 while hovering
   },
 });
+// Cursor-reactive plumbing: project the pointer onto the core's surface (local space) and
+// ease a bulge toward it. Disabled on coarse pointers / reduced-motion.
+const CORE_R = 1.6;
+const _touchTarget = new THREE.Vector3(0, 0, CORE_R);
+const _touchCur = new THREE.Vector3(0, 0, CORE_R);
+let _touchStrTarget = 0;
+const _tRay = new THREE.Ray(), _tToC = new THREE.Vector3(), _tPt = new THREE.Vector3();
+if (!matchMedia('(pointer:coarse)').matches && !isReducedMotion) {
+  addEventListener('pointermove', (e) => {
+    if (e.pointerType === 'touch') return;
+    // ray from the core camera through the pointer
+    _tRay.origin.setFromMatrixPosition(coreCamera.matrixWorld);
+    _tPt.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1, 0.5).unproject(coreCamera);
+    _tRay.direction.copy(_tPt).sub(_tRay.origin).normalize();
+    // closest point on the ray to the core centre, then place the touch on the surface facing it
+    _tToC.copy(coreGroup.position).sub(_tRay.origin);
+    const tt = Math.max(0, _tToC.dot(_tRay.direction));
+    _tPt.copy(_tRay.origin).addScaledVector(_tRay.direction, tt).sub(coreGroup.position);
+    if (_tPt.lengthSq() < 1e-4) _tPt.set(0, 0, 1);
+    _touchTarget.copy(_tPt).normalize().multiplyScalar(CORE_R * 1.02);
+    _touchStrTarget = 1;
+  });
+  addEventListener('pointerout', () => { _touchStrTarget = 0; });
+  addEventListener('blur', () => { _touchStrTarget = 0; });
+}
 const liquidMesh = new THREE.Mesh(new THREE.BoxGeometry(7.0, 7.0, 7.0), liquidMat);
 liquidMesh.frustumCulled = false; liquidMesh.renderOrder = 2; liquidGroup.add(liquidMesh);
 const _liqCamW = new THREE.Matrix4();   // preallocated (zero per-frame alloc)
@@ -883,7 +920,11 @@ function stepCoreFX(now, dt, t, intensity) {
     lu.uCenter.value.copy(liquidGroup.position);         // SDF is centred at the group's world pos
     coreCamera.updateMatrixWorld();
     _liqCamW.copy(coreCamera.matrixWorld).invert();      // = viewMatrix
-    lu.uViewProj.value.multiplyMatrices(coreCamera.projectionMatrix, _liqCamW); }
+    lu.uViewProj.value.multiplyMatrices(coreCamera.projectionMatrix, _liqCamW);
+    // cursor-reactive: ease the bulge point + strength (mercury-smooth follow)
+    _touchCur.lerp(_touchTarget, 1 - Math.exp(-dt / 0.09));
+    lu.uTouch.value.copy(_touchCur);
+    lu.uTouchStr.value += (_touchStrTarget - lu.uTouchStr.value) * (1 - Math.exp(-dt / 0.18)); }
   dropUniforms.uTime.value = t; dropUniforms.uIntensity.value = 0.35 + 0.5 * intensity;
   stepLiquidDroplets(t);
   // dynamic reflections: sweep the env slowly across the facets
