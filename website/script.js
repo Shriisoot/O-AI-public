@@ -1480,6 +1480,8 @@ function updateAccess() {
 
 function updateChapters() {
   if (!post.classList.contains('on')) return;
+  updateSplit();
+  updateForge();
   updateReveal();
   updateHCaps();
   updateHonest();
@@ -1546,14 +1548,57 @@ requestAnimationFrame(updateChapters);
   });
 })();
 
-/* ── Scroll-reveal for the explainer sections (capabilities + forge steps) ──
-   Lightweight IntersectionObserver; staggers each row. Runs after DOM parse. */
-(function () {
-  const els = document.querySelectorAll('.cap, .forge-step');
-  if (!els.length) return;
-  if (!('IntersectionObserver' in window)) { els.forEach(el => el.classList.add('in')); return; }
-  const io = new IntersectionObserver((entries) => {
-    entries.forEach(e => { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } });
-  }, { threshold: 0.16, rootMargin: '0px 0px -8% 0px' });
-  els.forEach((el, i) => { el.style.transitionDelay = (i % 3) * 90 + 'ms'; io.observe(el); });
-})();
+/* ══════════════════════════════════════════════════════════════════
+   Explainer scroll personalities — driven by pinProgress via updateChapters()
+   THE SPLIT: the six senses fly out of the core centre as you scroll.
+   THE FORGE: scroll advances the molten fill + ignites each build stage.
+   ══════════════════════════════════════════════════════════════════ */
+const splitSection = document.getElementById('what');
+const capGrid = document.getElementById('cap-grid');
+const caps = capGrid ? [...capGrid.querySelectorAll('.cap')] : [];
+let capDeltas = null;
+function measureCaps() {
+  if (!caps.length) return;
+  caps.forEach(c => { c.style.transform = 'none'; });          // natural layout before measuring
+  const gr = capGrid.getBoundingClientRect();
+  const cx = gr.left + gr.width / 2, cy = gr.top + gr.height / 2;
+  capDeltas = caps.map(c => { const r = c.getBoundingClientRect(); return { dx: cx - (r.left + r.width / 2), dy: cy - (r.top + r.height / 2) }; });
+}
+function updateSplit() {
+  if (!caps.length) return;
+  if (!capDeltas) measureCaps();
+  const p = pinProgress(splitSection), n = caps.length;
+  for (let i = 0; i < n; i++) {
+    const start = i * (0.55 / n);
+    const t = Math.max(0, Math.min(1, (p - start) / 0.42));
+    const e = 1 - Math.pow(1 - t, 3);                           // ease-out — flings out, settles
+    const d = capDeltas[i];
+    caps[i].style.transform = `translate(${(d.dx * (1 - e)).toFixed(1)}px, ${(d.dy * (1 - e)).toFixed(1)}px) scale(${(0.15 + 0.85 * e).toFixed(3)})`;
+    caps[i].style.opacity = Math.min(1, e * 1.5).toFixed(3);
+  }
+}
+const forgeSection = document.getElementById('studio');
+const forgeSteps = [...document.querySelectorAll('#forge-steps .forge-step')];
+const forgeFill = document.getElementById('forge-fill');
+const forgePrompt = document.getElementById('forge-prompt');
+const FORGE_STAGES = [
+  '“Build me a contract-review assistant.”',
+  'Planning the blueprint…',
+  'Building &amp; training the model…',
+  'Certifying it actually works…',
+  'Packaging it to run offline…',
+  'Cast. It’s in your Library.',
+];
+function updateForge() {
+  if (!forgeSteps.length) return;
+  const p = pinProgress(forgeSection), n = forgeSteps.length;
+  if (forgeFill) forgeFill.style.width = (p * 100).toFixed(1) + '%';
+  for (let i = 0; i < n; i++) forgeSteps[i].classList.toggle('lit', p > (i + 0.35) / n);
+  if (forgePrompt) {
+    const idx = Math.max(0, Math.min(n - 1, Math.floor(p * n)));
+    if (forgePrompt.dataset.i !== String(idx)) { forgePrompt.innerHTML = FORGE_STAGES[idx]; forgePrompt.dataset.i = String(idx); }
+  }
+}
+addEventListener('resize', measureCaps);
+addEventListener('load', measureCaps);
+requestAnimationFrame(measureCaps);

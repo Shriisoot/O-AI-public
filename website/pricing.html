@@ -108,5 +108,17 @@
   <p>O-AI — built by Sankalp Kulkarni.</p>
 </footer>
 
+<script>
+  /* Cast-in: the tiers rise out of the molten line, staggered, as they scroll into view. */
+  (function () {
+    const tiers = [...document.querySelectorAll('.tier')];
+    if (!tiers.length) return;
+    if (!('IntersectionObserver' in window)) { tiers.forEach(t => t.classList.add('cast')); return; }
+    const io = new IntersectionObserver((es) => {
+      es.forEach(e => { if (e.isIntersecting) { e.target.classList.add('cast'); io.unobserve(e.target); } });
+    }, { threshold: 0.2 });
+    tiers.forEach((t, i) => { t.style.transitionDelay = (i * 130) + 'ms'; io.observe(t); });
+  })();
+</script>
 </body>
 </html>

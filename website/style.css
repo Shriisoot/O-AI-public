@@ -530,3 +530,44 @@ body.page{background:var(--ink);}
 .price-back:hover{text-decoration:underline;}
 @media(max-width:900px){.price-grid{grid-template-columns:repeat(2,1fr);}}
 @media(max-width:560px){.price-grid{grid-template-columns:1fr;}}
+
+/* ══════════════════════════════════════════════════════════════════
+   SCROLL PERSONALITIES — no explainer section scrolls "normal"
+   ══════════════════════════════════════════════════════════════════ */
+
+/* THE SPLIT (What) — pinned; the six senses fly out of the core centre.
+   JS sets each card's transform+opacity from pinProgress, so no transitions here. */
+.split-pin{height:300vh;}
+.split-pin .pin-viewport{align-items:center;}
+.split-stage{max-width:1040px;width:100%;margin:0 auto;padding:0 32px;}
+.split-title{margin-bottom:clamp(28px,5vh,54px);}
+.split-pin .cap{opacity:0;transform:translate(0,0) scale(.15);will-change:transform,opacity;
+  transition:border-color .4s var(--ease),background .4s var(--ease),box-shadow .4s var(--ease);}
+
+/* THE FORGE (Studio) — pinned; molten fill advances, stages ignite in sequence. */
+.forge-pin{height:340vh;}
+.forge-stage{max-width:1040px;width:100%;margin:0 auto;padding:0 32px;}
+.forge-pin .forge-pool{height:118px;margin:0 0 28px;}
+.forge-line{position:relative;height:3px;border-radius:3px;background:rgba(95,214,158,.12);margin:0 0 30px;overflow:hidden;}
+.forge-line #forge-fill{position:absolute;left:0;top:0;height:100%;width:0;border-radius:3px;
+  background:linear-gradient(90deg,#1f8a56,#8bf0bd);box-shadow:0 0 18px rgba(80,240,150,.85);transition:width .12s linear;}
+.forge-pin .forge-step{opacity:.3;transform:none;
+  transition:opacity .5s var(--ease),border-color .5s var(--ease),box-shadow .5s var(--ease),transform .5s var(--ease);}
+.forge-pin .forge-step.lit{opacity:1;border-color:rgba(95,214,158,.5);
+  box-shadow:0 0 34px -10px rgba(60,220,140,.7);transform:translateY(-3px);}
+.forge-pin .forge-step.lit .fs-i{color:#8bf0bd;}
+
+/* PRICING — cast-in: tiers rise out of a molten line, staggered (inline observer). */
+.tier{opacity:0;transform:translateY(46px) scale(.965);
+  transition:opacity .55s var(--ease),transform .55s var(--ease),border-color .4s var(--ease),box-shadow .4s var(--ease);}
+.tier.cast{opacity:1;transform:none;}
+.price-grid{position:relative;}
+.price-grid::before{content:'';position:absolute;left:8%;right:8%;bottom:-14px;height:2px;border-radius:2px;
+  background:linear-gradient(90deg,transparent,rgba(95,214,158,.5),transparent);box-shadow:0 0 26px rgba(70,230,150,.5);}
+
+@media(max-width:820px){
+  .split-pin,.forge-pin{height:auto;}
+  .split-pin .pin-viewport,.forge-pin .pin-viewport{position:relative;height:auto;padding:80px 24px;}
+  .split-pin .cap{opacity:1 !important;transform:none !important;}
+  .forge-pin .forge-step{opacity:1;}
+}
