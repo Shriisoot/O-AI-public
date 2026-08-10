@@ -571,3 +571,92 @@ body.page{background:var(--ink);}
   .split-pin .cap{opacity:1 !important;transform:none !important;}
   .forge-pin .forge-step{opacity:1;}
 }
+
+/* ═══════════════════════════════════════════════════════════════════
+   APPLE THEME (dark) — one palette, SF system type, blue accent.
+   Re-themes the entire site; the 3D hero + scroll features are untouched.
+   Layered last so it overrides the original Bronze & Ink styling.
+   ═══════════════════════════════════════════════════════════════════ */
+:root{
+  --ink:#000000; --ink2:#1d1d1f; --umber:#1d1d1f;
+  --bronze:#2997ff; --bronze-light:#6cb6ff;
+  --parchment:#f5f5f7; --text2:#a1a1a6; --text3:#6e6e73;
+  --border:rgba(255,255,255,.12);
+  --accent:#2997ff;
+  --card:#1d1d1f; --radius:20px;
+  --font-display:-apple-system,BlinkMacSystemFont,"SF Pro Display","Helvetica Neue",Helvetica,Arial,sans-serif;
+  --font-body:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",Helvetica,Arial,sans-serif;
+}
+html,body{background:#000;}
+body{color:var(--parchment);font-family:var(--font-body);-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;}
+::selection{background:#2997ff;color:#fff;}
+
+/* Headlines — SF, semibold, tight tracking + leading (the Apple look) */
+h1,h2,h3,h4,.t-hero,.c-title,.sec-title,.price-head h1,.h-cap h3,.c-facet h3,.forge-step h4,.approach-inner h2,.tier-name{
+  font-family:var(--font-display);font-weight:600;letter-spacing:-.022em;}
+.t-hero,.c-title,.sec-title,.price-head h1{font-weight:600;letter-spacing:-.035em;line-height:1.05;}
+
+/* Eyebrows — Apple: clean sans, sentence case, blue accent, no mono, no glow, no border */
+.c-eyebrow,.sec-eyebrow,.t-eyebrow,.reveal-eyebrow,.price-badge{
+  font-family:var(--font-body);text-transform:none;letter-spacing:0;color:var(--accent);
+  font-size:clamp(14px,1.4vw,18px);font-weight:600;text-shadow:none;border:none;padding:0;background:none;}
+.c-facet-label,.h-cap-num,.fs-i,.tier-price{
+  font-family:var(--font-body)!important;text-transform:none!important;letter-spacing:0!important;color:var(--text2);}
+
+/* Secondary text everywhere */
+.sec-lead,.c-facet p,.t-sub,.c-sub,.price-head p,.cap p,.forge-step p,.h-cap p,.tier-for,.tier-feats li,.price-note,.footer p,.reveal-eyebrow{
+  color:var(--text2);}
+
+/* Nav — Apple frosted bar, always visible */
+.nav{opacity:1!important;transform:none!important;pointer-events:auto!important;padding:0;
+  background:rgba(0,0,0,.72);backdrop-filter:saturate(180%) blur(20px);-webkit-backdrop-filter:saturate(180%) blur(20px);
+  border-bottom:1px solid rgba(255,255,255,.1);}
+.nav-inner{height:48px;max-width:1024px;}
+.nav-logo-text{color:var(--parchment);font-weight:600;font-size:15px;}
+.nav-logo-mark{filter:brightness(0) invert(1);opacity:.92;}
+.nav-cta{color:var(--parchment);opacity:.82;font-size:12px;font-weight:400;border:none!important;padding:0;}
+.nav-cta:hover{color:#fff;opacity:1;border:none;}
+.nav-cta-strong{color:var(--accent);opacity:1;}
+.nav-cta-strong:hover{color:var(--accent);}
+
+/* Buttons — Apple blue pill */
+.activate-btn,.join-btn{
+  background:var(--accent);color:#fff;border:none;border-radius:980px;font-family:var(--font-body);
+  font-weight:400;font-size:15px;padding:11px 24px;transition:background .25s ease,transform .25s ease;}
+.activate-btn:hover,.join-btn:hover{background:#2b8fff;color:#fff;transform:none;}
+.skip-tunnel{border:none;color:var(--text2);text-transform:none;letter-spacing:0;font-family:var(--font-body);background:none;}
+.skip-tunnel:hover{color:var(--accent);border:none;}
+
+/* Cards — Apple: dark elevated, big radius, hairline border, no coloured glow */
+.cap,.forge-step,.tier,.h-cap,.device-frame{
+  background:var(--card)!important;border:1px solid rgba(255,255,255,.08)!important;border-radius:var(--radius)!important;box-shadow:none!important;}
+.cap:hover,.forge-step:hover,.tier:hover{border-color:rgba(255,255,255,.18)!important;background:#232325!important;box-shadow:none!important;}
+.tier.featured{border-color:var(--accent)!important;box-shadow:0 0 0 1px var(--accent)!important;}
+.tier-tag{background:var(--accent);color:#fff;}
+.forge-line{background:rgba(255,255,255,.1);}
+.forge-line #forge-fill{background:var(--accent);box-shadow:none;}
+.forge-pin .forge-step.lit{border-color:var(--accent)!important;box-shadow:none!important;}
+.forge-pin .forge-step.lit .fs-i{color:var(--accent);}
+
+/* Neutralise the green UI accents (the 3D core keeps its green — this is just chrome) */
+.cap-orb{background:radial-gradient(circle at 34% 28%,#f5f5f7 0%,#a1a1a6 30%,#48484a 66%,#1d1d1f 100%);
+  box-shadow:0 0 20px rgba(255,255,255,.12),inset 0 -6px 12px rgba(0,0,0,.5),inset 0 3px 6px rgba(255,255,255,.5);}
+.cap:hover .cap-orb{box-shadow:0 0 26px rgba(41,151,255,.55),inset 0 -6px 12px rgba(0,0,0,.5),inset 0 3px 6px rgba(255,255,255,.5);}
+.forge-molten{background:radial-gradient(ellipse at center,rgba(41,151,255,.45),rgba(20,90,180,.18) 45%,transparent 72%);}
+.forge-prompt{color:#fff;text-shadow:0 0 20px rgba(41,151,255,.6);}
+.tier-feats li::before{background:var(--accent);}
+.price-grid::before{background:linear-gradient(90deg,transparent,rgba(41,151,255,.5),transparent);box-shadow:0 0 26px rgba(41,151,255,.4);}
+.tier-price{border-bottom:1px solid var(--border);color:var(--text3);}
+.price-back{color:var(--accent);}
+
+/* Section backgrounds — Apple black, subtle near-black alternation */
+.post-tunnel,.split-section,.forge-section,.split-pin,.h-caps-section,.chapter-honest,.chapter-access{background:#000;}
+.forge-pin{background:linear-gradient(180deg,#000,#0a0a0b 50%,#000);}
+body.page{background:#000;}
+
+/* Apple theme — tier CTAs (fix leftover green): filled blue for featured, blue-outline otherwise */
+.tier-cta{border:1px solid var(--accent)!important;color:var(--accent)!important;background:transparent!important;
+  border-radius:980px!important;font-weight:400!important;}
+.tier-cta:hover{background:var(--accent)!important;color:#fff!important;}
+.tier.featured .tier-cta{background:var(--accent)!important;color:#fff!important;}
+.tier.featured .tier-cta:hover{background:#2b8fff!important;}
