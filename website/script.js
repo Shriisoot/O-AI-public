@@ -611,12 +611,12 @@ void main(){ vec4 wp = modelMatrix * vec4(position, 1.0); vWorld = wp.xyz;
   gl_Position = projectionMatrix * viewMatrix * wp; }`;
 const LIQUID_FS = `
 precision highp float;
-uniform float uTime, uIntensity, uRefract;
-uniform vec2  uInvRes;
+uniform float uTime, uIntensity;
 uniform int   uSteps;
-uniform float uCoreR, uTouchStr;
-uniform vec3  uCamPos, uCenter, uBoxHalf, uKeyDir, uTouch;   // uTouch = cursor point on the core (local)
+uniform float uCoreR, uTouchStr, uCalm, uBreath, uRippleT;   // uCalm dims under captions; uBreath = idle pulse
+uniform vec3  uCamPos, uCenter, uBoxHalf, uKeyDir, uTouch, uRipple;  // uTouch/uRipple = cursor/click point (local)
 uniform mat4  uViewProj;                 // projectionMatrix is NOT injected into the fragment shader
+uniform samplerCube uEnvCube;            // real rendered studio env (chrome reflects THIS)
 in  vec3 vWorld;
 out vec4 fragColor;
 float smin(float a,float b,float k){ float h=clamp(0.5+0.5*(b-a)/k,0.0,1.0); return mix(b,a,h)-k*h*(1.0-h); }
@@ -624,32 +624,33 @@ float smin(float a,float b,float k){ float h=clamp(0.5+0.5*(b-a)/k,0.0,1.0); ret
 // plus a few satellites that separate and return. smin() are the surface-tension welds — so
 // it flows and morphs like mercury and never obviously loops.
 float map(vec3 p){
-  float d = length(p) - uCoreR;                         // base core
+  float R = uCoreR * (1.0 + 0.045*uBreath);             // C10 breathing: gentle expand/contract
+  float d = length(p) - R;                              // base core
   for(int i=0;i<5;i++){ float fi=float(i);
-    float a=uTime*(0.30+0.11*fi)+fi*1.7;
-    float b=uTime*(0.24+0.09*fi)+fi*2.3;
-    vec3 c=vec3(cos(a)*sin(b), cos(b)*0.85, sin(a)*sin(b))*(uCoreR*0.92);
-    float r=0.42+0.20*sin(uTime*1.0+fi*2.0);
-    d=smin(d, length(p-c)-r, 0.5); }                    // lumps churn on the surface
+    float a=uTime*(0.18+0.07*fi)+fi*1.7;                // B7 slower, heavier churn (viscous)
+    float b=uTime*(0.15+0.06*fi)+fi*2.3;
+    vec3 c=vec3(cos(a)*sin(b), cos(b)*0.85, sin(a)*sin(b))*(R*0.92);
+    float r=0.46+0.20*sin(uTime*0.6+fi*2.0);            // bigger, slower lumps
+    d=smin(d, length(p-c)-r, 0.55); }
   for(int i=0;i<3;i++){ float fi=float(i);
-    float orb=uTime*(0.5+0.22*fi)+fi*2.4;
-    float rad=uCoreR+0.7+0.6*sin(uTime*0.7+fi*1.9);     // orbit distance pulses → shed + return
+    float orb=uTime*(0.30+0.13*fi)+fi*2.4;              // slower orbits → heavier drips
+    float rad=R+0.7+0.55*sin(uTime*0.45+fi*1.9);
     vec3 c=vec3(cos(orb)*rad, sin(orb*1.3+fi)*0.7, sin(orb)*rad);
-    d=smin(d, length(p-c)-(0.16+0.07*sin(uTime+fi)), 0.45); }
+    d=smin(d, length(p-c)-(0.17+0.07*sin(uTime*0.7+fi)), 0.5); }
   // CURSOR-REACTIVE: the metal reaches toward the cursor (a soft bulge that welds to the core)
   d = smin(d, length(p-uTouch) - uTouchStr*0.55, 0.6);
+  // C11 CLICK-RIPPLE: an expanding ring shockwave from the click point, decays with age
+  float rr=length(p-uRipple);
+  float wave=sin(rr*7.0 - uRippleT*9.0)*exp(-max(rr-uRippleT*1.6,0.0)*3.0)*exp(-uRippleT*2.2);
+  d += wave*0.13;
   return d; }
 vec3 calcNormal(vec3 p){ const vec2 e=vec2(1.0,-1.0)*0.0015;
   return normalize(e.xyy*map(p+e.xyy)+e.yyx*map(p+e.yyx)+e.yxy*map(p+e.yxy)+e.xxx*map(p+e.xxx)); }
-// Rich studio env the chrome REFLECTS: dark surround → green-grey sky, a soft top key, two
-// sharp glints (moving mirror-highlights), a dim green floor bounce. This is what sells metal.
-vec3 envSample(vec3 d){ float up=clamp(d.y*0.5+0.5,0.0,1.0);
-  vec3 c=mix(vec3(0.004,0.010,0.008), vec3(0.018,0.055,0.038), up);               // DARK surround → chrome contrast
-  c+=exp(-pow(d.y*9.0,2.0))*vec3(0.30,0.55,0.44);                                 // bright HORIZON band (chrome signature)
-  c+=pow(max(d.y,0.0),2.6)*vec3(0.65,0.95,0.80);                                  // bright soft top key
-  c+=pow(max(dot(d,normalize(vec3(-0.5,0.35,0.6))),0.0),22.0)*vec3(1.8,2.1,1.95); // sharp glint 1
-  c+=pow(max(dot(d,normalize(vec3(0.6,0.15,0.5))),0.0),36.0)*vec3(0.9,1.5,1.2);   // sharp glint 2
-  c+=pow(max(dot(d,normalize(vec3(0.0,-0.6,0.4))),0.0),8.0)*vec3(0.02,0.10,0.07); // dim green floor bounce
+// B5: reflect the REAL rendered studio env (a cube-map of makeStudioEnvScene). Structured
+// reflections that move as the surface churns = genuine chrome, not a painted gradient.
+vec3 envSample(vec3 d){
+  vec3 c = texture(uEnvCube, d).rgb;
+  c += exp(-pow(d.y*9.0,2.0))*vec3(0.08,0.16,0.12);     // subtle horizon lift (chrome signature)
   return c; }
 void main(){
   vec3 ro=uCamPos-uCenter;
@@ -677,21 +678,23 @@ void main(){
   vec3 V=-rd;
   float ndv=clamp(dot(N,V),0.0,1.0);
   float fres=mix(0.06,1.0,pow(1.0-ndv,4.5));          // metal: low base, hot mirror at the rim
-  // LIQUID METAL: reflect the (dark) studio env = chrome; emerald tint modulates, whitens at rim.
+  // LIQUID METAL: reflect the cube-map env = chrome; emerald tint modulates, whitens at rim.
   vec3 refl=envSample(reflect(-V,N));
   vec3 tint=mix(vec3(0.28,0.85,0.5), vec3(0.85,1.0,0.92), fres);
-  vec3 col=refl*tint*1.25*mix(0.5,1.0,ao);            // AO darkens crevices
+  vec3 col=refl*tint*1.2*mix(0.5,1.0,ao);             // AO darkens crevices
   vec3 L=normalize(uKeyDir); vec3 H=normalize(L+V);
-  col += pow(max(dot(N,H),0.0),200.0)*vec3(2.2);      // sharp hot glint (HDR → bloom)
-  col += fres*vec3(0.12,0.85,0.42)*0.5;               // green Fresnel edge glow
-  // MOLTEN CORE: hot emerald plasma glowing from the crevices (1-ao) + a bright flare that
-  // follows the cursor touch — the metal 'reacts with energy' where you press it.
-  float molten = 0.30 + 0.30*sin(uTime*2.0);
-  col += vec3(0.25,1.15,0.55) * (1.0-ao) * molten * 0.6;
-  col += vec3(0.5,1.8,0.9) * uTouchStr * exp(-length(hp-uTouch)*1.4) * 0.9;   // touch flare
+  float calmK=1.0-0.55*uCalm;                         // A4: calm the bloom-y bits under captions
+  col += pow(max(dot(N,H),0.0),210.0)*vec3(1.5)*calmK;// A2: dimmer sharp glint (less bloom flood)
+  col += fres*vec3(0.10,0.70,0.36)*0.4*calmK;         // green Fresnel edge glow
+  // MOLTEN CORE: hot emerald plasma from the crevices, pulsing with the idle breath + a flare
+  // that follows the cursor. Calmed under the centred captions so text stays readable.
+  float molten = 0.20 + 0.32*uBreath;
+  col += vec3(0.22,1.0,0.5) * (1.0-ao) * molten * 0.5 * (1.0-0.75*uCalm);
+  col += vec3(0.4,1.5,0.8) * uTouchStr * exp(-length(hp-uTouch)*1.4) * 0.7 * calmK;  // touch flare
   // IRIDESCENT SHEEN: thin-film oil-slick rainbow, only at the grazing rim (subtle, premium)
   vec3 sheen = 0.5 + 0.5*cos(6.2831*fres*vec3(1.0,0.9,0.8) + vec3(0.0,2.1,4.2));
-  col += sheen * pow(fres,2.5) * 0.16;
+  col += sheen * pow(fres,2.5) * 0.14;
+  col *= (1.0 - 0.42*uCalm);                          // A4: overall dim under the centred captions
   float alpha=clamp(0.90+0.10*fres, 0.0, 1.0);        // opaque metal
   if(alpha<0.004) discard;
   // write true hit depth so it occludes the background + particles correctly
@@ -761,6 +764,11 @@ const liquidMat = new THREE.ShaderMaterial({
     uViewProj: { value: new THREE.Matrix4() },
     uTouch: { value: new THREE.Vector3(0, 0, 1.6) },   // cursor point on the core (local space)
     uTouchStr: { value: 0 },                           // 0 = no touch, eases to 1 while hovering
+    uEnvCube: { value: null },                         // real studio env cube-map (set in installCoreEnv)
+    uCalm: { value: 0 },                               // 1 = calmed/dimmed under a centred caption
+    uBreath: { value: 0 },                             // idle "breathing" pulse 0..1
+    uRipple: { value: new THREE.Vector3(0, 0, 1.6) },  // last click point (local)
+    uRippleT: { value: 99 },                           // age of the last click ripple (s); big = none
   },
 });
 // Cursor-reactive plumbing: project the pointer onto the core's surface (local space) and
@@ -787,6 +795,12 @@ if (!matchMedia('(pointer:coarse)').matches && !isReducedMotion) {
   });
   addEventListener('pointerout', () => { _touchStrTarget = 0; });
   addEventListener('blur', () => { _touchStrTarget = 0; });
+  // C11 CLICK-RIPPLE: a shockwave radiates from the click point across the metal (drop in mercury)
+  addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'touch') return;
+    liquidMat.uniforms.uRipple.value.copy(_touchTarget);   // last projected surface point
+    liquidMat.uniforms.uRippleT.value = 0;                 // restart the ripple age
+  });
 }
 const liquidMesh = new THREE.Mesh(new THREE.BoxGeometry(7.0, 7.0, 7.0), liquidMat);
 liquidMesh.frustumCulled = false; liquidMesh.renderOrder = 2; liquidGroup.add(liquidMesh);
@@ -924,13 +938,23 @@ function stepCoreFX(now, dt, t, intensity) {
     // cursor-reactive: ease the bulge point + strength (mercury-smooth follow)
     _touchCur.lerp(_touchTarget, 1 - Math.exp(-dt / 0.09));
     lu.uTouch.value.copy(_touchCur);
-    lu.uTouchStr.value += (_touchStrTarget - lu.uTouchStr.value) * (1 - Math.exp(-dt / 0.18)); }
+    lu.uTouchStr.value += (_touchStrTarget - lu.uTouchStr.value) * (1 - Math.exp(-dt / 0.18));
+    // A4: calm/dim the core while a CENTRED caption is showing (intro ~p<0.14, outro ~p>0.86)
+    const calmTarget = Math.max(1 - ss(0.06, 0.14, intensity), ss(0.86, 0.95, intensity));
+    lu.uCalm.value += (calmTarget - lu.uCalm.value) * (1 - Math.exp(-dt / 0.15));
+    // C10: idle "breathing" pulse — suppressed while the user is touching the core
+    lu.uBreath.value = (0.5 + 0.5 * Math.sin(t * 0.9)) * (1 - lu.uTouchStr.value);
+    // C11: age the click ripple (big age = no active ripple)
+    lu.uRippleT.value = Math.min(lu.uRippleT.value + dt, 99); }
   dropUniforms.uTime.value = t; dropUniforms.uIntensity.value = 0.35 + 0.5 * intensity;
   stepLiquidDroplets(t);
   // dynamic reflections: sweep the env slowly across the facets
   coreScene.environmentRotation.y += dt * 0.05;
   const esh = emeraldMat.userData.sh; if (esh) esh.uniforms.uTime.value = t;
   backCard.position.x = coreGroup.position.x;   // backlight tracks the slide (not the spin)
+  // B8: molten light spill on the floor — the pool tracks the slide + pulses with the molten beat
+  floor.position.x = coreGroup.position.x;
+  floor.material.opacity = 0.34 * (0.75 + 0.35 * (0.5 + 0.5 * Math.sin(t * 2.0)));
   if (finishPass) finishPass.uniforms.uTime.value = t;   // animate film grain
 }
 
@@ -973,10 +997,18 @@ function makeStudioEnvScene() {
 }
 function installCoreEnv() {
   if (coreEnvInstalled || !renderer) return;
+  const envScene = makeStudioEnvScene();
   const pmrem = new THREE.PMREMGenerator(renderer);
   pmrem.compileEquirectangularShader();
-  const envScene = makeStudioEnvScene();
   coreScene.environment = pmrem.fromScene(envScene, 0.035).texture;   // slight blur, keeps glints sharp
+  // B5: render the studio scene to a CUBE map so the liquid-metal core reflects a real,
+  // structured environment (mirror-quality). Rendered once; the reflection direction changes
+  // as the surface churns, so the highlights read as moving mirror reflections.
+  const cubeRT = new THREE.WebGLCubeRenderTarget(256, { generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
+  const cubeCam = new THREE.CubeCamera(0.1, 100, cubeRT);
+  cubeCam.position.set(0, 0, 0);
+  cubeCam.update(renderer, envScene);
+  liquidMat.uniforms.uEnvCube.value = cubeRT.texture;
   envScene.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
   pmrem.dispose();
   coreEnvInstalled = true;
@@ -1071,9 +1103,9 @@ function buildCoreComposer() {
   c.addPass(new RenderPass(coreScene, coreCamera));
   // LINEAR HDR bloom — gem body stays sub-0.78 (sharp); only edge highlights, transmitted
   // glow, ribbon heads and HDR motes halo. No uniform green flood.
-  // Softer, dreamier bloom: bigger radius spreads the green highlights into a cinematic haze
-  // instead of hard hot spots; threshold 0.80 keeps the gem body + water bodies out of it.
-  c.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.55, 0.6, 0.80));
+  // A2: gentler bloom so the core stops washing out the centred caption — lower strength +
+  // higher threshold means only the sharpest glints halo, not the whole bright body.
+  c.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.32, 0.55, 0.92));
   c.addPass(new OutputPass());   // the ONE and only ACES + sRGB
   finishPass = new ShaderPass(FinishShader);
   finishPass.uniforms.tDepth.value = coreDepthTex;

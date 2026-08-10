@@ -131,7 +131,14 @@ body{background:var(--ink);color:var(--parchment);font-family:var(--font-body);o
    for legibility. The panel's JS translateX is what places it on the correct side; keeping
    the column centered-in-panel (rather than hugging a panel edge) means it never lands past
    the viewport edge when the panel slides. */
-.c-panel .c-inner{max-width:min(420px,44vw);margin:0 auto;text-align:left;}
+.c-panel .c-inner{max-width:min(420px,44vw);margin:0 auto;text-align:left;position:relative;}
+/* A1 readability scrim: a soft dark radial behind the caption column so the bright liquid-metal
+   core never washes out the copy. Sits above the canvas, behind the text. */
+.c-panel .c-inner::before{
+  content:'';position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+  width:150%;height:240%;z-index:-1;pointer-events:none;
+  background:radial-gradient(ellipse at center, rgba(2,9,6,.74) 0%, rgba(2,9,6,.42) 42%, transparent 72%);
+}
 /* Verdigris jade for this section only — narrative shift: the site's warm bronze
    corridor gives way to the technical green heart of the machine, then bronze
    returns after. All hex codes here are the SAME green the 3D core is emitting,
@@ -144,6 +151,7 @@ body{background:var(--ink);color:var(--parchment);font-family:var(--font-body);o
 .c-title{
   font-family:var(--font-display);font-weight:800;font-size:clamp(38px,6vw,64px);
   line-height:1.05;letter-spacing:-.02em;color:var(--parchment);
+  text-shadow:0 2px 28px rgba(0,0,0,.9), 0 0 10px rgba(0,0,0,.7);
 }
 .c-facet .c-facet-label{
   font-family:var(--font-mono);font-size:10.5px;letter-spacing:.16em;text-transform:uppercase;
@@ -152,6 +160,7 @@ body{background:var(--ink);color:var(--parchment);font-family:var(--font-body);o
 .c-facet h3{
   font-family:var(--font-display);font-weight:700;font-size:clamp(26px,3.6vw,38px);
   line-height:1.15;color:var(--parchment);letter-spacing:-.015em;margin-bottom:16px;
+  text-shadow:0 2px 24px rgba(0,0,0,.9), 0 0 10px rgba(0,0,0,.65);
 }
 .c-facet p:not(.c-facet-label){
   color:var(--text2);font-size:15px;line-height:1.65;
