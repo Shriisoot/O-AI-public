@@ -800,6 +800,7 @@ if (!matchMedia('(pointer:coarse)').matches && !isReducedMotion) {
     if (e.pointerType === 'touch') return;
     liquidMat.uniforms.uRipple.value.copy(_touchTarget);   // last projected surface point
     liquidMat.uniforms.uRippleT.value = 0;                 // restart the ripple age
+    triggerSplash(_touchTarget);                           // premium water-droplet burst
   });
 }
 const liquidMesh = new THREE.Mesh(new THREE.BoxGeometry(7.0, 7.0, 7.0), liquidMat);
@@ -849,6 +850,80 @@ function stepLiquidDroplets(t) {
     _dm.compose(_dbp, _dq, _dsz); liquidDroplets.setMatrixAt(i, _dm);
   }
   liquidDroplets.instanceMatrix.needsUpdate = true;
+}
+
+// ── PREMIUM CLICK SPLASH: a burst of transparent WATER droplets blows outward from the click
+//    point, arcs under gravity and settles — the "drop in mercury" made physical. Dormant
+//    (scaled to 0) until triggerSplash() fires on pointerdown. GPU-instanced, alloc-free. ──
+const SPLASH_VS = `
+attribute float aSeed;
+varying vec3 vWN, vWP;
+void main(){
+  vec4 world = modelMatrix * instanceMatrix * vec4(position, 1.0);
+  vWP = world.xyz;
+  vWN = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * normal);
+  gl_Position = projectionMatrix * viewMatrix * world; }`;
+const SPLASH_FS = `
+precision highp float;
+uniform vec3 uLightDir;
+uniform samplerCube uEnvCube;
+varying vec3 vWN, vWP;
+void main(){
+  vec3 N = normalize(vWN), V = normalize(cameraPosition - vWP);
+  float F = pow(1.0 - max(dot(N,V),0.0), 3.0);
+  // transparent green WATER droplet: env reflection + emerald tint, bright Fresnel rim + glint
+  vec3 refl = textureCube(uEnvCube, reflect(-V,N)).rgb;
+  vec3 col = refl * mix(vec3(0.20,0.62,0.40), vec3(0.85,1.0,0.92), F);
+  vec3 H = normalize(V + uLightDir);
+  col += pow(max(dot(N,H),0.0),110.0) * vec3(1.6);              // sharp wet glint
+  col += F * vec3(0.14,0.9,0.45) * 0.6;                         // bright green rim
+  gl_FragColor = vec4(col, clamp(0.22 + 0.7*F, 0.0, 1.0));      // transparent centre, visible rim = water
+}`;
+const SPLASH_N = 30;
+const splashGeo = new THREE.IcosahedronGeometry(1, 1);
+{ const seeds = new Float32Array(SPLASH_N); for (let i = 0; i < SPLASH_N; i++) seeds[i] = mulberry32(1200 + i)();
+  splashGeo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seeds, 1)); }
+const splashUniforms = { uLightDir: { value: _uLightDir.clone() }, uEnvCube: { value: null } };
+const splashMat = new THREE.ShaderMaterial({
+  uniforms: splashUniforms, vertexShader: SPLASH_VS, fragmentShader: SPLASH_FS,
+  transparent: true, depthWrite: false, depthTest: true, blending: THREE.NormalBlending,
+});
+const splashMesh = new THREE.InstancedMesh(splashGeo, splashMat, SPLASH_N);
+splashMesh.frustumCulled = false; splashMesh.renderOrder = 5; liquidGroup.add(splashMesh);
+const _splash = []; for (let i = 0; i < SPLASH_N; i++) _splash.push({ p: new THREE.Vector3(), v: new THREE.Vector3(), life: 0, size: 0.05 });
+const _spm = new THREE.Matrix4(), _spq = new THREE.Quaternion(), _sps = new THREE.Vector3(), _spDir = new THREE.Vector3();
+let _splashActive = false;
+{ for (let i = 0; i < SPLASH_N; i++) { _spm.makeScale(1e-4, 1e-4, 1e-4); splashMesh.setMatrixAt(i, _spm); } splashMesh.instanceMatrix.needsUpdate = true; }
+function triggerSplash(originLocal) {
+  _spDir.copy(originLocal); if (_spDir.lengthSq() < 1e-4) _spDir.set(0, 0, 1); _spDir.normalize();
+  for (let i = 0; i < SPLASH_N; i++) {
+    const s = _splash[i];
+    s.p.copy(originLocal);
+    // blow outward along the surface normal + upward, with spread
+    s.v.set(_spDir.x + (Math.random() - 0.5) * 1.3,
+            Math.abs(_spDir.y) * 0.4 + 0.7 + Math.random() * 0.9,
+            _spDir.z + (Math.random() - 0.5) * 1.3).multiplyScalar(1.1 + Math.random() * 1.7);
+    s.life = 1.0; s.size = 0.04 + Math.random() * 0.075;
+  }
+  _splashActive = true;
+}
+function stepSplash(dt) {
+  if (!_splashActive) return;
+  let any = false;
+  for (let i = 0; i < SPLASH_N; i++) {
+    const s = _splash[i];
+    if (s.life > 0) {
+      any = true;
+      s.life -= dt / 1.25;
+      s.v.y -= 3.4 * dt;                                     // gravity
+      s.p.addScaledVector(s.v, dt);
+      const sc = s.size * Math.max(0.0, s.life) * Math.min(1.0, s.life * 4.0);  // pop then shrink
+      _sps.setScalar(Math.max(1e-4, sc)); _spm.compose(s.p, _spq, _sps);
+    } else { _spm.makeScale(1e-4, 1e-4, 1e-4); }
+    splashMesh.setMatrixAt(i, _spm);
+  }
+  splashMesh.instanceMatrix.needsUpdate = true;
+  _splashActive = any;                                        // stop updating once all settled
 }
 
 // ── Floating water droplets (Points, additive, sub-threshold so no bloom) ─
@@ -948,6 +1023,7 @@ function stepCoreFX(now, dt, t, intensity) {
     lu.uRippleT.value = Math.min(lu.uRippleT.value + dt, 99); }
   dropUniforms.uTime.value = t; dropUniforms.uIntensity.value = 0.35 + 0.5 * intensity;
   stepLiquidDroplets(t);
+  stepSplash(dt);                                          // premium click-splash droplets
   // dynamic reflections: sweep the env slowly across the facets
   coreScene.environmentRotation.y += dt * 0.05;
   const esh = emeraldMat.userData.sh; if (esh) esh.uniforms.uTime.value = t;
@@ -1009,6 +1085,7 @@ function installCoreEnv() {
   cubeCam.position.set(0, 0, 0);
   cubeCam.update(renderer, envScene);
   liquidMat.uniforms.uEnvCube.value = cubeRT.texture;
+  splashUniforms.uEnvCube.value = cubeRT.texture;         // splash droplets reflect the same env
   envScene.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
   pmrem.dispose();
   coreEnvInstalled = true;
@@ -1049,16 +1126,21 @@ const FinishShader = {
       //    horizon onto the bottom. Because it mirrors ACTUAL pixels it tracks the orbit's
       //    left/right slide automatically (never stuck in the centre), with a wet ripple that
       //    breaks it up, a green absorptive tint, and a fade toward the bottom. ──
-      float horizon = 0.26;
+      float horizon = 0.28;
       if (uv.y < horizon) {
-        float ripple = sin(uv.x*38.0 + uTime*1.4)*0.0035
-                     + sin(uv.x*84.0 - uTime*2.1)*0.0018
-                     + sin(uv.y*60.0 + uTime*1.1)*0.0016;
-        float reflY = 2.0*horizon - uv.y;                       // mirror across the waterline
-        vec2 rUV = clamp(vec2(uv.x + ripple, reflY + ripple), vec2(0.001), vec2(0.999));
-        vec3 refl = texture2D(tDiffuse, rUV).rgb * vec3(0.42, 0.72, 0.55);  // green watery tint
         float depth = (horizon - uv.y) / horizon;               // 0 at waterline → 1 at bottom
-        col += refl * (1.0 - depth) * 0.6;                       // brightest at the waterline
+        // WATER SURFACE WAVES: multi-octave, growing toward the foreground (bottom) so it
+        // reads as a real rippling pool, not a static mirror.
+        float w = ( sin(uv.x*20.0 + uTime*1.1) * 0.0065
+                  + sin(uv.x*45.0 - uTime*1.7) * 0.0030
+                  + sin((uv.x+uv.y)*72.0 + uTime*2.4) * 0.0018 ) * (0.35 + depth);
+        float reflY = 2.0*horizon - uv.y;                       // mirror across the waterline
+        vec2 rUV = clamp(vec2(uv.x + w, reflY + w*1.6), vec2(0.001), vec2(0.999));
+        vec3 refl = texture2D(tDiffuse, rUV).rgb * vec3(0.40, 0.72, 0.55);  // green watery tint
+        // caustic shimmer — moving bright ripples travelling across the water surface
+        float caustic = pow(0.5+0.5*sin(uv.x*55.0 - uTime*2.0 + sin(uv.y*38.0+uTime*1.3)*2.2), 5.0);
+        refl += vec3(0.05,0.15,0.10) * caustic * (1.0-depth);
+        col += refl * (1.0 - depth*0.8) * 0.62;                 // brightest at the waterline
       }
       col*=mix(1.0, smoothstep(0.85,0.35,r), uVignette);
       // Volumetric top-light shaft (display-space fake): a soft beam from above catching haze,
