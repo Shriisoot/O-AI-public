@@ -1578,25 +1578,43 @@ function updateSplit() {
   }
 }
 const forgeSection = document.getElementById('studio');
-const forgeSteps = [...document.querySelectorAll('#forge-steps .forge-step')];
-const forgeFill = document.getElementById('forge-fill');
-const forgePrompt = document.getElementById('forge-prompt');
-const FORGE_STAGES = [
-  '“Build me a contract-review assistant.”',
-  'Planning the blueprint…',
-  'Building &amp; training the model…',
-  'Certifying it actually works…',
-  'Packaging it to run offline…',
-  'Cast. It’s in your Library.',
+const castCanvas = document.getElementById('cast-canvas');
+const castUnit = document.getElementById('cast-unit');
+const castRingFg = document.getElementById('cast-ring-fg');
+const castStamp = document.getElementById('cast-stamp');
+const castShelf = document.getElementById('cast-shelf');
+const castCaption = document.getElementById('cast-caption');
+const castMods = castCanvas ? [...castCanvas.querySelectorAll('.cast-mod')] : [];
+const CAST_R = 150, RING_C = 703;                        // dock radius; 2πr (r=112)
+const CAST_ANG = castMods.map((_, i) => (-90 + i * (360 / Math.max(1, castMods.length))) * Math.PI / 180);
+const CAST_CAPTIONS = [
+  'Describe it — one plain sentence, the AI you wish existed.',
+  'Studio drafts the blueprint: skills, memory, tools, guardrails.',
+  'It builds and trains the model for you — automatically.',
+  'It certifies the build and proves it actually works.',
+  'It packages your AI to run fully offline.',
+  'Cast. Your custom AI is in your Library.',
 ];
+const _castEase = (x) => 1 - Math.pow(1 - x, 3);
 function updateForge() {
-  if (!forgeSteps.length) return;
-  const p = pinProgress(forgeSection), n = forgeSteps.length;
-  if (forgeFill) forgeFill.style.width = (p * 100).toFixed(1) + '%';
-  for (let i = 0; i < n; i++) forgeSteps[i].classList.toggle('lit', p > (i + 0.35) / n);
-  if (forgePrompt) {
-    const idx = Math.max(0, Math.min(n - 1, Math.floor(p * n)));
-    if (forgePrompt.dataset.i !== String(idx)) { forgePrompt.innerHTML = FORGE_STAGES[idx]; forgePrompt.dataset.i = String(idx); }
+  if (!castUnit) return;
+  const p = pinProgress(forgeSection);
+  if (castRingFg) castRingFg.style.strokeDashoffset = (RING_C * (1 - Math.min(1, p / 0.9))).toFixed(1);
+  for (let i = 0; i < castMods.length; i++) {           // modules fly in + dock, staggered
+    const e = _castEase(Math.max(0, Math.min(1, (p - (0.14 + i * 0.11)) / 0.16)));
+    const k = 1.85 - 0.85 * e;
+    const x = Math.cos(CAST_ANG[i]) * CAST_R * k, y = Math.sin(CAST_ANG[i]) * CAST_R * k;
+    castMods[i].style.transform = `translate(-50%,-50%) translate(${x.toFixed(1)}px,${y.toFixed(1)}px) scale(${(0.4 + 0.6 * e).toFixed(3)})`;
+    castMods[i].style.opacity = e.toFixed(3);
+  }
+  const sp = _castEase(Math.max(0, Math.min(1, (p - 0.8) / 0.12)));   // certified stamp presses on
+  if (castStamp) { castStamp.style.opacity = sp.toFixed(3); castStamp.style.transform = `scale(${(1.6 - 0.6 * sp).toFixed(3)}) rotate(${(-8 + 8 * sp).toFixed(1)}deg)`; }
+  const drop = _castEase(Math.max(0, Math.min(1, (p - 0.86) / 0.14)));  // drops into the Library shelf
+  castUnit.style.transform = `translateY(${(drop * 74).toFixed(1)}px) scale(${(1 - 0.14 * drop).toFixed(3)})`;
+  if (castShelf) castShelf.style.opacity = drop.toFixed(3);
+  if (castCaption) {
+    const idx = Math.max(0, Math.min(CAST_CAPTIONS.length - 1, Math.floor(p * CAST_CAPTIONS.length)));
+    if (castCaption.dataset.i !== String(idx)) { castCaption.textContent = CAST_CAPTIONS[idx]; castCaption.dataset.i = String(idx); }
   }
 }
 addEventListener('resize', measureCaps);

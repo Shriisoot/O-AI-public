@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://api.fontshare.com">
 <link href="https://api.fontshare.com/v2/css?f[]=cabinet-grotesk@800,700,500&f[]=general-sans@600,500,400&display=swap" rel="stylesheet">
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=emerald2">
+<link rel="stylesheet" href="style.css?v=emerald3">
 </head>
 <body>
 
@@ -117,22 +117,30 @@
        fill advances, each stage ignites in sequence, the caption casts the AI into being. -->
   <section class="pin-section forge-pin" id="studio">
     <div class="pin-viewport">
-      <div class="forge-stage">
+      <div class="cast-stage">
         <p class="sec-eyebrow">O-AI Studio</p>
-        <h2 class="sec-title">Forge your own intelligence.</h2>
-        <div class="forge-pool">
-          <div class="forge-molten" id="forge-molten"></div>
-          <div class="forge-prompt" id="forge-prompt">“Build me a contract-review assistant.”</div>
+        <h2 class="sec-title">Cast your own intelligence.</h2>
+        <p class="cast-prompt" id="cast-prompt">“Build me a contract-review assistant.”</p>
+
+        <div class="cast-canvas" id="cast-canvas">
+          <!-- the assembling AI unit: a core + progress ring + docking modules + certify stamp -->
+          <div class="cast-unit" id="cast-unit">
+            <svg class="cast-ring" viewBox="0 0 240 240" aria-hidden="true">
+              <circle class="cast-ring-bg" cx="120" cy="120" r="112"/>
+              <circle class="cast-ring-fg" id="cast-ring-fg" cx="120" cy="120" r="112"/>
+            </svg>
+            <div class="cast-core" id="cast-core"></div>
+            <div class="cast-stamp" id="cast-stamp">Certified&nbsp;✓</div>
+          </div>
+          <span class="cast-mod" data-i="0">Skills</span>
+          <span class="cast-mod" data-i="1">Memory</span>
+          <span class="cast-mod" data-i="2">Tools</span>
+          <span class="cast-mod" data-i="3">Guardrails</span>
+          <span class="cast-mod" data-i="4">Voice</span>
+          <div class="cast-shelf" id="cast-shelf"><span>Your Library</span></div>
         </div>
-        <div class="forge-line"><span id="forge-fill"></span></div>
-        <ol class="forge-steps" id="forge-steps">
-          <li class="forge-step"><span class="fs-i">01</span><h4>Describe it</h4><p>One plain sentence — the AI you wish existed.</p></li>
-          <li class="forge-step"><span class="fs-i">02</span><h4>It plans</h4><p>Studio drafts a blueprint: skills, data, tools, guardrails.</p></li>
-          <li class="forge-step"><span class="fs-i">03</span><h4>It builds &amp; trains</h4><p>The model is assembled and trained for you — automatically.</p></li>
-          <li class="forge-step"><span class="fs-i">04</span><h4>It certifies</h4><p>Studio tests the build and proves it actually works.</p></li>
-          <li class="forge-step"><span class="fs-i">05</span><h4>It packages</h4><p>Your custom AI is bundled up, ready to run offline.</p></li>
-          <li class="forge-step"><span class="fs-i">06</span><h4>Your Library</h4><p>It drops onto your shelf — use it, share it, refine it.</p></li>
-        </ol>
+
+        <p class="cast-caption" id="cast-caption">Describe it — one plain sentence, the AI you wish existed.</p>
       </div>
     </div>
   </section>
