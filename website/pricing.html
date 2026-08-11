@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://api.fontshare.com">
 <link href="https://api.fontshare.com/v2/css?f[]=cabinet-grotesk@800,700,500&f[]=general-sans@600,500,400&display=swap" rel="stylesheet">
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=emerald1">
+<link rel="stylesheet" href="style.css?v=emerald2">
 </head>
 <body class="page">
 
@@ -35,66 +35,63 @@
     <p>O-AI is in private beta, so the numbers aren't final. Here's the shape of what's coming — join the waitlist and you'll be first to know the moment plans go live.</p>
   </div>
 
-  <div class="price-grid">
+  <div class="pm-scroll">
+    <div class="price-matrix" id="price-matrix" style="--cols:4;">
 
-    <section class="tier">
-      <div class="tier-name">Personal</div>
-      <p class="tier-for">Your private AI, on one machine.</p>
-      <div class="tier-price">Pricing at launch</div>
-      <ul class="tier-feats">
-        <li>Offline voice — both ways</li>
-        <li>Agent Mode: watches &amp; acts</li>
-        <li>Verifies its own actions</li>
-        <li>Runs on your PC — nothing leaves</li>
-        <li>Persistent memory of you</li>
-      </ul>
-      <a href="index.html#access" class="tier-cta">Join the waitlist</a>
-    </section>
+      <!-- header -->
+      <div class="pm-head">
+        <div class="pm-cell pm-corner">
+          <div class="pm-corner-t">Compare plans</div>
+          <div class="pm-corner-s">Everything below is what's coming in the beta.</div>
+        </div>
+        <div class="pm-cell pm-tier">
+          <div class="pm-name">Personal</div><div class="pm-for">Your private AI, on one machine.</div>
+          <div class="pm-price">Pricing at launch</div>
+          <a class="tier-cta pm-cta" href="index.html#access">Join the waitlist</a>
+        </div>
+        <div class="pm-cell pm-tier pm-featured">
+          <span class="pm-tag">Most anticipated</span>
+          <div class="pm-name">Pro</div><div class="pm-for">For power users and builders.</div>
+          <div class="pm-price">Pricing at launch</div>
+          <a class="tier-cta pm-cta pm-cta-strong" href="index.html#access">Join the waitlist</a>
+        </div>
+        <div class="pm-cell pm-tier">
+          <div class="pm-name">Studio</div><div class="pm-for">Forge and own custom AIs.</div>
+          <div class="pm-price">Pricing at launch</div>
+          <a class="tier-cta pm-cta" href="index.html#access">Join the waitlist</a>
+        </div>
+        <div class="pm-cell pm-tier">
+          <div class="pm-name">Team</div><div class="pm-for">For teams and businesses.</div>
+          <div class="pm-price">Pricing at launch</div>
+          <a class="tier-cta pm-cta" href="index.html#access">Join the waitlist</a>
+        </div>
+      </div>
 
-    <section class="tier featured">
-      <span class="tier-tag">Most anticipated</span>
-      <div class="tier-name">Pro</div>
-      <p class="tier-for">For power users and builders.</p>
-      <div class="tier-price">Pricing at launch</div>
-      <ul class="tier-feats">
-        <li>Everything in Personal</li>
-        <li>Larger local models</li>
-        <li>Max GPU performance mode</li>
-        <li>Advanced coding agent</li>
-        <li>Deeper memory &amp; profiles</li>
-        <li>New features first</li>
-      </ul>
-      <a href="index.html#access" class="tier-cta">Join the waitlist</a>
-    </section>
+      <div class="pm-group">The core, on every plan</div>
+      <div class="pm-row"><div class="pm-feat">Fully-offline voice, both ways</div><div class="pm-v yes"></div><div class="pm-v yes pm-featured"></div><div class="pm-v yes"></div><div class="pm-v yes"></div></div>
+      <div class="pm-row"><div class="pm-feat">Agent Mode — watches &amp; acts</div><div class="pm-v yes"></div><div class="pm-v yes pm-featured"></div><div class="pm-v yes"></div><div class="pm-v yes"></div></div>
+      <div class="pm-row"><div class="pm-feat">Verifies its own actions</div><div class="pm-v yes"></div><div class="pm-v yes pm-featured"></div><div class="pm-v yes"></div><div class="pm-v yes"></div></div>
+      <div class="pm-row"><div class="pm-feat">Runs 100% on your PC</div><div class="pm-v yes"></div><div class="pm-v yes pm-featured"></div><div class="pm-v yes"></div><div class="pm-v yes"></div></div>
+      <div class="pm-row"><div class="pm-feat">Persistent memory</div><div class="pm-v txt">Standard</div><div class="pm-v txt pm-featured">Deep</div><div class="pm-v txt">Deep</div><div class="pm-v txt">Deep</div></div>
 
-    <section class="tier">
-      <div class="tier-name">Studio</div>
-      <p class="tier-for">Forge and own custom AIs.</p>
-      <div class="tier-price">Pricing at launch</div>
-      <ul class="tier-feats">
-        <li>Everything in Pro</li>
-        <li>O-AI Studio — build your own AIs</li>
-        <li>Auto build · train · certify · package</li>
-        <li>Your private AI Library</li>
-        <li>Bring your own data</li>
-      </ul>
-      <a href="index.html#access" class="tier-cta">Join the waitlist</a>
-    </section>
+      <div class="pm-group">Power</div>
+      <div class="pm-row"><div class="pm-feat">Local model size</div><div class="pm-v txt">Standard</div><div class="pm-v txt pm-featured">Large</div><div class="pm-v txt">Large</div><div class="pm-v txt">Large</div></div>
+      <div class="pm-row"><div class="pm-feat">Max-GPU performance mode</div><div class="pm-v no"></div><div class="pm-v yes pm-featured"></div><div class="pm-v yes"></div><div class="pm-v yes"></div></div>
+      <div class="pm-row"><div class="pm-feat">Advanced coding agent</div><div class="pm-v no"></div><div class="pm-v yes pm-featured"></div><div class="pm-v yes"></div><div class="pm-v yes"></div></div>
+      <div class="pm-row"><div class="pm-feat">New features first</div><div class="pm-v no"></div><div class="pm-v yes pm-featured"></div><div class="pm-v yes"></div><div class="pm-v yes"></div></div>
 
-    <section class="tier">
-      <div class="tier-name">Team</div>
-      <p class="tier-for">For teams and businesses.</p>
-      <div class="tier-price">Pricing at launch</div>
-      <ul class="tier-feats">
-        <li>Everything in Studio</li>
-        <li>Multi-seat &amp; shared Library</li>
-        <li>Centralized management</li>
-        <li>Share custom AIs across the team</li>
-        <li>Priority support</li>
-      </ul>
-      <a href="index.html#access" class="tier-cta">Join the waitlist</a>
-    </section>
+      <div class="pm-group">O-AI Studio</div>
+      <div class="pm-row"><div class="pm-feat">Build your own AIs</div><div class="pm-v no"></div><div class="pm-v no pm-featured"></div><div class="pm-v yes"></div><div class="pm-v yes"></div></div>
+      <div class="pm-row"><div class="pm-feat">Auto build · train · certify · package</div><div class="pm-v no"></div><div class="pm-v no pm-featured"></div><div class="pm-v yes"></div><div class="pm-v yes"></div></div>
+      <div class="pm-row"><div class="pm-feat">Private AI Library</div><div class="pm-v no"></div><div class="pm-v no pm-featured"></div><div class="pm-v yes"></div><div class="pm-v yes"></div></div>
+      <div class="pm-row"><div class="pm-feat">Bring your own data</div><div class="pm-v no"></div><div class="pm-v no pm-featured"></div><div class="pm-v yes"></div><div class="pm-v yes"></div></div>
 
+      <div class="pm-group">Teams</div>
+      <div class="pm-row"><div class="pm-feat">Multi-seat &amp; shared Library</div><div class="pm-v no"></div><div class="pm-v no pm-featured"></div><div class="pm-v no"></div><div class="pm-v yes"></div></div>
+      <div class="pm-row"><div class="pm-feat">Centralized management</div><div class="pm-v no"></div><div class="pm-v no pm-featured"></div><div class="pm-v no"></div><div class="pm-v yes"></div></div>
+      <div class="pm-row"><div class="pm-feat">Priority support</div><div class="pm-v no"></div><div class="pm-v no pm-featured"></div><div class="pm-v no"></div><div class="pm-v yes"></div></div>
+
+    </div>
   </div>
 
   <p class="price-note">
