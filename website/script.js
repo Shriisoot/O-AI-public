@@ -104,76 +104,136 @@ function coreProgress() {
    TUNNEL SCENE
    ══════════════════════════════════════════════════════════════════ */
 const tunnelScene = new THREE.Scene();
-tunnelScene.fog = new THREE.FogExp2(0x0A0907, 0.05);
-const tunnelCamera = new THREE.PerspectiveCamera(58, 1, 0.1, 200);
+tunnelScene.background = new THREE.Color(0x020806);
+tunnelScene.fog = new THREE.FogExp2(0x03130c, 0.026);
+const tunnelCamera = new THREE.PerspectiveCamera(62, 1, 0.1, 260);
 let tunnelPath = null;
+// T3+T1 tunnel pieces (assigned in buildTunnel, animated in stepTunnel)
+let tuTubeMat = null, tuMotes = null, tuMotePos = null, tuMoteBase = null;
+let tuPts = null, tuNorm = null, tuBinorm = null, tuEndGlow = null, tuEndHot = null;
+const TU_SEG = 240;
 const tunnelPanels = [...textLayer.querySelectorAll('.t-panel')].map((el) => ({
   el, at: parseFloat(el.dataset.at) || 0,
 }));
 
+// soft radial sprite textures (built on a canvas, reused for motes + the end beacon)
+function makeDotTex() {
+  const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d');
+  const g = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+  g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.4, 'rgba(185,255,220,0.8)'); g.addColorStop(1, 'rgba(185,255,220,0)');
+  x.fillStyle = g; x.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c);
+}
+function makeGlowTex(coreStop) {
+  const c = document.createElement('canvas'); c.width = c.height = 256; const x = c.getContext('2d');
+  const g = x.createRadialGradient(128, 128, 0, 128, 128, 128);
+  g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(coreStop * 0.5, 'rgba(150,255,210,0.9)');
+  g.addColorStop(coreStop, 'rgba(80,220,150,0.4)'); g.addColorStop(1, 'rgba(40,120,80,0)');
+  x.fillStyle = g; x.fillRect(0, 0, 256, 256); return new THREE.CanvasTexture(c);
+}
+
 (function buildTunnel() {
-  const CORRIDOR_LENGTH = 200;
-  const CHAMBER_GAP = 4;
-  const N_CHAMBERS = Math.floor(CORRIDOR_LENGTH / CHAMBER_GAP);
+  const CORRIDOR_LENGTH = 200, TUBE_R = 5.2;
 
   const pts = [];
   for (let i = 0; i <= 32; i++) {
-    const t = i / 32;
-    const z = -t * CORRIDOR_LENGTH;
-    const x = Math.sin(t * Math.PI * 2.4) * 3.5;
-    const y = Math.sin(t * Math.PI * 1.6 + 0.5) * 2.0;
-    pts.push(new THREE.Vector3(x, y, z));
+    const t = i / 32, z = -t * CORRIDOR_LENGTH;
+    pts.push(new THREE.Vector3(Math.sin(t * Math.PI * 2.2) * 1.8, Math.sin(t * Math.PI * 1.5 + 0.5) * 1.25, z));
   }
-  tunnelPath = new THREE.CatmullRomCurve3(pts, false, 'catmullrom', 0.3);
+  tunnelPath = new THREE.CatmullRomCurve3(pts, false, 'catmullrom', 0.4);
 
-  const panelMat = new THREE.MeshBasicMaterial({ color: 0x1A1612, side: THREE.DoubleSide });
-  const edgeMat = new THREE.MeshBasicMaterial({ color: 0xB8763E });
-  for (let i = 0; i < N_CHAMBERS; i++) {
-    const t = i / (N_CHAMBERS - 1);
-    const pt = tunnelPath.getPointAt(t);
-    const tan = tunnelPath.getTangentAt(t).normalize();
-    const g = new THREE.Group();
-    g.position.copy(pt);
-    g.lookAt(pt.clone().add(tan));
-    const size = 6, depth = CHAMBER_GAP * 0.9;
-    const wallGeo = new THREE.PlaneGeometry(size, depth);
-    const walls = [
-      { x: 0, y: size / 2, rx: Math.PI / 2 },
-      { x: 0, y: -size / 2, rx: -Math.PI / 2 },
-      { x: -size / 2, y: 0, ry: Math.PI / 2 },
-      { x: size / 2, y: 0, ry: -Math.PI / 2 },
-    ];
-    for (const w of walls) {
-      const m = new THREE.Mesh(wallGeo, panelMat);
-      m.position.set(w.x, w.y, 0);
-      if (w.rx) m.rotation.x = w.rx;
-      if (w.ry) m.rotation.y = w.ry;
-      g.add(m);
-    }
-    const edgeGeoH = new THREE.BoxGeometry(size, 0.05, 0.05);
-    for (const y of [size / 2, -size / 2]) {
-      const m = new THREE.Mesh(edgeGeoH, edgeMat);
-      m.position.set(0, y, -depth / 2); g.add(m);
-    }
-    const edgeGeoV = new THREE.BoxGeometry(0.05, size, 0.05);
-    for (const x of [-size / 2, size / 2]) {
-      const m = new THREE.Mesh(edgeGeoV, edgeMat);
-      m.position.set(x, 0, -depth / 2); g.add(m);
-    }
-    tunnelScene.add(g);
+  // ── the tube itself: a shader wall of emerald rings streaming toward you + faint seams ──
+  const tubeGeo = new THREE.TubeGeometry(tunnelPath, 220, TUBE_R, 24, false);
+  tuTubeMat = new THREE.ShaderMaterial({
+    uniforms: { uTime: { value: 0 } }, side: THREE.BackSide, fog: false,
+    vertexShader: `varying vec2 vUv; varying float vZ;
+      void main(){ vUv=uv; vec4 mv=modelViewMatrix*vec4(position,1.0); vZ=-mv.z; gl_Position=projectionMatrix*mv; }`,
+    fragmentShader: `precision highp float; varying vec2 vUv; varying float vZ; uniform float uTime;
+      void main(){
+        float along=vUv.x;
+        float r=fract(along*46.0 + uTime*0.6);
+        float ring=smoothstep(0.0,0.04,r)*(1.0-smoothstep(0.06,0.13,r));
+        float seam=1.0-smoothstep(0.0,0.02,abs(fract(vUv.y*12.0)-0.5));
+        vec3 emerald=vec3(0.20,0.95,0.62);
+        vec3 col=vec3(0.006,0.03,0.02) + emerald*ring*1.5 + emerald*seam*0.10;
+        col*=clamp(exp(-0.012*vZ)+0.05,0.0,1.0);     // depth read: bright mid, dark near+far
+        gl_FragColor=vec4(col,1.0);
+      }`,
+  });
+  tunnelScene.add(new THREE.Mesh(tubeGeo, tuTubeMat));
+
+  // ── accent rings you fly through (additive, fogged for depth) ──
+  const ringMat = new THREE.MeshBasicMaterial({ color: 0x4be0a0, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false });
+  const ringGeo = new THREE.TorusGeometry(TUBE_R * 0.82, 0.03, 8, 40);
+  const RN = 26;
+  for (let i = 1; i < RN; i++) {
+    const t = i / RN, p = tunnelPath.getPointAt(t), tan = tunnelPath.getTangentAt(t);
+    const m = new THREE.Mesh(ringGeo, ringMat); m.position.copy(p); m.lookAt(p.clone().add(tan)); tunnelScene.add(m);
   }
+
+  // ── rushing motes (T1): points threaded through the tube via Frenet frames ──
+  tuPts = tunnelPath.getPoints(TU_SEG);
+  const fr = tunnelPath.computeFrenetFrames(TU_SEG, false);
+  tuNorm = fr.normals; tuBinorm = fr.binormals;
+  const MN = 1400;
+  tuMotePos = new Float32Array(MN * 3); const col = new Float32Array(MN * 3);
+  tuMoteBase = new Array(MN);
+  for (let i = 0; i < MN; i++) {
+    const a = Math.random() * Math.PI * 2, rad = (0.22 + Math.random() * 0.78) * (TUBE_R - 0.6);
+    tuMoteBase[i] = { s: Math.random() * TU_SEG, spd: 5 + Math.random() * 13, nx: Math.cos(a) * rad, ny: Math.sin(a) * rad };
+    const bright = Math.random() < 0.2;
+    col[i * 3] = bright ? 0.7 : 0.18; col[i * 3 + 1] = bright ? 1.0 : 0.9; col[i * 3 + 2] = bright ? 0.85 : 0.55;
+  }
+  const moteGeo = new THREE.BufferGeometry();
+  moteGeo.setAttribute('position', new THREE.BufferAttribute(tuMotePos, 3));
+  moteGeo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  const moteMat = new THREE.PointsMaterial({ size: 0.42, map: makeDotTex(), vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, sizeAttenuation: true });
+  tuMotes = new THREE.Points(moteGeo, moteMat); tuMotes.frustumCulled = false; tunnelScene.add(tuMotes);
+
+  // ── the beacon at the throat: grows + brightens as you approach, becomes the Core ──
+  const endP = tunnelPath.getPointAt(1);
+  tuEndGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: makeGlowTex(0.55), color: 0x5fe0a0, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, opacity: 0.6 }));
+  tuEndGlow.position.copy(endP); tuEndGlow.scale.set(10, 10, 1); tunnelScene.add(tuEndGlow);
+  tuEndHot = new THREE.Sprite(new THREE.SpriteMaterial({ map: makeGlowTex(0.9), color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, opacity: 0 }));
+  tuEndHot.position.copy(endP); tuEndHot.scale.set(3, 3, 1); tunnelScene.add(tuEndHot);
 })();
 
 let tunnelT = 0;
 function stepTunnel() {
   const target = tunnelProgress();
   tunnelT += (target - tunnelT) * 0.12;
-  const pos = tunnelPath.getPointAt(Math.max(0, Math.min(1, tunnelT)));
-  const lookPos = tunnelPath.getPointAt(Math.min(1, tunnelT + 0.02));
+  const tt = Math.max(0, Math.min(1, tunnelT));
+  const pos = tunnelPath.getPointAt(tt);
+  const lookPos = tunnelPath.getPointAt(Math.min(1, tt + 0.02));
   tunnelCamera.position.copy(pos);
   tunnelCamera.lookAt(lookPos);
-  const roll = (lookPos.x - pos.x) * 0.03;
+  const roll = (lookPos.x - pos.x) * 0.02;
   tunnelCamera.up.set(Math.sin(roll), Math.cos(roll), 0);
+
+  const time = performance.now() * 0.001;
+  if (tuTubeMat) tuTubeMat.uniforms.uTime.value = time;
+
+  // rushing motes stream toward the camera (s decreases over time; wraps)
+  if (tuMotes) {
+    const N = tuMoteBase.length, last = tuPts.length - 1;
+    for (let i = 0; i < N; i++) {
+      const b = tuMoteBase[i];
+      let s = (b.s - time * b.spd) % TU_SEG; if (s < 0) s += TU_SEG;
+      const i0 = s | 0, i1 = Math.min(i0 + 1, last), f = s - i0;
+      const p0 = tuPts[i0], p1 = tuPts[i1], nrm = tuNorm[i0], bin = tuBinorm[i0], o = i * 3;
+      tuMotePos[o]     = p0.x + (p1.x - p0.x) * f + nrm.x * b.nx + bin.x * b.ny;
+      tuMotePos[o + 1] = p0.y + (p1.y - p0.y) * f + nrm.y * b.nx + bin.y * b.ny;
+      tuMotePos[o + 2] = p0.z + (p1.z - p0.z) * f + nrm.z * b.nx + bin.z * b.ny;
+    }
+    tuMotes.geometry.attributes.position.needsUpdate = true;
+  }
+
+  // the throat beacon blooms as you approach, then hands off to the Core
+  if (tuEndGlow) {
+    tuEndGlow.scale.setScalar(9 + tt * 40);
+    tuEndGlow.material.opacity = 0.45 + 0.55 * tt;
+    tuEndHot.scale.setScalar(2 + tt * tt * 22);
+    tuEndHot.material.opacity = Math.max(0, (tt - 0.55) / 0.45) * 0.9;
+  }
 
   let nearest = 0, minDist = Infinity;
   for (let i = 0; i < tunnelPanels.length; i++) {
