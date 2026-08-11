@@ -579,17 +579,17 @@ body.page{background:var(--ink);}
    ═══════════════════════════════════════════════════════════════════ */
 :root{
   --ink:#000000; --ink2:#1d1d1f; --umber:#1d1d1f;
-  --bronze:#2997ff; --bronze-light:#6cb6ff;
+  --bronze:#34d399; --bronze-light:#6ee7b7;
   --parchment:#f5f5f7; --text2:#a1a1a6; --text3:#6e6e73;
   --border:rgba(255,255,255,.12);
-  --accent:#2997ff;
+  --accent:#34d399;
   --card:#1d1d1f; --radius:20px;
   --font-display:-apple-system,BlinkMacSystemFont,"SF Pro Display","Helvetica Neue",Helvetica,Arial,sans-serif;
   --font-body:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",Helvetica,Arial,sans-serif;
 }
 html,body{background:#000;}
 body{color:var(--parchment);font-family:var(--font-body);-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;}
-::selection{background:#2997ff;color:#fff;}
+::selection{background:#34d399;color:#fff;}
 
 /* Headlines — SF, semibold, tight tracking + leading (the Apple look) */
 h1,h2,h3,h4,.t-hero,.c-title,.sec-title,.price-head h1,.h-cap h3,.c-facet h3,.forge-step h4,.approach-inner h2,.tier-name{
@@ -623,7 +623,7 @@ h1,h2,h3,h4,.t-hero,.c-title,.sec-title,.price-head h1,.h-cap h3,.c-facet h3,.fo
 .activate-btn,.join-btn{
   background:var(--accent);color:#fff;border:none;border-radius:980px;font-family:var(--font-body);
   font-weight:400;font-size:15px;padding:11px 24px;transition:background .25s ease,transform .25s ease;}
-.activate-btn:hover,.join-btn:hover{background:#2b8fff;color:#fff;transform:none;}
+.activate-btn:hover,.join-btn:hover{background:#4be0a0;color:#fff;transform:none;}
 .skip-tunnel{border:none;color:var(--text2);text-transform:none;letter-spacing:0;font-family:var(--font-body);background:none;}
 .skip-tunnel:hover{color:var(--accent);border:none;}
 
@@ -641,11 +641,11 @@ h1,h2,h3,h4,.t-hero,.c-title,.sec-title,.price-head h1,.h-cap h3,.c-facet h3,.fo
 /* Neutralise the green UI accents (the 3D core keeps its green — this is just chrome) */
 .cap-orb{background:radial-gradient(circle at 34% 28%,#f5f5f7 0%,#a1a1a6 30%,#48484a 66%,#1d1d1f 100%);
   box-shadow:0 0 20px rgba(255,255,255,.12),inset 0 -6px 12px rgba(0,0,0,.5),inset 0 3px 6px rgba(255,255,255,.5);}
-.cap:hover .cap-orb{box-shadow:0 0 26px rgba(41,151,255,.55),inset 0 -6px 12px rgba(0,0,0,.5),inset 0 3px 6px rgba(255,255,255,.5);}
-.forge-molten{background:radial-gradient(ellipse at center,rgba(41,151,255,.45),rgba(20,90,180,.18) 45%,transparent 72%);}
-.forge-prompt{color:#fff;text-shadow:0 0 20px rgba(41,151,255,.6);}
+.cap:hover .cap-orb{box-shadow:0 0 26px rgba(52,211,153,.55),inset 0 -6px 12px rgba(0,0,0,.5),inset 0 3px 6px rgba(255,255,255,.5);}
+.forge-molten{background:radial-gradient(ellipse at center,rgba(52,211,153,.45),rgba(20,90,180,.18) 45%,transparent 72%);}
+.forge-prompt{color:#fff;text-shadow:0 0 20px rgba(52,211,153,.6);}
 .tier-feats li::before{background:var(--accent);}
-.price-grid::before{background:linear-gradient(90deg,transparent,rgba(41,151,255,.5),transparent);box-shadow:0 0 26px rgba(41,151,255,.4);}
+.price-grid::before{background:linear-gradient(90deg,transparent,rgba(52,211,153,.5),transparent);box-shadow:0 0 26px rgba(52,211,153,.4);}
 .tier-price{border-bottom:1px solid var(--border);color:var(--text3);}
 .price-back{color:var(--accent);}
 
@@ -659,4 +659,4 @@ body.page{background:#000;}
   border-radius:980px!important;font-weight:400!important;}
 .tier-cta:hover{background:var(--accent)!important;color:#fff!important;}
 .tier.featured .tier-cta{background:var(--accent)!important;color:#fff!important;}
-.tier.featured .tier-cta:hover{background:#2b8fff!important;}
+.tier.featured .tier-cta:hover{background:#4be0a0!important;}
