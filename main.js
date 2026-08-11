@@ -5714,6 +5714,28 @@ ipcMain.handle('load-model', async(_,{modelPath,opts}) => {
 });
 ipcMain.handle('unload-model',        async()  => { const e=await getEngine(); if(e)await e.unloadModel(); return{ok:true}; });
 ipcMain.handle('get-model-status',    ()       => { const e=engineModule; return e?e.getStatus():{loaded:false}; });
+
+// ── Shadow Run (speculative-decoding cascade) — load/unload a small draft model
+//    that accelerates the target model's generation. Falls back to the target
+//    alone if not loaded, so the app is never broken by it not being set up. ──
+let _shadowMod = null;
+async function getShadow() {
+  if (_shadowMod) return _shadowMod;
+  try { _shadowMod = await import('./core/shadow-run/index.mjs'); return _shadowMod; }
+  catch (e) { console.warn('shadow-run module unavailable:', e.message); return null; }
+}
+ipcMain.handle('shadow-load-draft', async (_, { modelPath, gpuLayers }) => {
+  const s = await getShadow(); if (!s) return { ok: false, error: 'shadow-run module missing' };
+  return s.loadDraft(modelPath, { gpuLayers });
+});
+ipcMain.handle('shadow-unload-draft', async () => {
+  const s = await getShadow(); if (!s) return { ok: true };
+  return s.unloadDraft();
+});
+ipcMain.handle('shadow-status', async () => {
+  const s = await getShadow(); if (!s) return { draftLoaded: false, draftError: 'module missing' };
+  return s.getStatus();
+});
 ipcMain.handle('download-model',      (_,o)    => downloadModel(o.modelId,o.url,o.filename,mainWindow));
 ipcMain.handle('cancel-download',     (_,{modelId}) => { const dl=activeDls.get(modelId); if(dl){dl.cancel();activeDls.delete(modelId);} return{ok:true}; });
 ipcMain.handle('delete-model',        (_,{filename}) => { const fp=path.join(MODELS_DIR,filename); try{if(fs.existsSync(fp))fs.unlinkSync(fp);return{ok:true};}catch(e){return{ok:false,error:e.message};} });

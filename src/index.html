@@ -1315,6 +1315,12 @@ html,body,.auth-inp,.auth-tab,.auth-submit,.ob-inp,.ob-btn,.finput,.tbtn,button,
           <div class="srow"><div class="sinfo"><div class="sname">Mode</div><div class="sdesc">Quick preset or configure manually below</div></div><div class="preset-row"><button class="prbtn" data-preset="eco">Eco</button><button class="prbtn act" data-preset="balanced">Balanced</button><button class="prbtn" data-preset="perf">Performance</button><button class="prbtn" data-preset="max">Max</button><button class="prbtn" data-preset="turbo">⚡ Turbo (GPU+CPU)</button></div></div>
         </div>
         <div class="sgroup">
+          <div class="sgroup-title">⚡ Shadow Run <span style="color:var(--text3);font-size:10px;font-weight:400;letter-spacing:.06em;">— speculative-decoding cascade</span></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Enable Shadow Run</div><div class="sdesc">Loads a small fast <b>draft model</b> alongside your main model. The draft proposes tokens ahead, the main model verifies — you see faster responses on typical chat, with no quality loss vs the main model alone. Falls back silently if no draft is loaded.</div></div><div class="tog" id="tog-shadow"></div></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Draft model</div><div class="sdesc" id="shadow-draft-desc">Pick a small local <code>.gguf</code> (1–3 GB is ideal — Qwen2.5-1.5B, Llama-3.2-1B, etc.).</div></div><div style="display:flex;gap:8px;align-items:center;"><input type="text" class="sinput" id="shadow-draft-path" placeholder="No draft loaded" autocomplete="off" readonly style="width:260px;"/><button class="sbtn" id="shadow-draft-pick">Choose…</button></div></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Status</div><div class="sdesc" id="shadow-status-line">Draft model: not loaded.</div></div></div>
+        </div>
+        <div class="sgroup">
           <div class="sgroup-title">Manual Control</div>
           <div class="srow"><div class="sinfo"><div class="sname">CPU Threads</div></div><div class="slider-wrap"><input type="range" id="sl-cpu" min="1" max="32" value="8"/><div class="sval" id="sv-cpu">8</div></div></div>
           <div class="srow"><div class="sinfo"><div class="sname">RAM Limit (GB)</div></div><div class="slider-wrap"><input type="range" id="sl-ram" min="2" max="64" value="16"/><div class="sval" id="sv-ram">16</div></div></div>
@@ -4285,6 +4291,46 @@ function initSettings(){
   })();
   const tmap={'tog-gpu':'gpuEnabled','tog-bg':'backgroundMode','tog-speak':'autoSpeak','tog-enc':'encryptData','tog-upd':'autoUpdate','tog-learn':'learnFromUsage'};
   Object.entries(tmap).forEach(([id,key])=>{const el=$(id);if(!el)return;if(DATA[key]!==false)el.classList.add('on');else el.classList.remove('on');el.addEventListener('click',async()=>{el.classList.toggle('on');DATA[key]=el.classList.contains('on');if(OAI)try{await OAI.writeStore(DATA);}catch{};});});
+  // ─── Shadow Run (draft-model speculative cascade) ──────────────────────
+  (function(){
+    var tog=$('tog-shadow'), pathEl=$('shadow-draft-path'), pickBtn=$('shadow-draft-pick'), stEl=$('shadow-status-line');
+    if(!tog) return;
+    DATA.shadowRun=DATA.shadowRun||{enabled:false, draftPath:''};
+    if(DATA.shadowRun.enabled) tog.classList.add('on');
+    if(DATA.shadowRun.draftPath) pathEl.value=DATA.shadowRun.draftPath.split(/[\\/]/).pop();
+    async function refreshStatus(){
+      if(!OAI||!OAI.shadowStatus) return;
+      try{ var s=await OAI.shadowStatus();
+        stEl.textContent = s.draftLoaded ? '✓ Draft loaded: '+(s.draftPath||'').split(/[\\/]/).pop()
+                          : s.draftError  ? '⚠ Draft load failed: '+s.draftError
+                          : s.draftLoading ? 'Loading draft model…'
+                          : 'Draft model: not loaded.'; }catch(_){}
+    }
+    async function applyShadow(){
+      if(!OAI) return;
+      if(DATA.shadowRun.enabled && DATA.shadowRun.draftPath){
+        stEl.textContent='Loading draft model…';
+        try{ var r=await OAI.shadowLoadDraft({modelPath:DATA.shadowRun.draftPath});
+          if(!r.ok) stEl.textContent='⚠ '+(r.error||'Load failed'); else await refreshStatus(); }catch(e){ stEl.textContent='⚠ '+e.message; }
+      } else {
+        try{ await OAI.shadowUnloadDraft(); }catch(_){}
+        await refreshStatus();
+      }
+    }
+    tog.addEventListener('click', async()=>{
+      tog.classList.toggle('on'); DATA.shadowRun.enabled=tog.classList.contains('on');
+      if(OAI) try{ await OAI.writeStore(DATA);}catch{}
+      await applyShadow();
+    });
+    pickBtn.addEventListener('click', async()=>{
+      if(!OAI||!OAI.browseGguf) return;
+      try{ var res=await OAI.browseGguf(); if(!res||!res.path) return;
+        DATA.shadowRun.draftPath=res.path; pathEl.value=res.path.split(/[\\/]/).pop();
+        if(OAI) try{ await OAI.writeStore(DATA);}catch{}
+        if(DATA.shadowRun.enabled) await applyShadow(); }catch(_){}
+    });
+    refreshStatus();
+  })();
   // Continual-learning summary + "View / clear" → jumps to the Memory view
   (function(){var lc=$('learn-count');if(lc){var n=(DATA.agentNotes||[]).length,mf=(DATA.modules||[]).reduce(function(a,m){return a+((m.learnedFacts||[]).length);},0);lc.textContent=n+mf===0?'Nothing learned yet.':(n+' general fact'+(n===1?'':'s')+', '+mf+' per-AI fact'+(mf===1?'':'s')+'.');}})();
   $('learn-view-btn')?.addEventListener('click',function(){navTo('v-memory');});

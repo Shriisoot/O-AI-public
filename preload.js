@@ -93,6 +93,10 @@ contextBridge.exposeInMainWorld('oai', {
   cancelDownload: o=>ipcRenderer.invoke('cancel-download',o),
   loadModel:      o=>ipcRenderer.invoke('load-model',o),
   unloadModel:    ()=>ipcRenderer.invoke('unload-model'),
+  // Shadow Run (speculative-decoding draft model — accelerates target generation)
+  shadowLoadDraft:   o=>ipcRenderer.invoke('shadow-load-draft', o),
+  shadowUnloadDraft: ()=>ipcRenderer.invoke('shadow-unload-draft'),
+  shadowStatus:      ()=>ipcRenderer.invoke('shadow-status'),
   deleteModel:    o=>ipcRenderer.invoke('delete-model',o),
   browseGguf:     ()=>ipcRenderer.invoke('browse-gguf'),
   removeExternalModel: o=>ipcRenderer.invoke('remove-external-model',o),
