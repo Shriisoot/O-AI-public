@@ -1055,124 +1055,8 @@ html,body,.auth-inp,.auth-tab,.auth-submit,.ob-inp,.ob-btn,.finput,.tbtn,button,
             <div id="silent-learn-log" style="font-size:10px;color:var(--text3);padding:5px 10px;font-style:italic;min-height:18px;"></div>
           </div>
 
-          <!-- ── Train Agent Panel ─────────────────────────────────── -->
-          <div style="border:1px solid rgba(16,185,129,.25);border-radius:8px;overflow:hidden;">
-            <div id="tr-hdr" style="display:flex;align-items:center;justify-content:space-between;padding:7px 10px;background:rgba(16,185,129,.06);cursor:pointer;user-select:none;">
-              <span style="font-size:11px;font-weight:600;color:#10b981;">🎓 Train Agent</span>
-              <div style="display:flex;align-items:center;gap:6px;">
-                <span id="tr-count" style="font-size:10px;background:rgba(16,185,129,.2);color:#10b981;padding:1px 7px;border-radius:10px;display:none;"></span>
-                <span id="tr-arrow" style="font-size:10px;color:var(--text3);">▶</span>
-              </div>
-            </div>
-            <div id="tr-body" style="display:none;padding:10px;flex-direction:column;gap:8px;">
-              <!-- Tab strip -->
-              <div style="display:flex;gap:3px;background:var(--dim,#1a1f2e);border-radius:6px;padding:2px;flex-wrap:wrap;">
-                <button class="tr-tab act" data-tr="tr-teach">📝 Teach</button>
-                <button class="tr-tab" data-tr="tr-files">📁 Files</button>
-                <button class="tr-tab" data-tr="tr-links">🔗 Links</button>
-                <button class="tr-tab" data-tr="tr-base">📚 Base</button>
-                <button class="tr-tab" data-tr="tr-aiteach" style="color:#a78bfa;">🤖 AI Teach</button>
-              </div>
-
-              <!-- ── Teach ── -->
-              <div id="tr-teach" class="tr-pane act">
-                <div style="font-size:10px;color:var(--text3);">Write a rule, fact, or preference to teach the agent:</div>
-                <textarea id="tr-teach-inp" class="tr-inp" placeholder="Examples:&#10;• Always reply in Hindi when I write in Hindi&#10;• My work hours are 9am–6pm IST&#10;• When I say 'quick note' open Notepad&#10;• My boss is Rahul, my team is 4 people&#10;• I prefer bullet point answers"></textarea>
-                <button class="tr-btn" id="tr-teach-btn">+ Save Instruction</button>
-              </div>
-
-              <!-- ── Files ── -->
-              <div id="tr-files" class="tr-pane">
-                <div style="font-size:10px;color:var(--text3);">Upload a file — agent reads and learns its content:</div>
-                <div style="font-size:10px;color:var(--text3);opacity:.7;">Supported: .txt .md .csv .json .html .py .js</div>
-                <button class="tr-btn" id="tr-file-btn">📁 Choose File</button>
-                <div id="tr-file-status" style="font-size:10px;color:var(--text3);display:none;line-height:1.4;"></div>
-                <textarea id="tr-file-preview" class="tr-inp" style="height:55px;resize:none;font-size:10px;display:none;" readonly placeholder="File preview…"></textarea>
-                <input id="tr-file-title" class="tr-inp" placeholder="Label (e.g. My Resume, Work Policy)" style="display:none;">
-                <button class="tr-btn" id="tr-file-save" style="display:none;">✓ Add to Knowledge Base</button>
-              </div>
-
-              <!-- ── Links ── -->
-              <div id="tr-links" class="tr-pane">
-                <div style="font-size:10px;color:var(--text3);">Enter a URL — agent fetches and learns from it:</div>
-                <input id="tr-url-inp" class="tr-inp" type="url" placeholder="https://example.com/docs">
-                <input id="tr-url-title" class="tr-inp" placeholder="Label (optional)">
-                <button class="tr-btn" id="tr-url-btn">🔗 Fetch &amp; Learn</button>
-                <div id="tr-url-status" style="font-size:10px;color:var(--text3);display:none;line-height:1.4;"></div>
-              </div>
-
-              <!-- ── Knowledge Base ── -->
-              <div id="tr-base" class="tr-pane">
-                <div style="font-size:10px;color:var(--text3);">All saved training items:</div>
-                <div id="tr-base-list" style="display:flex;flex-direction:column;gap:5px;max-height:230px;overflow-y:auto;"></div>
-                <div id="tr-base-empty" style="font-size:11px;color:var(--text3);font-style:italic;text-align:center;padding:14px 0;">No training data yet.<br>Add instructions, files, or links!</div>
-                <button class="tr-btn" id="tr-base-clear" style="display:none;background:rgba(248,113,113,.12);color:#f87171;">🗑 Clear All Training Data</button>
-              </div>
-
-              <!-- ── AI Teach ── -->
-              <div id="tr-aiteach" class="tr-pane" style="overflow-y:auto;max-height:480px;padding-right:2px;">
-                <div style="font-size:10px;color:#a78bfa;font-weight:700;letter-spacing:.4px;">LET AN EXTERNAL AI TRAIN O-AI</div>
-                <div style="font-size:10px;color:var(--text3);line-height:1.5;margin-bottom:4px;">Connect Claude, ChatGPT, Gemini or Grok — it generates training examples for O-AI's exact weaknesses and injects them into the planning prompt.</div>
-
-                <select id="ait-provider" style="padding:6px 8px;border-radius:6px;border:1px solid var(--border2);background:var(--bg);color:var(--text);font-size:11px;width:100%;">
-                  <option value="">Choose AI provider…</option>
-                  <option value="claude">Claude (Anthropic)</option>
-                  <option value="openai">ChatGPT (OpenAI)</option>
-                  <option value="gemini">Gemini (Google)</option>
-                  <option value="grok">Grok (xAI)</option>
-                </select>
-
-                <div id="ait-key-hint" style="font-size:9px;color:var(--text3);margin-top:1px;display:none;"></div>
-
-                <div style="display:flex;gap:5px;align-items:stretch;margin-top:4px;">
-                  <input id="ait-key" class="tr-inp" type="password" placeholder="Paste API key here…" style="font-size:11px;flex:1;margin:0;">
-                  <button id="ait-eye-btn" title="Show / hide key" style="padding:0 9px;border-radius:6px;border:1px solid var(--border2);background:var(--bg2,#1e2130);color:var(--text2);font-size:13px;cursor:pointer;flex-shrink:0;">👁️</button>
-                  <button id="ait-test-btn" title="Test if key is valid" style="padding:0 10px;border-radius:6px;border:1px solid var(--border2);background:var(--bg2,#1e2130);color:var(--text2);font-size:11px;cursor:pointer;white-space:nowrap;flex-shrink:0;">🔗 Test</button>
-                </div>
-                <div id="ait-test-result" style="display:none;font-size:10px;padding:5px 8px;border-radius:5px;margin-top:3px;line-height:1.5;"></div>
-
-                <div style="display:flex;gap:6px;align-items:center;margin-top:4px;">
-                  <div style="font-size:10px;color:var(--text3);white-space:nowrap;">Generate:</div>
-                  <select id="ait-count" style="flex:1;padding:5px 7px;border-radius:6px;border:1px solid var(--border2);background:var(--bg);color:var(--text);font-size:11px;">
-                    <option value="10">10 examples</option>
-                    <option value="20" selected>20 examples</option>
-                    <option value="40">40 examples</option>
-                    <option value="60">60 examples</option>
-                  </select>
-                </div>
-
-                <div style="font-size:10px;color:var(--text3);margin-top:4px;">Focus areas:</div>
-                <div style="display:grid;grid-template-columns:1fr 1fr;gap:3px 6px;" id="ait-focus-wrap">
-                  <label style="font-size:10px;display:flex;align-items:center;gap:3px;cursor:pointer;"><input type="checkbox" value="incognito" checked> Incognito search</label>
-                  <label style="font-size:10px;display:flex;align-items:center;gap:3px;cursor:pointer;"><input type="checkbox" value="repeat" checked> Repeat loops</label>
-                  <label style="font-size:10px;display:flex;align-items:center;gap:3px;cursor:pointer;"><input type="checkbox" value="files" checked> Files &amp; folders</label>
-                  <label style="font-size:10px;display:flex;align-items:center;gap:3px;cursor:pointer;"><input type="checkbox" value="email" checked> Email tasks</label>
-                  <label style="font-size:10px;display:flex;align-items:center;gap:3px;cursor:pointer;"><input type="checkbox" value="apps" checked> Opening apps</label>
-                  <label style="font-size:10px;display:flex;align-items:center;gap:3px;cursor:pointer;"><input type="checkbox" value="web" checked> Web research</label>
-                  <label style="font-size:10px;display:flex;align-items:center;gap:3px;cursor:pointer;"><input type="checkbox" value="casual" checked> Casual language</label>
-                  <label style="font-size:10px;display:flex;align-items:center;gap:3px;cursor:pointer;"><input type="checkbox" value="pc"> PC control</label>
-                </div>
-
-                <button class="tr-btn" id="ait-start-btn" style="background:#7c3aed;color:#fff;margin-top:6px;font-size:12px;padding:9px;border-radius:7px;border:none;width:100%;cursor:pointer;font-weight:600;transition:opacity .2s;">🤖 Start AI Teaching Session</button>
-
-                <div id="ait-log" style="display:none;background:#0f111a;border:1px solid rgba(124,58,237,.25);border-radius:7px;padding:8px 10px;font-size:10px;font-family:monospace;color:#c4b5fd;max-height:160px;overflow-y:auto;line-height:1.8;white-space:pre-wrap;margin-top:4px;"></div>
-                <div id="ait-result" style="display:none;font-size:11px;color:#10b981;font-weight:700;text-align:center;padding:7px 0;border-radius:7px;background:rgba(16,185,129,.12);margin-top:4px;border:1px solid rgba(16,185,129,.2);"></div>
-              </div>
-
-              <!-- ── AI Enhancement (optional) ── -->
-              <div style="border-top:1px solid rgba(16,185,129,.15);padding-top:8px;display:flex;flex-direction:column;gap:5px;">
-                <div style="font-size:10px;color:var(--text3);">🤖 AI Enhancement — summarises files &amp; pages using an external AI:</div>
-                <select id="tr-ai-prov" style="padding:6px 8px;border-radius:6px;border:1px solid var(--border2);background:var(--bg);color:var(--text);font-size:11px;width:100%;">
-                  <option value="">Off — save raw text</option>
-                  <option value="openai">OpenAI (gpt-4o-mini)</option>
-                  <option value="anthropic">Anthropic (claude-haiku)</option>
-                </select>
-                <input id="tr-ai-key" class="tr-inp" type="password" placeholder="Paste API key here…" style="display:none;">
-                <div id="tr-ai-status" style="font-size:10px;color:var(--text3);display:none;"></div>
-              </div>
-            </div>
-          </div>
-          <!-- ── End Train Agent Panel ─── -->
+          <!-- Train Agent panel removed 2026-08 (Alpha polish). Training lives in the
+               dedicated Train LLM tab; the Agent tab is now focused on doing, not teaching. -->
 
           <div id="agent-plan-wrap" style="display:none;flex-direction:column;gap:6px;">
             <div style="font-size:11px;font-weight:600;color:var(--text2)">Plan</div>
@@ -9766,19 +9650,7 @@ async function callExternalAI(provider, apiKey, prompt){
 }
 
 function initAgentTraining(){
-  var body=document.getElementById('tr-body');
-  var hdr=document.getElementById('tr-hdr');
-  var arrow=document.getElementById('tr-arrow');
-  if(!hdr||!body) return;
-
-  // Collapse/expand toggle
-  hdr.addEventListener('click',function(){
-    var open=body.style.display==='flex';
-    body.style.display=open?'none':'flex';
-    if(arrow) arrow.textContent=open?'▶':'▼';
-  });
-
-  // ── Sidebar resize handle ────────────────────────────────────────
+  // ── Sidebar resize handle (kept — used regardless of training UI) ─
   (function(){
     var handle=document.getElementById('agent-resize-handle');
     var sidebar=document.getElementById('agent-sidebar');
