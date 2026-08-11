@@ -67,3 +67,10 @@ o-ai Fable prompt.md
 *.p12
 *.mobileprovision
 *.keystore
+
+# Setup portable app (built by npm run dist:win — not tracked, regenerated per build)
+Setup/portable/
+Setup/O-AI-Setup-*.exe
+
+# Build output
+/dist/

@@ -57,6 +57,29 @@ async function main() {
   const startedSec = bus.history('ToolStarted').find(e => e.payload.tool === 'sec');
   ok('secrets redacted in events', startedSec && startedSec.payload.input.password === '«redacted»');
 
+  // ── Retry behavior (transient vs. non-transient) ──
+  let flakeAttempts = 0;
+  reg.register({
+    id: 'flake', retries: 3,
+    run: async () => { flakeAttempts++; if (flakeAttempts < 3) { const e = new Error('ETIMEDOUT'); e.code = 'ETIMEDOUT'; throw e; } return 'settled'; },
+  });
+  const rf = await reg.execute('flake', {});
+  ok('transient failures retry until success', rf.ok && rf.result === 'settled' && rf.attempts === 3);
+  let semAttempts = 0;
+  reg.register({
+    id: 'sem', retries: 3,
+    run: async () => { semAttempts++; throw new Error('Invalid API argument: foo'); },
+  });
+  const rs = await reg.execute('sem', {});
+  ok('semantic (non-transient) failures do NOT retry', !rs.ok && rs.attempts === 1 && semAttempts === 1);
+  let neverAttempts = 0;
+  reg.register({
+    id: 'never', retries: 0,
+    run: async () => { neverAttempts++; const e = new Error('ETIMEDOUT'); e.code = 'ETIMEDOUT'; throw e; },
+  });
+  await reg.execute('never', {});
+  ok('retries default 0 — no retries when unset', neverAttempts === 1);
+
   // ── MemoryService ──
   let store = {};
   const mem = new MemoryService({ load: () => store, save: (o) => { store = o; }, convoLimit: 3 });

@@ -45,7 +45,17 @@
       "!**/*.plist",
       "!install-and-run.*",
       "!find-electron.js",
-      "!Start_here.txt"
+      "!Start_here.txt",
+      "!Setup/**",
+      "!logo-exports/**",
+      "!O-Ai DOC PROMPT/**",
+      "!**/*.gguf",
+      "!*.txt",
+      "!kickbacks.vsix",
+      "!agent-cursor-preload.js.bak",
+      "!oai-debug.log",
+      "!chat*.md",
+      "!website/**"
     ],
     "directories": {
       "output": "dist",
@@ -80,6 +90,12 @@
       "target": [
         {
           "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
           "arch": [
             "x64"
           ]

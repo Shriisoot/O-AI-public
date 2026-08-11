@@ -4,22 +4,23 @@ Welcome, tester. This folder is everything you need to install and run O-AI Alph
 
 ## What's in this folder
 
-| File | What it is |
+| Item | What it is |
 |---|---|
-| `O-AI-Setup-{version}.exe` | The installer. Run it — you'll get an "O-AI" shortcut on your desktop and in Start Menu. |
-| `QA-CHECKLIST.md` | The list of things we need you to verify. Walk through it top-to-bottom on a fresh install. |
+| `portable/` | **A fully-built, portable Windows version of O-AI (~2 GB).** No installer needed — just run `portable/O-AI.exe`. Everything writes to `%APPDATA%/O-AI/`, uninstall by deleting the folder. |
+| `O-AI-Setup-{version}.exe` | *(Coming soon)* The one-click NSIS installer. Currently the alpha ships as the portable folder above; the signed installer arrives before public beta. |
+| `QA-CHECKLIST.md` | The list of things we need you to verify. Walk through it top-to-bottom on a fresh run. |
 | `FIRST-RUN.md` | Step-by-step for the very first launch — model download, permissions, first chat. |
 | `KNOWN-ISSUES.md` | Things we already know about. Please don't re-report these. |
 | `HOW-TO-REPORT.md` | How to file a bug so we can actually reproduce it. |
 
 ## Quick start (2 minutes)
 
-1. **Double-click `O-AI-Setup-{version}.exe`.**
+1. **Open the `portable/` folder** and double-click `O-AI.exe`.
    - Windows SmartScreen may say "unrecognized publisher" — that's expected for alpha (no code-signing yet). Click *More info* → *Run anyway*.
-2. **Follow the installer.** Accept the default install location unless your C: is tight on space.
-3. **Launch O-AI** from the Desktop shortcut or Start Menu.
-4. **First-run flow**: pick a model (the app will guide you), grant mic + screen permissions when it asks, done.
-5. Open `FIRST-RUN.md` and `QA-CHECKLIST.md` and start testing.
+2. **First-run flow**: pick a model (the app will guide you), grant mic + screen permissions when it asks, done.
+3. Open `FIRST-RUN.md` and `QA-CHECKLIST.md` and start testing.
+
+*Later builds will ship a proper installer that creates Desktop/Start-Menu shortcuts automatically. For alpha, drop the `portable/` folder anywhere convenient (e.g. `C:\Programs\O-AI\`) and right-click `O-AI.exe` → "Pin to taskbar" for easy access.*
 
 ## System requirements
 

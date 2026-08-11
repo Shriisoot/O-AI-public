@@ -18,6 +18,8 @@ const { CORE_EVENTS, newCorrelationId } = require('./event-bus');
  * @property {(input:any)=>(true|string)} [validate]  return true or an error msg
  * @property {number} [timeoutMs]
  * @property {(input:any, ctx:object)=>Promise<any>} run   the executor
+ * @property {number} [retries]   auto-retry count on transient failures (0 = off, default 0)
+ * @property {(err:Error)=>boolean} [isTransient]  classify an error as retriable (default: network/timeout/EBUSY/ECONNRESET)
  */
 
 class ToolRegistry {
@@ -92,20 +94,40 @@ class ToolRegistry {
 
     const started = Date.now();
     this._emit(CORE_EVENTS.TOOL_STARTED, { tool: id, input: _redact(input) }, correlationId);
-    try {
-      const result = await _withTimeout(tool.run(input, Object.assign({ correlationId }, ctx)), tool.timeoutMs, id);
-      const ms = Date.now() - started;
-      this._record({ id, ok: true, ms, correlationId });
-      this._logAudit(id, 'ok', ctx, { ms, input: _redact(input) });
-      this._emit(CORE_EVENTS.TOOL_FINISHED, { tool: id, ok: true, ms }, correlationId);
-      return { ok: true, result, correlationId, ms };
-    } catch (e) {
-      const ms = Date.now() - started;
-      this._record({ id, ok: false, ms, correlationId, error: e.message });
-      this._logAudit(id, 'error', ctx, { ms, error: e.message });
-      this._emit(CORE_EVENTS.ERROR_RAISED, { tool: id, error: e.message }, correlationId);
-      this._emit(CORE_EVENTS.TOOL_FINISHED, { tool: id, ok: false, ms, error: e.message }, correlationId);
-      return { ok: false, error: e.message, correlationId, ms };
+
+    // Transient-retry loop with exponential backoff. A transient error is one where
+    // retrying the same input is meaningfully likely to succeed (network flakes, EBUSY
+    // file locks, ECONNRESET, timeouts). Non-transient errors (bad input, permission,
+    // 4xx-style semantic failures) fail-fast and do NOT retry — retrying those is what
+    // makes agents look stupid.
+    const retries = Math.max(0, tool.retries | 0);
+    const isTransient = typeof tool.isTransient === 'function' ? tool.isTransient : _defaultTransientCheck;
+    let attempt = 0, lastErr = null;
+    while (true) {
+      try {
+        const result = await _withTimeout(tool.run(input, Object.assign({ correlationId, attempt }, ctx)), tool.timeoutMs, id);
+        const ms = Date.now() - started;
+        this._record({ id, ok: true, ms, correlationId, attempts: attempt + 1 });
+        this._logAudit(id, 'ok', ctx, { ms, attempts: attempt + 1, input: _redact(input) });
+        this._emit(CORE_EVENTS.TOOL_FINISHED, { tool: id, ok: true, ms, attempts: attempt + 1 }, correlationId);
+        return { ok: true, result, correlationId, ms, attempts: attempt + 1 };
+      } catch (e) {
+        lastErr = e;
+        const transient = isTransient(e);
+        if (attempt < retries && transient) {
+          const delay = Math.min(4000, 150 * Math.pow(2, attempt)) + Math.floor(Math.random() * 80);
+          this._emit(CORE_EVENTS.ERROR_RAISED, { tool: id, error: e.message, transient: true, attempt: attempt + 1, willRetryInMs: delay }, correlationId);
+          await new Promise(r => setTimeout(r, delay));
+          attempt++;
+          continue;
+        }
+        const ms = Date.now() - started;
+        this._record({ id, ok: false, ms, correlationId, error: e.message, attempts: attempt + 1 });
+        this._logAudit(id, 'error', ctx, { ms, attempts: attempt + 1, error: e.message });
+        this._emit(CORE_EVENTS.ERROR_RAISED, { tool: id, error: e.message }, correlationId);
+        this._emit(CORE_EVENTS.TOOL_FINISHED, { tool: id, ok: false, ms, error: e.message, attempts: attempt + 1 }, correlationId);
+        return { ok: false, error: e.message, transient, correlationId, ms, attempts: attempt + 1 };
+      }
     }
   }
 
@@ -131,6 +153,17 @@ function _withTimeout(promise, ms, id) {
     new Promise((_, rej) => setTimeout(() => rej(new Error('Tool "' + id + '" timed out after ' + ms + 'ms')), ms)),
   ]);
 }
+// Default transient-error classifier. Conservative: only retries on the exact patterns
+// where "same input, try again" is genuinely likely to succeed. Semantic failures never
+// hit this path — the tool's own validate() catches those first.
+function _defaultTransientCheck(err) {
+  if (!err) return false;
+  const msg = String(err.message || err);
+  const code = err.code || '';
+  return /timed out|timeout|ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|EBUSY|EPIPE|ENETUNREACH|network error|socket hang up|fetch failed|Temporary failure|Rate ?limit|429|502|503|504/i.test(msg)
+      || /^(ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|EBUSY|EPIPE|ENETUNREACH)$/.test(code);
+}
+
 // Never let secrets land in the audit log / events (MEP: never log secrets).
 function _redact(input) {
   if (!input || typeof input !== 'object') return input;
