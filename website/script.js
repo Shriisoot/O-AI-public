@@ -1659,20 +1659,67 @@ function drawSenses(now) {
   halo.addColorStop(0, `rgba(52,211,153,${0.22 + lit * 0.18})`);
   halo.addColorStop(1, 'rgba(52,211,153,0)');
   g.fillStyle = halo; g.beginPath(); g.arc(cx, cy, R * 3.2, 0, Math.PI * 2); g.fill();
-  // wobbling body
-  g.beginPath();
-  for (let a = 0; a <= Math.PI * 2 + 0.1; a += 0.28) {
-    const wob = 1 + 0.06 * Math.sin(a * 3 + t * 2) + 0.04 * Math.cos(a * 5 - t * 1.6);
-    const rr = R * wob; const x = cx + Math.cos(a) * rr, y = cy + Math.sin(a) * rr;
-    a === 0 ? g.moveTo(x, y) : g.lineTo(x, y);
+  // wobbling body path (reused for glow, clip, rim)
+  const corePath = new Path2D();
+  for (let a = 0; a <= Math.PI * 2 + 0.1; a += 0.26) {
+    const wob = 1 + 0.05 * Math.sin(a * 3 + t * 1.6) + 0.032 * Math.cos(a * 5 - t * 1.3);
+    const rr = R * wob, x = cx + Math.cos(a) * rr, y = cy + Math.sin(a) * rr;
+    a === 0 ? corePath.moveTo(x, y) : corePath.lineTo(x, y);
   }
-  g.closePath();
-  const body = g.createRadialGradient(cx - R * 0.3, cy - R * 0.3, R * 0.1, cx, cy, R * 1.15);
-  body.addColorStop(0, '#eafff5'); body.addColorStop(0.45, '#5ce6a5'); body.addColorStop(1, '#0b6b47');
-  g.fillStyle = body; g.shadowBlur = 26; g.shadowColor = 'rgba(52,211,153,.7)'; g.fill(); g.shadowBlur = 0;
-  // hot specular
-  g.beginPath(); g.arc(cx - R * 0.34, cy - R * 0.36, R * 0.26, 0, Math.PI * 2);
-  g.fillStyle = 'rgba(255,255,255,.55)'; g.fill();
+  corePath.closePath();
+
+  // outer bloom of the body itself
+  g.save(); g.shadowBlur = 30; g.shadowColor = 'rgba(52,211,153,.65)';
+  g.fillStyle = '#0c6b48'; g.fill(corePath); g.restore();
+
+  // ── inner shading, clipped to the gem ──
+  g.save();
+  g.clip(corePath);
+  const box = [cx - R * 2, cy - R * 2, R * 4, R * 4];
+  // base: light from upper-left, deep at lower-right → volume
+  const body = g.createRadialGradient(cx - R * 0.42, cy - R * 0.46, R * 0.05, cx + R * 0.18, cy + R * 0.24, R * 1.55);
+  body.addColorStop(0, '#f3fff9'); body.addColorStop(0.30, '#83f0c0');
+  body.addColorStop(0.62, '#22b981'); body.addColorStop(1, '#053a27');
+  g.fillStyle = body; g.fillRect(...box);
+  // drifting molten depth (a brighter mass moving inside)
+  const dx = Math.cos(t * 0.7) * R * 0.2, dy = Math.sin(t * 0.9) * R * 0.16;
+  const depth = g.createRadialGradient(cx + dx, cy + dy, 0, cx + dx, cy + dy, R * 0.95);
+  depth.addColorStop(0, 'rgba(190,255,225,.5)'); depth.addColorStop(0.5, 'rgba(52,211,153,.12)');
+  depth.addColorStop(1, 'rgba(5,58,39,0)');
+  g.fillStyle = depth; g.fillRect(...box);
+  // faceted refraction — rotating light wedges (screen blend)
+  g.globalCompositeOperation = 'screen';
+  for (let f = 0; f < 4; f++) {
+    const a0 = t * 0.5 + f * Math.PI / 2, ca = Math.cos(a0), sa = Math.sin(a0);
+    const streak = g.createLinearGradient(cx - ca * R, cy - sa * R, cx + ca * R, cy + sa * R);
+    streak.addColorStop(0, 'rgba(120,240,190,0)');
+    streak.addColorStop(0.5, `rgba(205,255,232,${0.09 + 0.05 * Math.sin(t * 2 + f)})`);
+    streak.addColorStop(1, 'rgba(120,240,190,0)');
+    g.strokeStyle = streak; g.lineWidth = R * 0.17;
+    g.beginPath(); g.moveTo(cx - ca * R, cy - sa * R); g.lineTo(cx + ca * R, cy + sa * R); g.stroke();
+  }
+  // iridescent sheen sweeping across
+  const sx = cx - R + (((t * 0.22) % 1.5) - 0.25) * 2 * R;
+  const sheen = g.createLinearGradient(sx - R * 0.3, cy, sx + R * 0.3, cy);
+  sheen.addColorStop(0, 'rgba(150,220,255,0)'); sheen.addColorStop(0.5, 'rgba(200,255,240,.16)');
+  sheen.addColorStop(1, 'rgba(150,220,255,0)');
+  g.fillStyle = sheen; g.fillRect(...box);
+  g.globalCompositeOperation = 'source-over';
+  g.restore();
+
+  // rim light hugging the lower-right edge (environment fill)
+  const rim = g.createLinearGradient(cx - R, cy - R, cx + R, cy + R);
+  rim.addColorStop(0, 'rgba(230,255,245,0)'); rim.addColorStop(0.62, 'rgba(120,240,190,.08)');
+  rim.addColorStop(1, 'rgba(190,255,225,.7)');
+  g.lineWidth = R * 0.09; g.strokeStyle = rim; g.stroke(corePath);
+
+  // speculars: soft broad + sharp twinkling hot-spot
+  const sp = g.createRadialGradient(cx - R * 0.36, cy - R * 0.4, 0, cx - R * 0.36, cy - R * 0.4, R * 0.44);
+  sp.addColorStop(0, 'rgba(255,255,255,.6)'); sp.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = sp; g.beginPath(); g.arc(cx - R * 0.36, cy - R * 0.4, R * 0.44, 0, Math.PI * 2); g.fill();
+  const tw = 0.65 + 0.35 * Math.sin(t * 4);
+  g.fillStyle = `rgba(255,255,255,${tw.toFixed(2)})`;
+  g.beginPath(); g.arc(cx - R * 0.4, cy - R * 0.44, R * 0.12, 0, Math.PI * 2); g.fill();
 }
 
 if (senseArena) {
