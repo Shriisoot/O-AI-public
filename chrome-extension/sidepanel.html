@@ -13,14 +13,15 @@
       <svg width="26" height="26" viewBox="0 0 34 34" aria-hidden="true">
         <defs>
           <radialGradient id="lg" cx="38%" cy="35%" r="65%">
-            <stop offset="0%" stop-color="#c4b5fd"/>
-            <stop offset="100%" stop-color="#4f1d96"/>
+            <stop offset="0%" stop-color="#eafff5"/>
+            <stop offset="46%" stop-color="#34d399"/>
+            <stop offset="100%" stop-color="#0b6b47"/>
           </radialGradient>
         </defs>
-        <circle cx="17" cy="17" r="16" fill="#1e0a3c"/>
+        <circle cx="17" cy="17" r="16" fill="#000"/>
         <circle cx="17" cy="17" r="13" fill="url(#lg)"/>
-        <circle cx="17" cy="17" r="8.5" fill="#1e0a3c" opacity=".7"/>
-        <circle cx="17" cy="17" r="2.4" fill="#ede9ff"/>
+        <circle cx="17" cy="17" r="8.5" fill="#000" opacity=".55"/>
+        <circle cx="17" cy="17" r="2.4" fill="#eafff5"/>
       </svg>
       <div class="brand-txt">
         <div class="brand-name">O-AI</div>
@@ -126,11 +127,6 @@
       <div class="set-divider">🐙 GitHub (connect your account)</div>
       <input id="set-github" class="set-input" type="password" placeholder="Personal Access Token (ghp_… or github_pat_…)" />
       <div class="set-help">github.com → Settings → Developer settings → Tokens. Give it <b>repo</b> scope. Then: "list my repos", "create a private repo called test", "create file …". O-AI will <b>never delete a whole repo</b> for you — that's permanent, so you do that on GitHub.</div>
-
-      <div class="set-divider">🗣️ Ultra-real voice (optional — ElevenLabs)</div>
-      <input id="set-eleven" class="set-input" type="password" placeholder="ElevenLabs API key (optional)" />
-      <input id="set-eleven-voice" class="set-input" placeholder="Voice ID (e.g. 21m00Tcm4TlvDq8ikWAM)" style="margin-top:6px;" />
-      <div class="set-help">Leave blank to use the best built-in system voice. With an ElevenLabs key + voice ID, O-AI speaks in a real human voice.</div>
 
       <button id="settings-save" class="save-btn">Save</button>
     </div>

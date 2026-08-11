@@ -28,14 +28,12 @@ const state = {
   lastUrl: '',         // most recently mentioned URL (for "visit it")
   convo: [],           // running chat history for context + reference resolution
   githubToken: '',     // GitHub PAT (stored locally)
-  githubUser: '',      // resolved GitHub login
-  elevenKey: '',       // optional ElevenLabs key for ultra-real voice
-  elevenVoiceId: ''
+  githubUser: ''       // resolved GitHub login
 };
 
 // ───────────────────────── Settings persistence ─────────────────────────
 async function loadSettings() {
-  const s = await chrome.storage.local.get(['bridgeUrl', 'provider', 'apiKey', 'allowHistory', 'allowProfile', 'allowLearn', 'fastMode', 'autopilot', 'voiceOut', 'userProfile', 'memFacts', 'memConvo', 'memLastUrl', 'githubToken', 'elevenKey', 'elevenVoiceId']);
+  const s = await chrome.storage.local.get(['bridgeUrl', 'provider', 'apiKey', 'allowHistory', 'allowProfile', 'allowLearn', 'fastMode', 'autopilot', 'voiceOut', 'userProfile', 'memFacts', 'memConvo', 'memLastUrl', 'githubToken']);
   if (s.bridgeUrl) state.bridgeUrl = s.bridgeUrl;
   state.provider = s.provider || '';
   state.apiKey = s.apiKey || '';
@@ -50,11 +48,7 @@ async function loadSettings() {
   state.convo = s.memConvo || [];
   state.lastUrl = s.memLastUrl || '';
   state.githubToken = s.githubToken || '';
-  state.elevenKey = s.elevenKey || '';
-  state.elevenVoiceId = s.elevenVoiceId || '';
   if ($('set-github')) $('set-github').value = state.githubToken;
-  if ($('set-eleven')) $('set-eleven').value = state.elevenKey;
-  if ($('set-eleven-voice')) $('set-eleven-voice').value = state.elevenVoiceId;
   $('set-bridge').value = state.bridgeUrl;
   $('set-provider').value = state.provider;
   $('set-key').value = state.apiKey;
@@ -77,13 +71,11 @@ async function saveSettings() {
   state.voiceOut = $('set-voice').checked;
   state.githubToken = ($('set-github') ? $('set-github').value : '').replace(/[^\x21-\x7E]/g, '').trim();
   state.githubUser = '';
-  state.elevenKey = ($('set-eleven') ? $('set-eleven').value : '').replace(/[^\x21-\x7E]/g, '').trim();
-  state.elevenVoiceId = ($('set-eleven-voice') ? $('set-eleven-voice').value : '').trim();
   await chrome.storage.local.set({
     bridgeUrl: state.bridgeUrl, provider: state.provider, apiKey: state.apiKey,
     allowHistory: state.allowHistory, allowProfile: state.allowProfile,
     allowLearn: state.allowLearn, fastMode: state.fastMode, autopilot: state.autopilot,
-    voiceOut: state.voiceOut, githubToken: state.githubToken, elevenKey: state.elevenKey, elevenVoiceId: state.elevenVoiceId
+    voiceOut: state.voiceOut, githubToken: state.githubToken
   });
   $('settings-overlay').classList.add('hidden');
   connectBridge();
@@ -238,33 +230,15 @@ async function speak(text) {
   if (!state.voiceOut || !text) return;
   const clean = String(text).replace(/[*_#>`•]/g, '').replace(/https?:\/\/\S+/g, 'link').slice(0, 600);
   // Neural voice parity: speak with the SAME Kokoro voice the desktop app uses,
-  // served offline by the local bridge. Falls through to ElevenLabs / system voice
-  // only if the bridge is unreachable or Kokoro isn't installed.
+  // served offline by the local bridge. Falls through to the system voice only
+  // if the bridge is unreachable or Kokoro isn't installed.
   try {
     const r = await fetch(state.bridgeUrl + '/tts', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text: clean, voice: state.kokoroVoice || 'af_heart' })
     });
     if (r.ok) { const j = await r.json(); if (j && j.ok && j.wav) { const a = new Audio('data:audio/wav;base64,' + j.wav); a.play().catch(() => {}); return; } }
-  } catch (e) { /* bridge offline → fall back below */ }
-  // Ultra-real human voice via ElevenLabs, if the user provided a key
-  if (state.elevenKey) {
-    const voiceId = state.elevenVoiceId || '21m00Tcm4TlvDq8ikWAM'; // default: Rachel
-    try {
-      const r = await fetch('https://api.elevenlabs.io/v1/text-to-speech/' + voiceId, {
-        method: 'POST',
-        headers: { 'xi-api-key': state.elevenKey, 'Content-Type': 'application/json', 'Accept': 'audio/mpeg' },
-        body: JSON.stringify({ text: clean, model_id: 'eleven_multilingual_v2', voice_settings: { stability: 0.45, similarity_boost: 0.8 } })
-      });
-      if (r.ok) { const blob = await r.blob(); const audio = new Audio(URL.createObjectURL(blob)); audio.play().catch(() => {}); return; }
-      // Surface the reason ONCE so the user can fix it, then fall back to system voice
-      if (!state._elevenWarned) {
-        state._elevenWarned = true;
-        let why = 'HTTP ' + r.status; try { const j = await r.json(); why = (j.detail && (j.detail.message || j.detail.status)) || JSON.stringify(j).slice(0, 140); } catch (e) {}
-        addMsg('ai', '🔇 ElevenLabs voice failed (' + why + ') — using the built-in voice for now. Check your key/voice ID in Settings (a 401 = bad key, 404 = wrong voice ID).');
-      }
-    } catch (e) { if (!state._elevenWarned) { state._elevenWarned = true; addMsg('ai', '🔇 Couldn’t reach ElevenLabs (' + e.message + ') — using the built-in voice.'); } }
-  }
+  } catch (e) { /* bridge offline → fall back to system voice */ }
   if (!window.speechSynthesis) return;
   try {
     const u = new SpeechSynthesisUtterance(clean);
