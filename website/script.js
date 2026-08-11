@@ -1620,3 +1620,23 @@ function updateForge() {
 addEventListener('resize', measureCaps);
 addEventListener('load', measureCaps);
 requestAnimationFrame(measureCaps);
+
+/* Stat-band count-up (D4) — animates numeric stats on reveal; robust if the observer never fires. */
+(function () {
+  const nums = [...document.querySelectorAll('.stat-num[data-to]')];
+  if (!nums.length) return;
+  const run = (el) => {
+    const to = +el.dataset.to, suf = el.dataset.suffix || '', t0 = performance.now();
+    const step = (now) => {
+      const p = Math.min(1, (now - t0) / 1100), e = 1 - Math.pow(1 - p, 3);
+      el.textContent = Math.round(to * e) + suf;
+      if (p < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  };
+  if (!('IntersectionObserver' in window)) { nums.forEach(run); return; }
+  const io = new IntersectionObserver((es) => {
+    es.forEach(e => { if (e.isIntersecting) { run(e.target); io.unobserve(e.target); } });
+  }, { threshold: 0.5 });
+  nums.forEach(n => io.observe(n));
+})();

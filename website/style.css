@@ -729,3 +729,11 @@ body.page{background:#000;}
 .cast-caption{font-family:var(--font-body);font-size:clamp(15px,1.6vw,18px);color:var(--parchment);
   margin-top:34px;min-height:26px;font-weight:500;}
 @media(max-width:820px){ .forge-pin{height:auto;} .forge-pin .pin-viewport{position:relative;height:auto;padding:80px 24px;} }
+
+/* ═══ Stat band (D4) — count-up proof numbers ═══ */
+.stat-band{background:#000;padding:clamp(64px,10vh,120px) 0;border-top:1px solid rgba(255,255,255,.06);border-bottom:1px solid rgba(255,255,255,.06);}
+.stat-inner{max-width:1040px;margin:0 auto;padding:0 32px;display:grid;grid-template-columns:repeat(4,1fr);gap:24px;}
+.stat{text-align:center;}
+.stat-num{font-family:var(--font-display);font-weight:600;font-size:clamp(38px,5.5vw,66px);letter-spacing:-.03em;color:var(--parchment);line-height:1;}
+.stat-lbl{color:var(--text2);font-size:14px;margin-top:13px;}
+@media(max-width:700px){.stat-inner{grid-template-columns:repeat(2,1fr);gap:40px 24px;}}
