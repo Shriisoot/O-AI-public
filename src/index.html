@@ -1321,6 +1321,11 @@ html,body,.auth-inp,.auth-tab,.auth-submit,.ob-inp,.ob-btn,.finput,.tbtn,button,
           <div class="srow"><div class="sinfo"><div class="sname">Status</div><div class="sdesc" id="shadow-status-line">Draft model: not loaded.</div></div></div>
         </div>
         <div class="sgroup">
+          <div class="sgroup-title">🤖 Agent</div>
+          <div class="srow"><div class="sinfo"><div class="sname">Auto Agent Mode</div><div class="sdesc">Detect action prompts in chat ("open X", "send Y", "click Z", "do it for me") and hand them off to the agent automatically. Info questions ("what is…", "explain…") still answer in chat.</div></div><div class="tog on" id="tog-auto-agent"></div></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Speak agent progress aloud</div><div class="sdesc">The agent narrates each step + the final summary using the same Kokoro voice used for chat replies.</div></div><div class="tog" id="tog-agent-voice"></div></div>
+        </div>
+        <div class="sgroup">
           <div class="sgroup-title">Manual Control</div>
           <div class="srow"><div class="sinfo"><div class="sname">CPU Threads</div></div><div class="slider-wrap"><input type="range" id="sl-cpu" min="1" max="32" value="8"/><div class="sval" id="sv-cpu">8</div></div></div>
           <div class="srow"><div class="sinfo"><div class="sname">RAM Limit (GB)</div></div><div class="slider-wrap"><input type="range" id="sl-ram" min="2" max="64" value="16"/><div class="sval" id="sv-ram">16</div></div></div>
@@ -2388,10 +2393,10 @@ function launchUI(){
           // Start mic if not already running
           if(!AudioPipe.ctx) await startAudioPipeline();
           AudioPipe.mode='voice';
-          _slTog.style.background='rgba(99,102,241,.8)';
+          _slTog.style.background='rgba(52,211,153,.85)';
           _slTog.children[0].style.left='18px';
           if(_slStatus)_slStatus.textContent='Listening…';
-          notify('Silent Learn Mode ON — I\'m listening and learning, but won\'t respond.','rgba(99,102,241,.9)');
+          notify('Silent Learn Mode ON — I\'m listening and learning, but won\'t respond.','rgba(52,211,153,.9)');
         } else {
           window._silentLearnOn=false;
           AudioPipe.mode=wakeOn?'wake':'idle';
@@ -2833,6 +2838,45 @@ async function sendMsg(){
   // ── Tool-use fast-path: actually RUN a tool the user names (not just explain) ──
   if(!cmdRes||!cmdRes.handled){
     try{ const toolHit=await thChatToolIntent(txt); if(toolHit){ await thChatRunTool(toolHit,txt,p); if(OAI)try{OAI.setTrayStatus('idle');}catch{} sending=false; return; } }catch(_){}
+  }
+
+  // ── AUTO AGENT MODE — hand off to the agent when the prompt is clearly agentic ──
+  // Two-part detector: (1) high-confidence verb+object patterns ("open notepad", "send an
+  // email to X", "click the login button", "search Y and summarise", "book a flight"…);
+  // (2) hard NEGATIVES ("explain", "what is", "why", "how does X work" → answer in chat).
+  // Wire is gated by DATA.autoAgent !== false so the user can turn it off from Settings.
+  if(!cmdRes||!cmdRes.handled){
+    try{
+      if(DATA.autoAgent!==false && typeof setAgentMode==='function' && typeof runAgentTask==='function'){
+        const s = txt.toLowerCase();
+        // NEGATIVES win: purely-informational questions never route to the agent.
+        const isChat = /^(what|why|who|when|which|explain|summari[sz]e|tell me|define|describe|help me understand|difference|compare|meaning of|is it true)\b/.test(s)
+          || /\bhow (does|do|is|are)\b/.test(s)
+          || (/\?$/.test(s.trim()) && !/\b(can you|could you|please|for me)\b/.test(s));
+        // POSITIVES: verb-first imperative / action verbs / target-app names.
+        const isAction = /^(open|launch|start|run|execute|close|kill|quit|restart)\b/.test(s)
+          || /^(click|type|press|scroll|drag|copy|paste|highlight|select)\b/.test(s)
+          || /^(send|reply|forward|draft|compose|email|dm|message|text|call|whatsapp|slack)\b/.test(s)
+          || /^(search|google|find|look up|browse|visit|go to|navigate)\b.*\b(and|then|,)\b/.test(s)
+          || /^(book|order|buy|purchase|schedule|set up|create|make|generate)\b.*\b(for me|for us|on my|in my)\b/.test(s)
+          || /^(fill|submit|save|download|upload|install|update|delete|move|rename|copy)\b/.test(s)
+          || /^(do it|take over|handle (this|it)|take care of|finish (this|it)|complete (this|the))\b/.test(s)
+          || /\b(agent mode|agentic|autopilot|take over (my|the) (pc|computer|screen|browser))\b/.test(s)
+          || /^(please )?(help me )?(open|send|find|book|create|write) .+\b(on my|to my|for my|in my)\b/.test(s);
+        if(isAction && !isChat && !agentActive){
+          try{ setAgentMode(true); }catch(_){}
+          addMsg('ai','<em style="color:var(--accent);">↪ Auto-agent: this looks like a task, switching to Agent Mode.</em>');
+          // Route the same prompt to the agent input + kick it off.
+          try{
+            var aIn=document.getElementById('agent-input');
+            if(aIn){ aIn.value=txt; }
+          }catch(_){}
+          setTimeout(function(){ try{ runAgentTask(); }catch(_){} }, 200);
+          sending=false; if(OAI)try{OAI.setTrayStatus('idle');}catch{};
+          return;
+        }
+      }
+    }catch(_){}
   }
 
   // ── Auto realtime web search (fixes outdated knowledge) ──────────
@@ -4289,7 +4333,7 @@ function initSettings(){
     var tog=$('tog-fb-link');if(tog)tog.addEventListener('click',async function(){var want=!tog.classList.contains('on');try{var r=await OAI.fbLinkSet(want);tog.classList.toggle('on',!!(r&&r.phoneLink));notify(want?'Phone link ON — your phone can now reach this PC (internet access must stay on).':'Phone link off.',want?'var(--green)':'var(--gold)');}catch(e){notify('Could not change phone link: '+e.message,'var(--red-c)');}});
     refreshFb();
   })();
-  const tmap={'tog-gpu':'gpuEnabled','tog-bg':'backgroundMode','tog-speak':'autoSpeak','tog-enc':'encryptData','tog-upd':'autoUpdate','tog-learn':'learnFromUsage'};
+  const tmap={'tog-gpu':'gpuEnabled','tog-bg':'backgroundMode','tog-speak':'autoSpeak','tog-enc':'encryptData','tog-upd':'autoUpdate','tog-learn':'learnFromUsage','tog-auto-agent':'autoAgent','tog-agent-voice':'agentVoice'};
   Object.entries(tmap).forEach(([id,key])=>{const el=$(id);if(!el)return;if(DATA[key]!==false)el.classList.add('on');else el.classList.remove('on');el.addEventListener('click',async()=>{el.classList.toggle('on');DATA[key]=el.classList.contains('on');if(OAI)try{await OAI.writeStore(DATA);}catch{};});});
   // ─── Shadow Run (draft-model speculative cascade) ──────────────────────
   (function(){
@@ -5195,11 +5239,22 @@ function summariseAgentOutcome(results, task, elapsed){
 function agentLog(msg,type){
   var box=document.getElementById('agent-log'); if(!box)return;
   var d=document.createElement('div');
-  var col={ok:'#10b981',err:'#f87171',warn:'#f59e0b',step:'var(--bright)'}[type]||'var(--text2)';
+  var col={ok:'#34d399',err:'#f87171',warn:'#fbbf24',step:'var(--bright)'}[type]||'var(--text2)';
   var icon={ok:'✓',err:'✗',warn:'⚠',step:'→'}[type]||'·';
   d.style.cssText='color:'+col+';padding:1px 0;';
   d.textContent='['+new Date().toLocaleTimeString()+'] '+icon+' '+msg;
   box.appendChild(d); box.scrollTop=box.scrollHeight;
+  // Voice announcements — gated on Settings → Agent → Speak agent progress aloud.
+  // Rate-limited (min 900 ms apart) so a burst of steps doesn't queue seconds of speech;
+  // errors/completions always speak because the user needs to know.
+  if(DATA.agentVoice && typeof speak==='function'){
+    var _forceType = type==='ok' || type==='err';
+    var _now = Date.now();
+    if(_forceType || !window._lastAgentSpokeAt || _now - window._lastAgentSpokeAt > 900){
+      window._lastAgentSpokeAt = _now;
+      try{ speak(msg.length > 180 ? msg.slice(0,180) : msg); }catch(_){}
+    }
+  }
   // Drive pet mood
   if(window.setPetMood){
     if(type==='ok')    { setPetMood('happy',3000); if(window.petSay&&Math.random()<.35){var _om=['Done! ✨','Got it!','Easy! 😄'];petSay(_om[Math.floor(Math.random()*_om.length)],2200);} }
@@ -5258,22 +5313,30 @@ async function askToClarify(question,placeholder){
 // Claude-style whole-app agentic indicator: a glowing orange border around the ENTIRE window
 // (every view, not just the Agent tab) whenever O-AI is acting on the machine. Created lazily
 // and animated with a soft pulse so it's unmistakable that the agent is "live".
+// Agent-active border: the in-app border is now a subtle emerald cue only.
+// The BIG signal — a glowing frame around the ENTIRE SCREEN (Claude-style) —
+// is a separate transparent Electron window driven via OAI.agentBorderShow/Hide,
+// so the "in control" indicator is unmistakable and follows the user even if
+// they alt-tab to another app.
 function setAgentBorder(on){
   if(!document.getElementById('agent-border-kf')){
     var st=document.createElement('style'); st.id='agent-border-kf';
-    st.textContent='@keyframes agentBorderPulse{0%,100%{box-shadow:inset 0 0 16px rgba(245,158,11,.40),inset 0 0 2px rgba(245,158,11,.85)}50%{box-shadow:inset 0 0 30px rgba(245,158,11,.75),inset 0 0 4px rgba(245,158,11,1)}}';
+    st.textContent='@keyframes agentBorderPulse{0%,100%{box-shadow:inset 0 0 12px rgba(52,211,153,.35),inset 0 0 2px rgba(52,211,153,.75)}50%{box-shadow:inset 0 0 24px rgba(52,211,153,.65),inset 0 0 3px rgba(52,211,153,1)}}';
     document.head.appendChild(st);
   }
   var el=document.getElementById('agent-border-overlay');
   if(!el){
     el=document.createElement('div'); el.id='agent-border-overlay';
-    el.style.cssText='position:fixed;inset:0;pointer-events:none;z-index:2147483000;border:2.5px solid #f59e0b;border-radius:7px;opacity:0;transition:opacity .3s;';
+    el.style.cssText='position:fixed;inset:0;pointer-events:none;z-index:2147483000;border:2px solid #34d399;border-radius:7px;opacity:0;transition:opacity .3s;';
     var tag=document.createElement('div'); tag.id='agent-border-tag'; tag.textContent='● AGENT ACTIVE';
-    tag.style.cssText='position:absolute;top:9px;right:15px;font:600 10px/1 ui-monospace,SFMono-Regular,monospace;letter-spacing:.09em;color:#f59e0b;background:rgba(10,10,12,.62);padding:5px 9px;border-radius:20px;box-shadow:0 0 10px rgba(245,158,11,.4);';
+    tag.style.cssText='position:absolute;top:9px;right:15px;font:600 10px/1 -apple-system,ui-monospace,SFMono-Regular,monospace;letter-spacing:.09em;color:#34d399;background:rgba(0,0,0,.72);padding:5px 9px;border-radius:20px;box-shadow:0 0 10px rgba(52,211,153,.4);';
     el.appendChild(tag); document.body.appendChild(el);
   }
   el.style.opacity=on?'1':'0';
   el.style.animation=on?'agentBorderPulse 2.4s ease-in-out infinite':'none';
+  // Full-PC overlay — the Claude-style signal. Fails safe if the main-process
+  // handler is missing (older build) so the app never breaks on the toggle.
+  try { if(OAI && OAI.agentBorderShow){ (on?OAI.agentBorderShow():OAI.agentBorderHide()).catch(function(){}); } }catch(_){}
 }
 function setAgentMode(on){
   agentActive=on;
@@ -5285,12 +5348,12 @@ function setAgentMode(on){
       nd=document.getElementById('agent-dot');
   if(on){
     agentStopReq=false;
-    if(ban){ban.style.background='rgba(245,158,11,.1)';ban.style.borderBottomColor='#f59e0b';}
-    if(dot){dot.style.background='#f59e0b';dot.style.boxShadow='0 0 8px #f59e0b';}
-    if(lbl){lbl.textContent='AGENT MODE — Active';lbl.style.color='#f59e0b';}
+    if(ban){ban.style.background='rgba(52,211,153,.1)';ban.style.borderBottomColor='#34d399';}
+    if(dot){dot.style.background='#34d399';dot.style.boxShadow='0 0 8px #34d399';}
+    if(lbl){lbl.textContent='AGENT MODE — Active';lbl.style.color='#34d399';}
     if(tb)tb.textContent='Deactivate';
     [sb,pb,stb,cb].forEach(function(b){if(b){b.disabled=false;b.style.cursor='pointer';b.style.opacity='1';}});
-    if(nd){nd.style.background='#f59e0b';nd.style.boxShadow='0 0 6px #f59e0b';}
+    if(nd){nd.style.background='#34d399';nd.style.boxShadow='0 0 6px #34d399';}
     agentLog('Agent activated','ok');
   } else {
     agentStopReq=true;

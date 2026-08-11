@@ -1159,7 +1159,7 @@ function getCpu() {
 }
 
 // ── Tray / Window ─────────────────────────────────────────────────
-let tray = null, mainWindow = null, petWindow = null, isQuitting = false;
+let tray = null, mainWindow = null, petWindow = null, agentBorderWin = null, isQuitting = false;
 let agentCursorWindow = null; // M24: the agent's own visible cursor overlay (opt-in)
 // ── Static HTTP server so Speech API works from localhost ────────
 let _httpServer = null;
@@ -1314,6 +1314,63 @@ ipcMain.on('pet-save-type', (_, { petType }) => {
   const store = readStore(); store.petType = petType; writeStore(store);
 });
 // Forward mood/say/listening events from main window → pet window
+// ══════════════════════════════════════════════════════════════════════════
+// AGENT BORDER OVERLAY — a transparent, always-on-top, click-through window
+// that draws a glowing emerald border AROUND THE ENTIRE SCREEN while agent
+// mode is active. Signals "I'm in control of your PC" the way Claude's
+// full-screen border does — much clearer than a border on just the app.
+// One overlay per display; created lazily on first show.
+// ══════════════════════════════════════════════════════════════════════════
+function ensureAgentBorder() {
+  if (agentBorderWin && !agentBorderWin.isDestroyed()) return agentBorderWin;
+  try {
+    const disp = screen.getPrimaryDisplay();
+    const { x, y, width, height } = disp.bounds;                // FULL bounds, not workArea (border wraps taskbar too)
+    agentBorderWin = new BrowserWindow({
+      x, y, width, height,
+      transparent: true, frame: false, resizable: false,
+      alwaysOnTop: true, skipTaskbar: true, focusable: false,
+      hasShadow: false, movable: false, minimizable: false, maximizable: false, closable: false,
+      show: false,
+      webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false },
+    });
+    agentBorderWin.setIgnoreMouseEvents(true, { forward: false });     // click-through
+    agentBorderWin.setAlwaysOnTop(true, 'screen-saver');               // above every normal window
+    try { agentBorderWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true }); } catch (_) {}
+    const html = 'data:text/html,' + encodeURIComponent(`<!doctype html><html><head><style>
+      html,body{margin:0;padding:0;background:transparent;overflow:hidden;height:100%;pointer-events:none;}
+      .frame{position:fixed;inset:0;pointer-events:none;
+        box-shadow:inset 0 0 0 3px #34d399, inset 0 0 24px 3px rgba(52,211,153,.55), inset 0 0 60px 8px rgba(52,211,153,.28);
+        animation:pulse 2.6s ease-in-out infinite;}
+      .badge{position:fixed;top:14px;left:50%;transform:translateX(-50%);
+        background:rgba(0,0,0,.72);color:#34d399;font:600 12px/1 -apple-system,'SF Pro Display',system-ui,'Segoe UI',sans-serif;
+        letter-spacing:.14em;text-transform:uppercase;padding:8px 14px;border-radius:999px;
+        border:1px solid rgba(52,211,153,.5);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);}
+      .badge .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#34d399;box-shadow:0 0 8px #34d399;margin-right:8px;vertical-align:1px;animation:blink 1.2s infinite;}
+      @keyframes pulse{0%,100%{opacity:.85}50%{opacity:1}}
+      @keyframes blink{0%,100%{opacity:.35}50%{opacity:1}}
+    </style></head><body><div class="frame"></div><div class="badge"><span class="dot"></span>O-AI Agent Active</div></body></html>`);
+    agentBorderWin.loadURL(html);
+    agentBorderWin.on('closed', () => { agentBorderWin = null; });
+  } catch (e) { log('[agent-border] create failed: ' + e.message); return null; }
+  return agentBorderWin;
+}
+function showAgentBorder() {
+  const w = ensureAgentBorder(); if (!w) return;
+  try {
+    const disp = screen.getPrimaryDisplay();
+    const { x, y, width, height } = disp.bounds;
+    w.setBounds({ x, y, width, height });        // re-fit in case display changed
+    w.showInactive();                            // show without stealing focus
+  } catch (_) {}
+}
+function hideAgentBorder() {
+  if (!agentBorderWin || agentBorderWin.isDestroyed()) return;
+  try { agentBorderWin.hide(); } catch (_) {}
+}
+ipcMain.handle('agent-border-show', () => { showAgentBorder(); return { ok: true }; });
+ipcMain.handle('agent-border-hide', () => { hideAgentBorder(); return { ok: true }; });
+
 ipcMain.on('pet-mood',      (_, d) => { if (petWindow && !petWindow.isDestroyed()) petWindow.webContents.send('pet-mood', d); });
 ipcMain.on('pet-say',       (_, d) => { if (petWindow && !petWindow.isDestroyed()) petWindow.webContents.send('pet-say', d); });
 ipcMain.on('pet-listening', (_, d) => { if (petWindow && !petWindow.isDestroyed()) petWindow.webContents.send('pet-listening', d); });

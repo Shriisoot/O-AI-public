@@ -97,6 +97,9 @@ contextBridge.exposeInMainWorld('oai', {
   shadowLoadDraft:   o=>ipcRenderer.invoke('shadow-load-draft', o),
   shadowUnloadDraft: ()=>ipcRenderer.invoke('shadow-unload-draft'),
   shadowStatus:      ()=>ipcRenderer.invoke('shadow-status'),
+  // Full-PC agent border overlay (Claude-style "I'm in control")
+  agentBorderShow:   ()=>ipcRenderer.invoke('agent-border-show'),
+  agentBorderHide:   ()=>ipcRenderer.invoke('agent-border-hide'),
   deleteModel:    o=>ipcRenderer.invoke('delete-model',o),
   browseGguf:     ()=>ipcRenderer.invoke('browse-gguf'),
   removeExternalModel: o=>ipcRenderer.invoke('remove-external-model',o),
