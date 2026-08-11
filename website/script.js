@@ -1480,8 +1480,7 @@ function updateAccess() {
 
 function updateChapters() {
   if (!post.classList.contains('on')) return;
-  updateSplit();
-  updateForge();
+  updateSenses();
   updateReveal();
   updateHCaps();
   updateHonest();
@@ -1549,77 +1548,259 @@ requestAnimationFrame(updateChapters);
 })();
 
 /* ══════════════════════════════════════════════════════════════════
-   Explainer scroll personalities — driven by pinProgress via updateChapters()
-   THE SPLIT: the six senses fly out of the core centre as you scroll.
-   THE FORGE: scroll advances the molten fill + ignites each build stage.
+   W1 — "THE LIVING CORE" (#what): a canvas-drawn molten core grows its six
+   senses as you scroll. Each sense ignites in sequence — a droplet flies from
+   the core out to its orbit node, a filament stays connected, the node lights
+   up, and the centre read-out cross-fades to that sense. Self-animating (own
+   rAF); the scroll only sets each sense's ignition target.
    ══════════════════════════════════════════════════════════════════ */
-const splitSection = document.getElementById('what');
-const capGrid = document.getElementById('cap-grid');
-const caps = capGrid ? [...capGrid.querySelectorAll('.cap')] : [];
-let capDeltas = null;
-function measureCaps() {
-  if (!caps.length) return;
-  caps.forEach(c => { c.style.transform = 'none'; });          // natural layout before measuring
-  const gr = capGrid.getBoundingClientRect();
-  const cx = gr.left + gr.width / 2, cy = gr.top + gr.height / 2;
-  capDeltas = caps.map(c => { const r = c.getBoundingClientRect(); return { dx: cx - (r.left + r.width / 2), dy: cy - (r.top + r.height / 2) }; });
-}
-function updateSplit() {
-  if (!caps.length) return;
-  if (!capDeltas) measureCaps();
-  const p = pinProgress(splitSection), n = caps.length;
-  for (let i = 0; i < n; i++) {
-    const start = i * (0.55 / n);
-    const t = Math.max(0, Math.min(1, (p - start) / 0.42));
-    const e = 1 - Math.pow(1 - t, 3);                           // ease-out — flings out, settles
-    const d = capDeltas[i];
-    caps[i].style.transform = `translate(${(d.dx * (1 - e)).toFixed(1)}px, ${(d.dy * (1 - e)).toFixed(1)}px) scale(${(0.15 + 0.85 * e).toFixed(3)})`;
-    caps[i].style.opacity = Math.min(1, e * 1.5).toFixed(3);
-  }
-}
-const forgeSection = document.getElementById('studio');
-const castCanvas = document.getElementById('cast-canvas');
-const castUnit = document.getElementById('cast-unit');
-const castRingFg = document.getElementById('cast-ring-fg');
-const castStamp = document.getElementById('cast-stamp');
-const castShelf = document.getElementById('cast-shelf');
-const castCaption = document.getElementById('cast-caption');
-const castMods = castCanvas ? [...castCanvas.querySelectorAll('.cast-mod')] : [];
-const CAST_R = 150, RING_C = 703;                        // dock radius; 2πr (r=112)
-const CAST_ANG = castMods.map((_, i) => (-90 + i * (360 / Math.max(1, castMods.length))) * Math.PI / 180);
-const CAST_CAPTIONS = [
-  'Describe it — one plain sentence, the AI you wish existed.',
-  'Studio drafts the blueprint: skills, memory, tools, guardrails.',
-  'It builds and trains the model for you — automatically.',
-  'It certifies the build and proves it actually works.',
-  'It packages your AI to run fully offline.',
-  'Cast. Your custom AI is in your Library.',
+const senseSection = document.getElementById('what');
+const senseArena = document.getElementById('sense-arena');
+const senseCanvas = document.getElementById('sense-canvas');
+const senseFocusK = document.getElementById('sense-focus-k');
+const senseFocusT = document.getElementById('sense-focus-t');
+const senseNodes = senseArena ? [...senseArena.querySelectorAll('.sense-node')] : [];
+const SENSE_META = [
+  { k: 'Voice',   t: 'It talks' },
+  { k: 'Vision',  t: 'It watches' },
+  { k: 'Agent',   t: 'It acts' },
+  { k: 'Proof',   t: 'It verifies' },
+  { k: 'Memory',  t: 'It remembers' },
+  { k: 'Private', t: 'It stays private' },
 ];
-const _castEase = (x) => 1 - Math.pow(1 - x, 3);
-function updateForge() {
-  if (!castUnit) return;
-  const p = pinProgress(forgeSection);
-  if (castRingFg) castRingFg.style.strokeDashoffset = (RING_C * (1 - Math.min(1, p / 0.9))).toFixed(1);
-  for (let i = 0; i < castMods.length; i++) {           // modules fly in + dock, staggered
-    const e = _castEase(Math.max(0, Math.min(1, (p - (0.14 + i * 0.11)) / 0.16)));
-    const k = 1.85 - 0.85 * e;
-    const x = Math.cos(CAST_ANG[i]) * CAST_R * k, y = Math.sin(CAST_ANG[i]) * CAST_R * k;
-    castMods[i].style.transform = `translate(-50%,-50%) translate(${x.toFixed(1)}px,${y.toFixed(1)}px) scale(${(0.4 + 0.6 * e).toFixed(3)})`;
-    castMods[i].style.opacity = e.toFixed(3);
+const senseIgnite = senseNodes.map(() => 0);   // 0..1 current ignition per node
+let senseTarget  = senseNodes.map(() => 0);    // scroll-set target
+let senseGeom = null;                          // {cx,cy,coreR,nodeR,pos:[{x,y,ang}]}
+
+function layoutSenses() {
+  if (!senseArena || !senseCanvas) return;
+  const r = senseArena.getBoundingClientRect();
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  senseCanvas.width = Math.round(r.width * dpr);
+  senseCanvas.height = Math.round(r.height * dpr);
+  senseCanvas.style.width = r.width + 'px';
+  senseCanvas.style.height = r.height + 'px';
+  const cx = r.width / 2, cy = r.height / 2;
+  // elliptical orbit — uses the (wide) arena fully and stays legible on short viewports
+  const rx = cx - Math.min(120, r.width * 0.15);
+  const ry = Math.max(70, cy - 46);
+  const coreR = Math.max(30, Math.min(62, r.width * 0.072));
+  const pos = senseNodes.map((_, i) => {
+    const ang = (-90 + i * (360 / senseNodes.length)) * Math.PI / 180;
+    return { x: cx + Math.cos(ang) * rx, y: cy + Math.sin(ang) * ry, ang };
+  });
+  senseNodes.forEach((n, i) => { n.style.transform = `translate(-50%,-50%) translate(${pos[i].x.toFixed(1)}px,${pos[i].y.toFixed(1)}px)`; });
+  senseGeom = { cx, cy, coreR, pos, dpr };
+}
+
+function updateSenses() {
+  if (!senseSection || !senseNodes.length) return;
+  const p = pinProgress(senseSection);
+  const seg = 0.9 / senseNodes.length;                 // last 10% = all-lit hold
+  for (let i = 0; i < senseNodes.length; i++) {
+    senseTarget[i] = Math.max(0, Math.min(1, (p - i * seg) / (seg * 0.85)));
   }
-  const sp = _castEase(Math.max(0, Math.min(1, (p - 0.8) / 0.12)));   // certified stamp presses on
-  if (castStamp) { castStamp.style.opacity = sp.toFixed(3); castStamp.style.transform = `scale(${(1.6 - 0.6 * sp).toFixed(3)}) rotate(${(-8 + 8 * sp).toFixed(1)}deg)`; }
-  const drop = _castEase(Math.max(0, Math.min(1, (p - 0.86) / 0.14)));  // drops into the Library shelf
-  castUnit.style.transform = `translateY(${(drop * 74).toFixed(1)}px) scale(${(1 - 0.14 * drop).toFixed(3)})`;
-  if (castShelf) castShelf.style.opacity = drop.toFixed(3);
-  if (castCaption) {
-    const idx = Math.max(0, Math.min(CAST_CAPTIONS.length - 1, Math.floor(p * CAST_CAPTIONS.length)));
-    if (castCaption.dataset.i !== String(idx)) { castCaption.textContent = CAST_CAPTIONS[idx]; castCaption.dataset.i = String(idx); }
+  // active = the one currently igniting (last one past 0.04)
+  let active = 0;
+  for (let i = 0; i < senseTarget.length; i++) if (senseTarget[i] > 0.04) active = i;
+  if (senseFocusT && senseFocusT.dataset.i !== String(active)) {
+    senseFocusK.textContent = SENSE_META[active].k;
+    senseFocusT.textContent = SENSE_META[active].t;
+    senseFocusT.dataset.i = String(active);
+    senseFocusT.classList.remove('pop'); void senseFocusT.offsetWidth; senseFocusT.classList.add('pop');
   }
 }
-addEventListener('resize', measureCaps);
-addEventListener('load', measureCaps);
-requestAnimationFrame(measureCaps);
+
+let _senseT = 0;
+function drawSenses(now) {
+  requestAnimationFrame(drawSenses);
+  if (!senseGeom || !senseCanvas) return;
+  const g = senseCanvas.getContext('2d');
+  const { cx, cy, coreR, pos, dpr } = senseGeom;
+  const t = (_senseT += 0.016);
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, senseCanvas.width, senseCanvas.height);
+
+  // ease ignition toward target; light up the DOM node in step
+  for (let i = 0; i < senseIgnite.length; i++) {
+    senseIgnite[i] += (senseTarget[i] - senseIgnite[i]) * 0.12;
+    if (senseNodes[i]) senseNodes[i].style.opacity = (0.25 + 0.75 * senseIgnite[i]).toFixed(3);
+  }
+
+  // filaments + travelling droplets (drawn under the core)
+  for (let i = 0; i < pos.length; i++) {
+    const v = senseIgnite[i]; if (v <= 0.01) continue;
+    const p0 = pos[i];
+    const ax = cx + (p0.x - cx) * 0.14, ay = cy + (p0.y - cy) * 0.14;   // just outside core
+    const reach = Math.min(1, v * 1.15);
+    const ex = ax + (p0.x - ax) * reach, ey = ay + (p0.y - ay) * reach;
+    const grd = g.createLinearGradient(ax, ay, p0.x, p0.y);
+    grd.addColorStop(0, `rgba(52,211,153,${0.05 * v})`);
+    grd.addColorStop(1, `rgba(110,231,183,${0.4 * v})`);
+    g.strokeStyle = grd; g.lineWidth = 1.4; g.beginPath(); g.moveTo(ax, ay); g.lineTo(ex, ey); g.stroke();
+    // travelling droplet on the leading edge while igniting
+    if (v < 0.985) {
+      const dr = 3.4 + 2 * Math.sin(t * 6 + i);
+      g.beginPath(); g.arc(ex, ey, dr, 0, Math.PI * 2);
+      g.fillStyle = `rgba(120,240,190,${0.75 * v})`; g.shadowBlur = 14; g.shadowColor = 'rgba(52,211,153,.9)';
+      g.fill(); g.shadowBlur = 0;
+    } else {
+      // settled node halo
+      g.beginPath(); g.arc(p0.x, p0.y, 5, 0, Math.PI * 2);
+      g.fillStyle = 'rgba(110,231,183,.85)'; g.shadowBlur = 12; g.shadowColor = 'rgba(52,211,153,.8)'; g.fill(); g.shadowBlur = 0;
+    }
+  }
+
+  // molten core — layered wobbling gradients
+  const lit = senseIgnite.reduce((a, b) => a + b, 0) / senseIgnite.length;
+  const breathe = 1 + Math.sin(t * 1.4) * 0.04;
+  const R = coreR * breathe * (0.9 + lit * 0.18);
+  const halo = g.createRadialGradient(cx, cy, 0, cx, cy, R * 3.2);
+  halo.addColorStop(0, `rgba(52,211,153,${0.22 + lit * 0.18})`);
+  halo.addColorStop(1, 'rgba(52,211,153,0)');
+  g.fillStyle = halo; g.beginPath(); g.arc(cx, cy, R * 3.2, 0, Math.PI * 2); g.fill();
+  // wobbling body
+  g.beginPath();
+  for (let a = 0; a <= Math.PI * 2 + 0.1; a += 0.28) {
+    const wob = 1 + 0.06 * Math.sin(a * 3 + t * 2) + 0.04 * Math.cos(a * 5 - t * 1.6);
+    const rr = R * wob; const x = cx + Math.cos(a) * rr, y = cy + Math.sin(a) * rr;
+    a === 0 ? g.moveTo(x, y) : g.lineTo(x, y);
+  }
+  g.closePath();
+  const body = g.createRadialGradient(cx - R * 0.3, cy - R * 0.3, R * 0.1, cx, cy, R * 1.15);
+  body.addColorStop(0, '#eafff5'); body.addColorStop(0.45, '#5ce6a5'); body.addColorStop(1, '#0b6b47');
+  g.fillStyle = body; g.shadowBlur = 26; g.shadowColor = 'rgba(52,211,153,.7)'; g.fill(); g.shadowBlur = 0;
+  // hot specular
+  g.beginPath(); g.arc(cx - R * 0.34, cy - R * 0.36, R * 0.26, 0, Math.PI * 2);
+  g.fillStyle = 'rgba(255,255,255,.55)'; g.fill();
+}
+
+if (senseArena) {
+  layoutSenses();
+  addEventListener('resize', layoutSenses);
+  addEventListener('load', layoutSenses);
+  requestAnimationFrame(drawSenses);
+}
+
+/* ══════════════════════════════════════════════════════════════════
+   S1 — "TYPE-TO-BUILD" (#studio): a real interactive playground. Type an AI
+   (or tap a chip); a timed pipeline lights each stage, fills the ring, shows
+   derived skills, presses a Certified stamp, and drops a card into the Library.
+   Fully client-side — no network, no pre-canned result.
+   ══════════════════════════════════════════════════════════════════ */
+(function studioBuild() {
+  const form = document.getElementById('sb-form');
+  const input = document.getElementById('sb-input');
+  const chips = document.getElementById('sb-chips');
+  const stage = document.getElementById('sb-stage');
+  const ringFg = document.getElementById('sb-ring-fg');
+  const nameEl = document.getElementById('sb-name');
+  const stamp = document.getElementById('sb-stamp');
+  const statusEl = document.getElementById('sb-status');
+  const skillsEl = document.getElementById('sb-skills');
+  const steps = stage ? [...stage.querySelectorAll('.sb-step')] : [];
+  const library = document.getElementById('sb-library');
+  const libGrid = document.getElementById('sb-lib-grid');
+  if (!form || !input) return;
+
+  const RING_LEN = 691;                                   // 2πr, r=110
+  if (ringFg) { ringFg.style.strokeDasharray = RING_LEN; ringFg.style.strokeDashoffset = RING_LEN; }
+
+  // Derive a display name + relevant skills from the prompt — feels bespoke, still local.
+  function titleFrom(s) {
+    s = s.replace(/^(a|an|the)\s+/i, '').replace(/\s+for\s+.*$/i, '').trim();
+    const words = s.split(/\s+/).slice(0, 3).map(w => w ? w[0].toUpperCase() + w.slice(1) : w);
+    return (words.join(' ') || 'Your AI').slice(0, 26);
+  }
+  function skillsFrom(s) {
+    s = s.toLowerCase();
+    const map = [
+      [/contract|legal|clause|nda|redline/, ['Clause parsing', 'Risk flags', 'Redline drafting']],
+      [/tutor|study|learn|teach|exam|chemistry|math/, ['Curriculum', 'Socratic quizzing', 'Step explanations']],
+      [/code|repo|review|bug|pull request|pr\b/, ['Static analysis', 'Diff review', 'Test suggestions']],
+      [/write|writer|standup|report|blog|email|copy/, ['Tone matching', 'Outlining', 'Concise drafting']],
+      [/travel|trip|plan|itinerary/, ['Itinerary logic', 'Constraint solving', 'Local lookup']],
+      [/support|customer|ticket|help ?desk/, ['Intent routing', 'Knowledge recall', 'Empathetic replies']],
+    ];
+    for (const [re, sk] of map) if (re.test(s)) return sk;
+    return ['Task planning', 'Tool use', 'Verified answers'];
+  }
+
+  const STAGE_MSG = {
+    blueprint: 'Drafting the blueprint — skills, memory, tools, guardrails…',
+    skills:    'Wiring the skills it needs…',
+    train:     'Training the model on your machine…',
+    guard:     'Setting guardrails — what it will and won’t do…',
+    certify:   'Certifying — proving it actually works…',
+    package:   'Packaging to run fully offline…',
+  };
+
+  let token = 0;
+  const timers = [];
+  const wait = (ms) => new Promise(r => timers.push(setTimeout(r, ms)));
+
+  async function build(promptRaw) {
+    const prompt = (promptRaw || '').trim();
+    if (!prompt) { input.focus(); return; }
+    const my = ++token;
+    timers.forEach(clearTimeout); timers.length = 0;
+
+    stage.classList.add('building');
+    stamp.classList.remove('on');
+    steps.forEach(s => s.classList.remove('on', 'done'));
+    skillsEl.innerHTML = ''; skillsEl.classList.remove('on');
+    nameEl.textContent = titleFrom(prompt);
+    nameEl.classList.remove('on');
+    if (ringFg) ringFg.style.strokeDashoffset = RING_LEN;
+
+    const order = ['blueprint', 'skills', 'train', 'guard', 'certify', 'package'];
+    const skills = skillsFrom(prompt);
+
+    for (let i = 0; i < order.length; i++) {
+      if (my !== token) return;                            // superseded by a newer build
+      const k = order[i];
+      const step = steps.find(s => s.dataset.k === k);
+      if (step) step.classList.add('on');
+      statusEl.textContent = STAGE_MSG[k];
+      if (ringFg) ringFg.style.strokeDashoffset = (RING_LEN * (1 - (i + 1) / order.length)).toFixed(1);
+
+      if (k === 'skills') {                                // reveal derived skill pills
+        skillsEl.classList.add('on');
+        skills.forEach((sk, j) => timers.push(setTimeout(() => {
+          if (my !== token) return;
+          const pill = document.createElement('span'); pill.className = 'sb-pill'; pill.textContent = sk;
+          skillsEl.appendChild(pill); requestAnimationFrame(() => pill.classList.add('on'));
+        }, 180 * j)));
+      }
+      if (k === 'certify') { stamp.classList.add('on'); nameEl.classList.add('on'); }
+
+      await wait(k === 'train' ? 1100 : 720);
+      if (my !== token) return;
+      if (step) { step.classList.remove('on'); step.classList.add('done'); }
+    }
+
+    statusEl.textContent = `“${titleFrom(prompt)}” is certified and saved to your Library.`;
+    addToLibrary(titleFrom(prompt), skills[0]);
+    stage.classList.remove('building');
+  }
+
+  function addToLibrary(name, tag) {
+    if (!library || !libGrid) return;
+    library.hidden = false;
+    const card = document.createElement('div');
+    card.className = 'sb-lib-card';
+    card.innerHTML = `<span class="sb-lib-check">✓</span><b>${name}</b><i>${tag}</i>`;
+    libGrid.prepend(card);
+    requestAnimationFrame(() => card.classList.add('on'));
+    while (libGrid.children.length > 6) libGrid.lastElementChild.remove();
+  }
+
+  form.addEventListener('submit', (e) => { e.preventDefault(); build(input.value); });
+  chips.addEventListener('click', (e) => {
+    const b = e.target.closest('.sb-chip'); if (!b) return;
+    input.value = b.textContent; build(b.textContent);
+  });
+})();
 
 /* Stat-band count-up (D4) — animates numeric stats on reveal; robust if the observer never fires. */
 (function () {

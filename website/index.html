@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://api.fontshare.com">
 <link href="https://api.fontshare.com/v2/css?f[]=cabinet-grotesk@800,700,500&f[]=general-sans@600,500,400&display=swap" rel="stylesheet">
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=emerald4">
+<link rel="stylesheet" href="style.css?v=emerald5">
 </head>
 <body>
 
@@ -94,20 +94,50 @@
 <!-- ── After the tunnel + core ─────────────────────────────────── -->
 <main class="post-tunnel" id="post-tunnel">
 
-  <!-- WHAT O-AI IS — "THE SPLIT": pinned; scroll flings the six senses out of the
-       core (they start clustered at the centre, then fly to their slots, staggered). -->
-  <section class="pin-section split-pin" id="what">
+  <!-- WHAT O-AI IS — "THE LIVING CORE" (W1): a canvas-drawn molten core sits pinned at
+       centre and *grows* its six senses one at a time as you scroll — a droplet detaches
+       from the core, flies to its orbit slot, and that sense ignites (label + micro-visual).
+       By the end all six orbit the core, filaments still connected: one core, every sense. -->
+  <section class="pin-section sense-pin" id="what">
     <div class="pin-viewport">
-      <div class="split-stage">
+      <div class="sense-stage">
         <p class="sec-eyebrow">What it is</p>
-        <h2 class="sec-title split-title">One core.<br>Every sense.</h2>
-        <div class="cap-grid" id="cap-grid">
-          <article class="cap"><div class="cap-orb"></div><h3>It talks</h3><p>Fully offline voice, both ways. Speak; it answers in a real voice — no cloud, no latency.</p></article>
-          <article class="cap"><div class="cap-orb"></div><h3>It watches</h3><p>Live screen awareness. It sees what you see and acts on the real thing, not assumptions.</p></article>
-          <article class="cap"><div class="cap-orb"></div><h3>It acts</h3><p>Moves the mouse, types, opens apps, writes and runs code. A real agent, not a chat box.</p></article>
-          <article class="cap"><div class="cap-orb"></div><h3>It verifies</h3><p>Every action confirmed against what actually happened. It never says "done" until it's true.</p></article>
-          <article class="cap"><div class="cap-orb"></div><h3>It remembers</h3><p>Persistent memory of you and your work — it gets sharper the more you use it.</p></article>
-          <article class="cap"><div class="cap-orb"></div><h3>It stays private</h3><p>The model runs on your PC. Your files, screen and chats never leave — unless you allow it.</p></article>
+        <h2 class="sec-title sense-title">One core.<br>Every sense.</h2>
+
+        <div class="sense-arena" id="sense-arena">
+          <canvas class="sense-canvas" id="sense-canvas"></canvas>
+
+          <!-- centre read-out: cross-fades to whichever sense is currently igniting -->
+          <div class="sense-focus" id="sense-focus">
+            <span class="sense-focus-k" id="sense-focus-k">Live</span>
+            <span class="sense-focus-t" id="sense-focus-t">The core</span>
+          </div>
+
+          <!-- six sense nodes; JS places them on a circle so canvas droplets line up exactly -->
+          <div class="sense-node" data-i="0">
+            <span class="sense-ico"><svg viewBox="0 0 40 24"><g class="wave"><rect x="2" y="8" width="3" height="8"/><rect x="8" y="4" width="3" height="16"/><rect x="14" y="1" width="3" height="22"/><rect x="20" y="6" width="3" height="12"/><rect x="26" y="2" width="3" height="20"/><rect x="32" y="9" width="3" height="6"/></g></svg></span>
+            <b>It talks</b><i>Offline voice, both ways.</i>
+          </div>
+          <div class="sense-node" data-i="1">
+            <span class="sense-ico"><svg viewBox="0 0 40 28"><path d="M2 14 Q20 2 38 14 Q20 26 2 14Z" fill="none"/><circle cx="20" cy="14" r="5"/><line class="scan" x1="4" y1="14" x2="36" y2="14"/></svg></span>
+            <b>It watches</b><i>Live screen awareness.</i>
+          </div>
+          <div class="sense-node" data-i="2">
+            <span class="sense-ico"><svg viewBox="0 0 28 28"><path d="M4 3 L4 22 L9 17 L13 25 L16 24 L12 16 L19 16 Z"/></svg></span>
+            <b>It acts</b><i>Moves the mouse, types, runs code.</i>
+          </div>
+          <div class="sense-node" data-i="3">
+            <span class="sense-ico"><svg viewBox="0 0 28 28"><circle cx="14" cy="14" r="12" fill="none"/><path class="tick" d="M8 14 l4 4 l8 -9" fill="none"/></svg></span>
+            <b>It verifies</b><i>Never says "done" until it's true.</i>
+          </div>
+          <div class="sense-node" data-i="4">
+            <span class="sense-ico"><svg viewBox="0 0 32 28"><circle cx="8" cy="8" r="3"/><circle cx="24" cy="7" r="3"/><circle cx="16" cy="20" r="3"/><line x1="8" y1="8" x2="24" y2="7"/><line x1="8" y1="8" x2="16" y2="20"/><line x1="24" y1="7" x2="16" y2="20"/></svg></span>
+            <b>It remembers</b><i>Persistent memory of you.</i>
+          </div>
+          <div class="sense-node" data-i="5">
+            <span class="sense-ico"><svg viewBox="0 0 24 28"><rect x="4" y="12" width="16" height="13" rx="2" fill="none"/><path d="M7 12 V8 a5 5 0 0 1 10 0 V12" fill="none"/><circle cx="12" cy="18" r="2"/></svg></span>
+            <b>It stays private</b><i>Runs on your PC. Nothing leaves.</i>
+          </div>
         </div>
       </div>
     </div>
@@ -123,34 +153,57 @@
     </div>
   </section>
 
-  <!-- O-AI STUDIO — "THE CAST": pinned; scroll assembles a custom AI (ring fills, modules
-       dock, certified, dropped into your Library). -->
-  <section class="pin-section forge-pin" id="studio">
-    <div class="pin-viewport">
-      <div class="cast-stage">
-        <p class="sec-eyebrow">O-AI Studio</p>
-        <h2 class="sec-title">Cast your own intelligence.</h2>
-        <p class="cast-prompt" id="cast-prompt">“Build me a contract-review assistant.”</p>
+  <!-- O-AI STUDIO — "TYPE-TO-BUILD" (S1): a real, interactive playground. Type the AI you
+       want (or tap an idea) and watch Studio assemble it live — blueprint → skills → train →
+       guardrails → certify → package → it drops into Your Library. Fully client-side demo. -->
+  <section class="studio-build" id="studio">
+    <div class="sb-inner">
+      <p class="sec-eyebrow">O-AI Studio</p>
+      <h2 class="sec-title">Describe it. Watch it build.</h2>
+      <p class="sb-sub">Type the AI you wish existed — or tap an idea. Studio drafts it, trains it, and certifies it, live.</p>
 
-        <div class="cast-canvas" id="cast-canvas">
-          <!-- the assembling AI unit: a core + progress ring + docking modules + certify stamp -->
-          <div class="cast-unit" id="cast-unit">
-            <svg class="cast-ring" viewBox="0 0 240 240" aria-hidden="true">
-              <circle class="cast-ring-bg" cx="120" cy="120" r="112"/>
-              <circle class="cast-ring-fg" id="cast-ring-fg" cx="120" cy="120" r="112"/>
-            </svg>
-            <div class="cast-core" id="cast-core"></div>
-            <div class="cast-stamp" id="cast-stamp">Certified&nbsp;✓</div>
-          </div>
-          <span class="cast-mod" data-i="0">Skills</span>
-          <span class="cast-mod" data-i="1">Memory</span>
-          <span class="cast-mod" data-i="2">Tools</span>
-          <span class="cast-mod" data-i="3">Guardrails</span>
-          <span class="cast-mod" data-i="4">Voice</span>
-          <div class="cast-shelf" id="cast-shelf"><span>Your Library</span></div>
+      <div class="sb-console">
+        <form class="sb-inputrow" id="sb-form">
+          <span class="sb-caret">›</span>
+          <input class="sb-input" id="sb-input" placeholder="a contract-review assistant…" autocomplete="off" spellcheck="false" maxlength="70">
+          <button class="sb-go" id="sb-go" type="submit">Build</button>
+        </form>
+        <div class="sb-chips" id="sb-chips">
+          <button class="sb-chip" type="button">a contract-review assistant</button>
+          <button class="sb-chip" type="button">a study tutor for organic chemistry</button>
+          <button class="sb-chip" type="button">a code reviewer for my repo</button>
+          <button class="sb-chip" type="button">a calm daily-standup writer</button>
+        </div>
+      </div>
+
+      <div class="sb-stage" id="sb-stage">
+        <div class="sb-core" id="sb-core">
+          <svg class="sb-ring" viewBox="0 0 240 240" aria-hidden="true">
+            <circle class="sb-ring-bg" cx="120" cy="120" r="110"/>
+            <circle class="sb-ring-fg" id="sb-ring-fg" cx="120" cy="120" r="110"/>
+          </svg>
+          <div class="sb-core-glow"></div>
+          <div class="sb-name" id="sb-name">your AI</div>
+          <div class="sb-stamp" id="sb-stamp">Certified&nbsp;✓</div>
         </div>
 
-        <p class="cast-caption" id="cast-caption">Describe it — one plain sentence, the AI you wish existed.</p>
+        <div class="sb-side">
+          <ol class="sb-steps" id="sb-steps">
+            <li class="sb-step" data-k="blueprint"><span class="sb-dot"></span>Draft the blueprint</li>
+            <li class="sb-step" data-k="skills"><span class="sb-dot"></span>Wire the skills</li>
+            <li class="sb-step" data-k="train"><span class="sb-dot"></span>Train the model</li>
+            <li class="sb-step" data-k="guard"><span class="sb-dot"></span>Set guardrails</li>
+            <li class="sb-step" data-k="certify"><span class="sb-dot"></span>Certify it works</li>
+            <li class="sb-step" data-k="package"><span class="sb-dot"></span>Package to run offline</li>
+          </ol>
+          <div class="sb-status" id="sb-status">Describe an AI to begin — nothing here is pre-canned.</div>
+          <div class="sb-skills" id="sb-skills" aria-hidden="true"></div>
+        </div>
+      </div>
+
+      <div class="sb-library" id="sb-library" hidden>
+        <span class="sb-lib-label">Your Library</span>
+        <div class="sb-lib-grid" id="sb-lib-grid"></div>
       </div>
     </div>
   </section>
