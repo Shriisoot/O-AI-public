@@ -111,7 +111,7 @@ let tunnelPath = null;
 // T3+T1 tunnel pieces (assigned in buildTunnel, animated in stepTunnel)
 let tuTubeMat = null, tuMotes = null, tuMotePos = null, tuMoteBase = null;
 let tuPts = null, tuNorm = null, tuBinorm = null, tuEndGlow = null, tuEndHot = null;
-let tuSpark = null, tuRingMat = null, tuMoteMat = null, tuPhase = 0, tuMotePhase = 0, tuLast = 0;
+let tuSpark = null, tuRingMat = null, tuMoteMat = null, tuPhase = 0, tuMotePhase = 0, tuLast = 0, tuLastFlash = 0;
 const TU_SEG = 240;
 const tunnelCine = document.getElementById('tunnel-cine');
 const cineFlash = document.getElementById('cine-flash');
@@ -264,12 +264,14 @@ function stepTunnel() {
     tuMotes.geometry.attributes.position.needsUpdate = true;
   }
 
-  // the throat beacon blooms as you approach, then hands off to the Core
+  // the throat beacon blooms as you approach — held back further so it doesn't wash
+  // out "This is O-AI." (which is on-screen roughly tt 0.84→1); the hot white core
+  // only really flares in the last beat, right as the punch-through flash covers it.
   if (tuEndGlow) {
     tuEndGlow.scale.setScalar(9 + tt * 40);
-    tuEndGlow.material.opacity = (0.45 + 0.55 * tt) * Math.max(0.12, ignite);
+    tuEndGlow.material.opacity = (0.4 + 0.4 * tt) * Math.max(0.12, ignite);
     tuEndHot.scale.setScalar(2 + tt * tt * 26);
-    tuEndHot.material.opacity = Math.max(0, (tt - 0.5) / 0.5) * 0.9;
+    tuEndHot.material.opacity = Math.max(0, (tt - 0.86) / 0.14) * 0.85;
   }
 
   // cinematic overlay: letterbox slides in then out, whiteout at the spark + the final punch-through
@@ -278,8 +280,12 @@ function stepTunnel() {
     if (cineBarTop) cineBarTop.style.height = barH.toFixed(2) + 'vh';
     if (cineBarBot) cineBarBot.style.height = barH.toFixed(2) + 'vh';
     const sparkFlash = tt < 0.12 ? Math.max(0, 1 - Math.abs(tt - 0.09) / 0.03) * 0.7 : 0;
-    const endFlash = Math.max(0, (tt - 0.88) / 0.12);
-    if (cineFlash) cineFlash.style.opacity = Math.min(1, Math.max(sparkFlash, endFlash * endFlash)).toFixed(3);
+    // held off until 0.95 so "This is O-AI." has a clean, dark-enough window to read,
+    // then a fast punch to full white right at the very end — that whiteout is what
+    // BRIDGES the hard cut into the Core (see frame(), core-phase fade-out below).
+    const endFlash = Math.max(0, (tt - 0.95) / 0.05);
+    tuLastFlash = Math.min(1, Math.max(sparkFlash, endFlash * endFlash));
+    if (cineFlash) cineFlash.style.opacity = tuLastFlash.toFixed(3);
   }
 
   let nearest = 0, minDist = Infinity;
@@ -1477,7 +1483,7 @@ function frame() {
   nav.classList.toggle('on', !inTunnel); // nav visible from Core onward
   post.classList.toggle('on', inPost || inCore); // core sits on the ink background too
   if (tunnelCine) tunnelCine.classList.toggle('on', inTunnel);
-  if (!inTunnel && cineFlash) cineFlash.style.opacity = '0';
+  if (inPost && cineFlash) { cineFlash.style.opacity = '0'; tuLastFlash = 0; }
 
   if (isReducedMotion) { ensureRenderer(); requestAnimationFrame(frame); return; }
   ensureRenderer();
@@ -1490,6 +1496,15 @@ function frame() {
     installCoreEnv();               // one-time, requires renderer to exist
     const composer = ensureCoreComposer();
     stepCore();
+    // BRIDGE THE CUT: the tunnel handed off already near-whiteout (tuLastFlash, ~1 at the
+    // very end); rather than snapping the flash to 0 the instant the phase flips (which is
+    // what read as an abrupt jump-cut before), keep it and fade it out over the first slice
+    // of Core scroll — the punch-through whiteout dissolves TO REVEAL the gem, not cuts to it.
+    if (cineFlash) {
+      const cp = coreProgress();
+      tuLastFlash += (Math.max(0, 1 - cp / 0.1) - tuLastFlash) * 0.12;
+      cineFlash.style.opacity = tuLastFlash.toFixed(3);
+    }
     // (The liquid-metal core REFLECTS the env — no screen-space refraction source needed, so
     //  the extra scene-capture pass the water used is gone. Net perf win + the gem's
     //  transmission pass is also gone now that the gem is hidden.)

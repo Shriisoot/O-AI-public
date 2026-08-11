@@ -95,6 +95,17 @@ body{background:var(--ink);color:var(--parchment);font-family:var(--font-body);o
   font-family:var(--font-mono);letter-spacing:.05em;
 }
 
+/* The final panel ("This is O-AI.") sits over the brightening throat beacon — give it
+   its own dark plate + glow-proof text-shadow so it reads regardless of how hot the
+   beacon gets, instead of fighting the beacon's brightness with timing alone. */
+.t-final{
+  padding:40px 56px;border-radius:28px;
+  background:radial-gradient(ellipse at center,rgba(0,0,0,.72) 0%,rgba(0,0,0,.5) 55%,transparent 82%);
+}
+.t-final .t-hero,.t-final .t-eyebrow{
+  text-shadow:0 2px 24px rgba(0,0,0,.85),0 0 46px rgba(0,0,0,.6);
+}
+
 .scroll-spacer{width:1px;height:600vh;}
 
 /* ══════════════════════════════════════════════════════════════════
