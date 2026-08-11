@@ -111,7 +111,12 @@ let tunnelPath = null;
 // T3+T1 tunnel pieces (assigned in buildTunnel, animated in stepTunnel)
 let tuTubeMat = null, tuMotes = null, tuMotePos = null, tuMoteBase = null;
 let tuPts = null, tuNorm = null, tuBinorm = null, tuEndGlow = null, tuEndHot = null;
+let tuSpark = null, tuRingMat = null, tuMoteMat = null, tuPhase = 0, tuMotePhase = 0, tuLast = 0;
 const TU_SEG = 240;
+const tunnelCine = document.getElementById('tunnel-cine');
+const cineFlash = document.getElementById('cine-flash');
+const cineBarTop = document.querySelector('.cine-bar-top');
+const cineBarBot = document.querySelector('.cine-bar-bottom');
 const tunnelPanels = [...textLayer.querySelectorAll('.t-panel')].map((el) => ({
   el, at: parseFloat(el.dataset.at) || 0,
 }));
@@ -144,17 +149,18 @@ function makeGlowTex(coreStop) {
   // ── the tube itself: a shader wall of emerald rings streaming toward you + faint seams ──
   const tubeGeo = new THREE.TubeGeometry(tunnelPath, 220, TUBE_R, 24, false);
   tuTubeMat = new THREE.ShaderMaterial({
-    uniforms: { uTime: { value: 0 } }, side: THREE.BackSide, fog: false,
+    uniforms: { uTime: { value: 0 }, uIgnite: { value: 0 } }, side: THREE.BackSide, fog: false,
     vertexShader: `varying vec2 vUv; varying float vZ;
       void main(){ vUv=uv; vec4 mv=modelViewMatrix*vec4(position,1.0); vZ=-mv.z; gl_Position=projectionMatrix*mv; }`,
-    fragmentShader: `precision highp float; varying vec2 vUv; varying float vZ; uniform float uTime;
+    fragmentShader: `precision highp float; varying vec2 vUv; varying float vZ; uniform float uTime; uniform float uIgnite;
       void main(){
         float along=vUv.x;
         float r=fract(along*46.0 + uTime*0.6);
         float ring=smoothstep(0.0,0.04,r)*(1.0-smoothstep(0.06,0.13,r));
         float seam=1.0-smoothstep(0.0,0.02,abs(fract(vUv.y*12.0)-0.5));
         vec3 emerald=vec3(0.20,0.95,0.62);
-        vec3 col=vec3(0.006,0.03,0.02) + emerald*ring*1.5 + emerald*seam*0.10;
+        // dark before ignition; the wavefront (uIgnite) brings the tube to life
+        vec3 col=(vec3(0.006,0.03,0.02) + emerald*ring*1.5 + emerald*seam*0.10)*uIgnite + emerald*0.006;
         col*=clamp(exp(-0.012*vZ)+0.05,0.0,1.0);     // depth read: bright mid, dark near+far
         gl_FragColor=vec4(col,1.0);
       }`,
@@ -162,12 +168,12 @@ function makeGlowTex(coreStop) {
   tunnelScene.add(new THREE.Mesh(tubeGeo, tuTubeMat));
 
   // ── accent rings you fly through (additive, fogged for depth) ──
-  const ringMat = new THREE.MeshBasicMaterial({ color: 0x4be0a0, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false });
+  tuRingMat = new THREE.MeshBasicMaterial({ color: 0x4be0a0, transparent: true, opacity: 0.0, blending: THREE.AdditiveBlending, depthWrite: false });
   const ringGeo = new THREE.TorusGeometry(TUBE_R * 0.82, 0.03, 8, 40);
   const RN = 26;
   for (let i = 1; i < RN; i++) {
     const t = i / RN, p = tunnelPath.getPointAt(t), tan = tunnelPath.getTangentAt(t);
-    const m = new THREE.Mesh(ringGeo, ringMat); m.position.copy(p); m.lookAt(p.clone().add(tan)); tunnelScene.add(m);
+    const m = new THREE.Mesh(ringGeo, tuRingMat); m.position.copy(p); m.lookAt(p.clone().add(tan)); tunnelScene.add(m);
   }
 
   // ── rushing motes (T1): points threaded through the tube via Frenet frames ──
@@ -186,8 +192,8 @@ function makeGlowTex(coreStop) {
   const moteGeo = new THREE.BufferGeometry();
   moteGeo.setAttribute('position', new THREE.BufferAttribute(tuMotePos, 3));
   moteGeo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  const moteMat = new THREE.PointsMaterial({ size: 0.42, map: makeDotTex(), vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, sizeAttenuation: true });
-  tuMotes = new THREE.Points(moteGeo, moteMat); tuMotes.frustumCulled = false; tunnelScene.add(tuMotes);
+  tuMoteMat = new THREE.PointsMaterial({ size: 0.42, map: makeDotTex(), vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, sizeAttenuation: true, opacity: 0 });
+  tuMotes = new THREE.Points(moteGeo, tuMoteMat); tuMotes.frustumCulled = false; tunnelScene.add(tuMotes);
 
   // ── the beacon at the throat: grows + brightens as you approach, becomes the Core ──
   const endP = tunnelPath.getPointAt(1);
@@ -195,6 +201,10 @@ function makeGlowTex(coreStop) {
   tuEndGlow.position.copy(endP); tuEndGlow.scale.set(10, 10, 1); tunnelScene.add(tuEndGlow);
   tuEndHot = new THREE.Sprite(new THREE.SpriteMaterial({ map: makeGlowTex(0.9), color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, opacity: 0 }));
   tuEndHot.position.copy(endP); tuEndHot.scale.set(3, 3, 1); tunnelScene.add(tuEndHot);
+
+  // the igniting spark — rushes from ahead into the camera during the first beat
+  tuSpark = new THREE.Sprite(new THREE.SpriteMaterial({ map: makeGlowTex(0.7), color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, opacity: 0 }));
+  tuSpark.scale.set(1.2, 1.2, 1); tunnelScene.add(tuSpark);
 })();
 
 let tunnelT = 0;
@@ -202,22 +212,49 @@ function stepTunnel() {
   const target = tunnelProgress();
   tunnelT += (target - tunnelT) * 0.12;
   const tt = Math.max(0, Math.min(1, tunnelT));
-  const pos = tunnelPath.getPointAt(tt);
-  const lookPos = tunnelPath.getPointAt(Math.min(1, tt + 0.02));
-  tunnelCamera.position.copy(pos);
-  tunnelCamera.lookAt(lookPos);
-  const roll = (lookPos.x - pos.x) * 0.02;
-  tunnelCamera.up.set(Math.sin(roll), Math.cos(roll), 0);
 
   const time = performance.now() * 0.001;
-  if (tuTubeMat) tuTubeMat.uniforms.uTime.value = time;
+  const dt = tuLast ? Math.min(0.05, time - tuLast) : 0.016; tuLast = time;
+
+  // IGNITION wavefront — the spark's passing (≈0.02→0.12) brings the tube to life
+  const ignite = Math.max(0, Math.min(1, (tt - 0.02) / 0.10));
+  if (tuTubeMat) tuTubeMat.uniforms.uIgnite.value = ignite;
+  if (tuMoteMat) tuMoteMat.opacity = 0.08 + 0.92 * ignite;
+  if (tuRingMat) tuRingMat.opacity = 0.55 * ignite;
+
+  // reactor spool-up — ring + mote flow accelerate as you descend (phase accumulators
+  // so the speed can change without the pattern jumping)
+  tuPhase += dt * (0.5 + tt * 2.6);
+  tuMotePhase += dt * (0.6 + tt * 2.2);
+  if (tuTubeMat) tuTubeMat.uniforms.uTime.value = tuPhase;
+
+  // camera fly + building shake (only after ignition)
+  const pos = tunnelPath.getPointAt(tt);
+  const lookPos = tunnelPath.getPointAt(Math.min(1, tt + 0.02));
+  const shake = (0.03 + tt * 0.16) * Math.min(1, ignite * 1.2);
+  pos.x += (Math.sin(time * 23.3) + Math.sin(time * 41.7)) * 0.5 * shake;
+  pos.y += (Math.cos(time * 19.1) + Math.sin(time * 37.3)) * 0.5 * shake;
+  tunnelCamera.position.copy(pos);
+  tunnelCamera.lookAt(lookPos);
+  const roll = (lookPos.x - pos.x) * 0.02 + Math.sin(time * 3.1) * 0.02 * tt;
+  tunnelCamera.up.set(Math.sin(roll), Math.cos(roll), 0);
+
+  // the spark rushes from ahead into the camera during the first beat, then dies
+  if (tuSpark) {
+    if (tt < 0.12) {
+      const u = tt / 0.12;
+      tuSpark.position.copy(tunnelPath.getPointAt(Math.min(1, tt + 0.20 * (1 - u) + 0.01)));
+      const grow = 1.2 + u * 5.0; tuSpark.scale.set(grow, grow, 1);
+      tuSpark.material.opacity = Math.sin(u * Math.PI) + (1 - u) * 0.2;
+    } else if (tuSpark.material.opacity !== 0) { tuSpark.material.opacity = 0; }
+  }
 
   // rushing motes stream toward the camera (s decreases over time; wraps)
   if (tuMotes) {
     const N = tuMoteBase.length, last = tuPts.length - 1;
     for (let i = 0; i < N; i++) {
       const b = tuMoteBase[i];
-      let s = (b.s - time * b.spd) % TU_SEG; if (s < 0) s += TU_SEG;
+      let s = (b.s - tuMotePhase * b.spd) % TU_SEG; if (s < 0) s += TU_SEG;
       const i0 = s | 0, i1 = Math.min(i0 + 1, last), f = s - i0;
       const p0 = tuPts[i0], p1 = tuPts[i1], nrm = tuNorm[i0], bin = tuBinorm[i0], o = i * 3;
       tuMotePos[o]     = p0.x + (p1.x - p0.x) * f + nrm.x * b.nx + bin.x * b.ny;
@@ -230,9 +267,19 @@ function stepTunnel() {
   // the throat beacon blooms as you approach, then hands off to the Core
   if (tuEndGlow) {
     tuEndGlow.scale.setScalar(9 + tt * 40);
-    tuEndGlow.material.opacity = 0.45 + 0.55 * tt;
-    tuEndHot.scale.setScalar(2 + tt * tt * 22);
-    tuEndHot.material.opacity = Math.max(0, (tt - 0.55) / 0.45) * 0.9;
+    tuEndGlow.material.opacity = (0.45 + 0.55 * tt) * Math.max(0.12, ignite);
+    tuEndHot.scale.setScalar(2 + tt * tt * 26);
+    tuEndHot.material.opacity = Math.max(0, (tt - 0.5) / 0.5) * 0.9;
+  }
+
+  // cinematic overlay: letterbox slides in then out, whiteout at the spark + the final punch-through
+  if (tunnelCine) {
+    const barH = Math.max(0, Math.min(1, tt / 0.06) - Math.max(0, (tt - 0.9) / 0.1)) * 7;
+    if (cineBarTop) cineBarTop.style.height = barH.toFixed(2) + 'vh';
+    if (cineBarBot) cineBarBot.style.height = barH.toFixed(2) + 'vh';
+    const sparkFlash = tt < 0.12 ? Math.max(0, 1 - Math.abs(tt - 0.09) / 0.03) * 0.7 : 0;
+    const endFlash = Math.max(0, (tt - 0.88) / 0.12);
+    if (cineFlash) cineFlash.style.opacity = Math.min(1, Math.max(sparkFlash, endFlash * endFlash)).toFixed(3);
   }
 
   let nearest = 0, minDist = Infinity;
@@ -1429,6 +1476,8 @@ function frame() {
   skipBtn.classList.toggle('gone', !inTunnel);
   nav.classList.toggle('on', !inTunnel); // nav visible from Core onward
   post.classList.toggle('on', inPost || inCore); // core sits on the ink background too
+  if (tunnelCine) tunnelCine.classList.toggle('on', inTunnel);
+  if (!inTunnel && cineFlash) cineFlash.style.opacity = '0';
 
   if (isReducedMotion) { ensureRenderer(); requestAnimationFrame(frame); return; }
   ensureRenderer();

@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://api.fontshare.com">
 <link href="https://api.fontshare.com/v2/css?f[]=cabinet-grotesk@800,700,500&f[]=general-sans@600,500,400&display=swap" rel="stylesheet">
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=emerald5">
+<link rel="stylesheet" href="style.css?v=emerald6">
 </head>
 <body>
 
@@ -32,6 +32,14 @@
 
 <!-- ── The tunnel ────────────────────────────────────────────────── -->
 <canvas id="tunnel-canvas"></canvas>
+<!-- C1 "Ignition" cinematic overlay: letterbox + vignette + film grain (driven by stepTunnel) -->
+<div class="tunnel-cine" id="tunnel-cine" aria-hidden="true">
+  <div class="cine-vignette"></div>
+  <div class="cine-grain"></div>
+  <div class="cine-bar cine-bar-top"></div>
+  <div class="cine-bar cine-bar-bottom"></div>
+</div>
+<div class="cine-flash" id="cine-flash" aria-hidden="true"></div>
 <div class="tunnel-text-layer" id="tunnel-text-layer">
   <div class="t-panel" data-at="0.05" data-side="center">
     <p class="t-eyebrow">Private beta</p>
