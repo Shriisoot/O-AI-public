@@ -2933,14 +2933,44 @@ const MAIN_OWNED_KEYS = [
   'petPosition',
   'savedSession',    // written through its own save-session/clear-session IPC
 ];
-ipcMain.handle('store-read',  ()    => readStore());
+// Two leaf fields the renderer legitimately sets itself (unlike MAIN_OWNED_KEYS, which the
+// renderer never controls) were being persisted to disk as PLAIN TEXT: the legacy single-
+// account SMTP password (smtp.pass — the modern multi-account emailAccounts[].passEnc path
+// already encrypts correctly) and the AI-Teach provider API key (aitKey). Both now go through
+// the same _encSecret/_decSecret (OS-keystore-backed, defined below) already used for the
+// remote-compute token and the Search Console OAuth token — encrypted at rest, transparently
+// decrypted back to plain strings for the renderer so no UI/logic code needs to change.
+const _PLAINTEXT_SECRET_PATHS = [ ['smtp','pass'], ['aitKey'] ]; // ['aitKey'] = top-level field
+function _encryptSecretsForDisk(obj) {
+  const out = JSON.parse(JSON.stringify(obj || {}));
+  for (const p of _PLAINTEXT_SECRET_PATHS) {
+    const parent = p.length === 2 ? out[p[0]] : out;
+    const key = p[p.length - 1];
+    if (!parent || typeof parent !== 'object') continue;
+    const v = parent[key];
+    if (typeof v === 'string' && v && !v.startsWith('enc:') && !v.startsWith('b64:')) parent[key] = _encSecret(v);
+  }
+  return out;
+}
+function _decryptSecretsForRenderer(obj) {
+  const out = JSON.parse(JSON.stringify(obj || {}));
+  for (const p of _PLAINTEXT_SECRET_PATHS) {
+    const parent = p.length === 2 ? out[p[0]] : out;
+    const key = p[p.length - 1];
+    if (!parent || typeof parent !== 'object') continue;
+    const v = parent[key];
+    if (typeof v === 'string' && (v.startsWith('enc:') || v.startsWith('b64:'))) parent[key] = _decSecret(v);
+  }
+  return out;
+}
+ipcMain.handle('store-read',  ()    => _decryptSecretsForRenderer(readStore()));
 ipcMain.handle('store-write', (_,d) => {
   const cur = readStore() || {};
   const merged = Object.assign({}, d || {});
   for (const k of MAIN_OWNED_KEYS) {
     if (cur[k] === undefined) delete merged[k]; else merged[k] = cur[k];
   }
-  writeStore(merged);
+  writeStore(_encryptSecretsForDisk(merged));
   return true;
 });
 // ── Apple Silicon: unified memory is a real advantage over a PC GPU's fixed VRAM —
@@ -3397,9 +3427,14 @@ function getEmailAccounts() {
     });
   });
   const smtp = s.smtp || {};
-  if (smtp.host && smtp.user && smtp.pass && !out.some(a => a.user === smtp.user)) {
+  // smtp.pass is encrypted at rest (see _encryptSecretsForDisk at the store-write handler);
+  // _decSecretOrPlain handles both the new enc:/b64:-prefixed form AND any pre-migration
+  // plaintext value still on disk from before this encryption was added (a strict _decSecret
+  // would silently return '' for those, breaking existing users' email until they retyped it).
+  const smtpPass = _decSecretOrPlain(smtp.pass);
+  if (smtp.host && smtp.user && smtpPass && !out.some(a => a.user === smtp.user)) {
     out.push({ id: 'legacy', provider: /gmail/i.test(smtp.host) ? 'gmail' : 'smtp', email: smtp.user, user: smtp.user,
-      pass: smtp.pass, host: smtp.host, port: smtp.port || 587, secure: !!smtp.secure, fromName: smtp.fromName || s.userName || 'O-AI' });
+      pass: smtpPass, host: smtp.host, port: smtp.port || 587, secure: !!smtp.secure, fromName: smtp.fromName || s.userName || 'O-AI' });
   }
   return out;
 }
@@ -4289,6 +4324,15 @@ function _decSecret(s) {
     if (s.startsWith('b64:')) return Buffer.from(s.slice(4), 'base64').toString('utf8');
   } catch (_) {}
   return '';
+}
+// Lenient variant for fields that were newly migrated to encrypt-at-rest: a value already
+// prefixed enc:/b64: is decrypted properly; anything else is assumed to be a pre-migration
+// plaintext value still on disk and is returned AS-IS (strict _decSecret would silently
+// return '' for it, which would look like "password was cleared" to the user).
+function _decSecretOrPlain(s) {
+  if (!s) return '';
+  if (s.startsWith('enc:') || s.startsWith('b64:')) return _decSecret(s);
+  return s;
 }
 function remoteConfig() { const s = readStore() || {}; return s.remoteCompute || { enabled: false, url: '', tokenEnc: null }; }
 function saveRemoteConfig(cfg) { const s = readStore() || {}; s.remoteCompute = cfg; writeStore(s); flushStoreSync(); }
