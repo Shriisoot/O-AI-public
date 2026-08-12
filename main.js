@@ -2987,7 +2987,6 @@ const MAIN_OWNED_KEYS = [
   'integrations',    // Firebase: apiKey, projectId, uid, rotated refreshTokenEnc, phoneLink, deviceId
   'aiProviders',     // cloud provider API keys (encrypted)
   'remoteCompute',   // remote compute URL + token (encrypted)
-  'remoteTraining',  // Kaggle training worker URL + token (encrypted)
   'externalModels',  // GGUF files loaded from outside the models dir
   'petPosition',
   'savedSession',    // written through its own save-session/clear-session IPC
@@ -4693,30 +4692,20 @@ ipcMain.handle('remote-test', async (_, { url, token }) => {
   return { ok: false, error: (r && r.error) || 'unreachable' };
 });
 
-// ── Remote TRAINING: O-AI Studio's "type a prompt, build an AI" routed to a Kaggle
-// GPU notebook instead of running locally. The notebook runs training/kaggle_server.py
-// (Flask + a cloudflared quick tunnel — no account needed, unlike ngrok) and the user
-// pastes its public URL + a shared token here. Same encrypted-token-at-rest pattern as
-// remote compute above, but for the /build /status /download contract instead of /chat.
-function remoteTrainingConfig() { const s = readStore() || {}; return s.remoteTraining || { enabled: false, url: '', tokenEnc: null }; }
-function saveRemoteTrainingConfig(cfg) { const s = readStore() || {}; s.remoteTraining = cfg; writeStore(s); flushStoreSync(); }
-ipcMain.handle('remote-training-get', () => { const c = remoteTrainingConfig(); return { ok: true, enabled: !!c.enabled, url: c.url || '', hasToken: !!c.tokenEnc }; });
-ipcMain.handle('remote-training-set', (_, { enabled, url, token }) => {
-  const cur = remoteTrainingConfig();
-  const cfg = { enabled: !!enabled, url: String(url || '').trim(), tokenEnc: cur.tokenEnc || null };
-  if (token != null && String(token).length) cfg.tokenEnc = _encSecret(String(token));
-  if (token === '') cfg.tokenEnc = null;
-  saveRemoteTrainingConfig(cfg);
-  return { ok: true, enabled: cfg.enabled, url: cfg.url, hasToken: !!cfg.tokenEnc };
-});
-ipcMain.handle('remote-training-test', async (_, { url, token }) => {
-  const rc = remoteTrainingConfig();
-  const target = String(url || rc.url || '').trim(); if (!target) return { ok: false, error: 'no URL set' };
-  const tok = (token != null && String(token).length) ? String(token) : _decSecret(rc.tokenEnc);
-  const r = await _getJson(target.replace(/\/$/, '') + '/health', tok, 8000);
-  if (r && r.ok) return { ok: true, app: r.app || 'kaggle-worker' };
-  return { ok: false, error: (r && r.error) || 'unreachable' };
-});
+// ── Remote TRAINING: O-AI Studio's "type a prompt, build an AI" is ALWAYS routed to
+// O-AI's OWN training worker (currently a shared Kaggle GPU notebook running
+// training/kaggle_server.py) — this is the product's core offering, not something an
+// end user brings themselves. Deliberately NOT a Settings-editable, per-user, store-
+// persisted value (that would let anyone point their own copy of the app at their own
+// free Kaggle notebook, bypassing O-AI's own compute entirely). Sourced from environment
+// variables at launch instead — same pattern as auth.js's ADMIN_PASS — so the operator
+// (whoever packages/runs this build) configures it, never the end user, and the secret
+// never ends up in the user-editable JSON store or the public repo.
+function remoteTrainingConfig() {
+  const url = (process.env.OAI_STUDIO_WORKER_URL || '').trim();
+  const token = process.env.OAI_STUDIO_WORKER_TOKEN || '';
+  return { enabled: !!url, url, token };
+}
 
 // Stream a (potentially multi-GB) file from the worker straight to disk — never buffer
 // the whole GGUF in memory like _getJson does for small JSON responses.
@@ -4760,9 +4749,9 @@ function _kaggleOutputDir() {
 // "never claim success it didn't earn" standard as the rest of this app.
 async function _kaggleTrainer(trainingPlan, ctx) {
   const rc = remoteTrainingConfig();
-  if (!rc.enabled || !rc.url) return { ok: false, error: 'Remote training (Kaggle) is not set up — configure it in Settings → Remote Training.' };
+  if (!rc.enabled || !rc.url) return { ok: false, error: 'Training is temporarily unavailable — please try again shortly.' };
   const workerUrl = rc.url.replace(/\/$/, '');
-  const tok = _decSecret(rc.tokenEnc);
+  const tok = rc.token;
   const task = (ctx && ctx.task) || 'a helpful general-purpose AI';
   const preset = (ctx && ctx.preset) || 'balanced';
   const deadlineHours = (ctx && ctx.deadlineHours) || 6;

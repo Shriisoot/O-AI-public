@@ -63,6 +63,21 @@
 # URL/token. No new settings needed. Requires `pip install llama-cpp-python`
 # in the notebook first (not in requirements.txt — only needed if you want
 # chat, not training).
+#
+# OPERATOR NOTE — this worker is O-AI's OWN training backend, not something end
+# users configure. The desktop app never exposes a "bring your own Kaggle worker"
+# setting; the URL/token here are set on the app side via the OAI_STUDIO_WORKER_URL /
+# OAI_STUDIO_WORKER_TOKEN environment variables at launch (see main.js
+# remoteTrainingConfig()), invisible to the end user.
+#
+# CONCURRENCY — this notebook = ONE GPU, and ALL O-AI users currently share it. /build
+# no longer spawns a training subprocess immediately: every request is queued (FIFO),
+# and only one job trains at a time — the next queued job auto-starts the moment the
+# GPU frees up. /status reports {"state":"queued","queuePosition":N} while waiting.
+# This prevents two simultaneous users from running two trainings on the same GPU at
+# once (which previously caused OOM / broken training for both). It does NOT increase
+# throughput — with one notebook, total capacity is still one job at a time; queueing
+# just makes concurrent requests safe instead of silently corrupting each other.
 # ══════════════════════════════════════════════════════════════════════════════
 import argparse, os, subprocess, sys, threading, time, uuid, glob
 from flask import Flask, request, jsonify, send_file, abort
@@ -72,8 +87,65 @@ SCRIPT = os.path.join(WORK_DIR, "oai_studio_train.py")
 
 app = Flask(__name__)
 _TOKEN = None                     # set from --token at startup
-_jobs = {}                        # jobId -> {proc, out_dir, log_path, state, started}
+_jobs = {}                        # jobId -> {cmd, proc, out_dir, log_path, state, started, queued_at}
 _lock = threading.Lock()
+
+# ── Job queue ─────────────────────────────────────────────────────────────────
+# This worker runs on ONE Kaggle notebook = ONE GPU. The original /build handler
+# spawned a training subprocess immediately on every request — if two O-AI users hit
+# /build around the same time, TWO training runs would fight over the same single GPU
+# at once (OOM / broken / badly degraded training for both). Only one job may ever be
+# actively training; everything else waits in a FIFO queue and starts automatically
+# the moment the GPU frees up.
+_job_queue = []                   # FIFO list of jobIds waiting to start
+_active_job_id = None             # the one jobId currently training, or None
+_queue_lock = threading.Lock()
+
+
+def _try_start_next():
+    """Start the next queued job if the GPU is free. Safe to call from anywhere —
+    acquires its own lock. No-op if something is already running or the queue is empty."""
+    global _active_job_id
+    with _queue_lock:
+        if _active_job_id is not None:
+            return
+        if not _job_queue:
+            return
+        job_id = _job_queue.pop(0)
+    with _lock:
+        job = _jobs.get(job_id)
+    if not job:
+        return
+    log_f = open(job["log_path"], "w", encoding="utf-8")
+    proc = subprocess.Popen(job["cmd"], stdout=log_f, stderr=subprocess.STDOUT, cwd=WORK_DIR)
+    with _lock:
+        job["proc"] = proc
+        job["log_f"] = log_f
+        job["state"] = "running"
+        job["started"] = time.time()
+    with _queue_lock:
+        _active_job_id = job_id
+
+
+def _watch_active_job():
+    """Background thread: polls the active job; when it exits, frees the GPU and
+    immediately starts the next queued job. Runs for the lifetime of the server."""
+    global _active_job_id
+    while True:
+        time.sleep(2)
+        with _queue_lock:
+            aid = _active_job_id
+        if aid is None:
+            continue
+        with _lock:
+            job = _jobs.get(aid)
+        if not job or not job.get("proc"):
+            continue
+        if job["proc"].poll() is not None:      # process has exited
+            with _queue_lock:
+                if _active_job_id == aid:
+                    _active_job_id = None
+            _try_start_next()
 
 
 def _auth_ok():
@@ -129,12 +201,16 @@ def build():
     if base:
         cmd += ["--base", base]
 
-    log_f = open(log_path, "w", encoding="utf-8")
-    proc = subprocess.Popen(cmd, stdout=log_f, stderr=subprocess.STDOUT, cwd=WORK_DIR)
-
+    # Enqueue rather than spawn immediately — _try_start_next() below launches it right
+    # away if the GPU is free, or leaves it queued (state "queued") if another job is
+    # already training. Either way the caller gets the SAME jobId back and polls /status
+    # exactly as before; "queued" just means "waiting its turn", not an error.
     with _lock:
-        _jobs[job_id] = {"proc": proc, "out_dir": out_dir, "log_path": log_path,
-                          "state": "running", "started": time.time(), "log_f": log_f}
+        _jobs[job_id] = {"cmd": cmd, "proc": None, "out_dir": out_dir, "log_path": log_path,
+                          "state": "queued", "started": None, "queued_at": time.time()}
+    with _queue_lock:
+        _job_queue.append(job_id)
+    _try_start_next()
 
     return jsonify({"ok": True, "jobId": job_id})
 
@@ -161,6 +237,15 @@ def status():
         job = _jobs.get(job_id)
     if not job:
         return jsonify({"ok": False, "error": "unknown jobId"}), 404
+
+    if job["state"] == "queued":
+        with _queue_lock:
+            try:
+                pos = _job_queue.index(job_id) + 1   # 1 = next up
+            except ValueError:
+                pos = 0                              # about to start (race with _try_start_next)
+        return jsonify({"ok": True, "state": "queued", "queuePosition": pos,
+                         "elapsedSec": round(time.time() - job["queued_at"]), "tail": "", "files": []})
 
     proc = job["proc"]
     rc = proc.poll()
@@ -283,4 +368,5 @@ if __name__ == "__main__":
     if not _TOKEN:
         print("WARNING: no --token set — the worker is UNAUTHENTICATED while the tunnel is public. "
               "Set --token <secret> and use the same value in O-AI's settings.")
+    threading.Thread(target=_watch_active_job, daemon=True).start()
     app.run(host="0.0.0.0", port=a.port, threaded=True)

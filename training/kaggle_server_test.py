@@ -85,12 +85,49 @@ try:
     st, body = req("GET", "/status?jobId=doesnotexist")
     check("unknown jobId returns 404", st == 404)
 
+    # ── Concurrency: this worker runs on ONE shared notebook = ONE GPU. Before the job
+    # queue was added, /build spawned a training subprocess immediately on every request
+    # — two users hitting /build around the same time would have run two trainings on the
+    # same GPU at once (OOM / broken training for both). Verify that no longer happens:
+    # the second job must wait in queue, not run concurrently, and must auto-start the
+    # moment the first finishes.
+    st, body1 = req("POST", "/build", {"task": "concurrent job A", "preset": "fast", "deadlineHours": 1})
+    check("concurrent job A accepted", st == 200 and body1.get("jobId"))
+    job_a = body1.get("jobId")
+    st, body2 = req("POST", "/build", {"task": "concurrent job B", "preset": "fast", "deadlineHours": 1})
+    check("concurrent job B accepted (submitted right after A)", st == 200 and body2.get("jobId"))
+    job_b = body2.get("jobId")
+
+    # Immediately after both are submitted — before the (near-instant) fake trainer can
+    # finish — job A should be running/done already and job B should still be queued
+    # (never "running" at the same moment as A, since the real notebook has one GPU).
+    st, sa = req("GET", "/status?jobId=" + job_a)
+    st, sb = req("GET", "/status?jobId=" + job_b)
+    check("job B is queued (not run concurrently with A)", sb.get("state") == "queued")
+    check("job B reports a queue position", sb.get("queuePosition", 0) >= 1)
+
+    # Poll job B until it moves off "queued" (auto-starts once A's fake trainer exits).
+    b_state = None
+    for _ in range(20):
+        st, sb = req("GET", "/status?jobId=" + job_b)
+        b_state = sb.get("state")
+        if b_state != "queued":
+            break
+        time.sleep(0.3)
+    check("job B auto-starts once the GPU frees up (leaves queued)", b_state in ("running", "done"))
+    for _ in range(20):
+        st, sb = req("GET", "/status?jobId=" + job_b)
+        if sb.get("state") == "done":
+            break
+        time.sleep(0.3)
+    check("job B eventually completes", sb.get("state") == "done")
+
 finally:
     proc.terminate()
     try: proc.wait(timeout=5)
     except Exception: proc.kill()
     shutil.rmtree(WORK, ignore_errors=True)
 
-total_checks = 9
+total_checks = 15
 print("\nRESULT: %d/%d passed" % (total_checks - len(fails), total_checks))
 sys.exit(1 if fails else 0)

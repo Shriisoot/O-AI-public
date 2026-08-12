@@ -1349,15 +1349,6 @@ html,body,.auth-inp,.auth-tab,.auth-submit,.ob-inp,.ob-btn,.finput,.tbtn,button,
           <div class="srow"><div class="sinfo"><div class="sname">Auth token (optional)</div><div class="sdesc">Sent as a Bearer token. Stored encrypted with your OS keystore — never in plain text.</div></div><input type="password" class="sinput" id="remote-token" placeholder="leave blank to keep current" autocomplete="off" style="width:230px;"/></div>
           <div class="srow"><div class="sinfo"><div class="sname">Connection</div><div class="sdesc" id="remote-status">Not tested.</div></div><div style="display:flex;gap:8px;"><button class="sbtn" id="remote-test-btn">Test connection</button><button class="sbtn" id="remote-save-btn">Save</button></div></div>
         </div>
-        <div class="sgroup">
-          <div class="sgroup-title">🚀 Remote Training (Kaggle GPU)</div>
-          <div class="srow"><div class="sinfo"><div class="sname">Route O-AI Studio builds to a Kaggle GPU</div><div class="sdesc">When a Studio build genuinely needs fine-tuning, run it on your Kaggle notebook's GPU instead of locally. See training/kaggle_server.py for the notebook-side setup (Flask + a free cloudflared tunnel — no account needed). Off by default.</div></div><div class="tog" id="tog-remote-train"></div></div>
-          <div class="srow"><div class="sinfo"><div class="sname">Worker URL</div><div class="sdesc">The cloudflared tunnel URL your Kaggle notebook printed, e.g. https://random-words.trycloudflare.com</div></div><input type="text" class="sinput" id="remote-train-url" placeholder="https://…trycloudflare.com" autocomplete="off" style="width:230px;"/></div>
-          <div class="srow"><div class="sinfo"><div class="sname">Worker token</div><div class="sdesc">Must match the --token you started kaggle_server.py with. Stored encrypted with your OS keystore.</div></div><input type="password" class="sinput" id="remote-train-token" placeholder="leave blank to keep current" autocomplete="off" style="width:230px;"/></div>
-          <div class="srow"><div class="sinfo"><div class="sname">Preset</div><div class="sdesc">Model size for remote builds — fast (3B) · balanced (7B) · max (14B)</div></div><select class="sselect" id="remote-train-preset"><option value="fast">fast</option><option value="balanced" selected>balanced</option><option value="max">max</option></select></div>
-          <div class="srow"><div class="sinfo"><div class="sname">Deadline (hours)</div><div class="sdesc">Stop and export early rather than run past your Kaggle session limit</div></div><input type="number" class="sinput" id="remote-train-deadline" value="6" min="1" max="24" style="width:80px;"/></div>
-          <div class="srow"><div class="sinfo"><div class="sname">Connection</div><div class="sdesc" id="remote-train-status">Not tested.</div></div><div style="display:flex;gap:8px;"><button class="sbtn" id="remote-train-test-btn">Test connection</button><button class="sbtn" id="remote-train-save-btn">Save</button></div></div>
-        </div>
       </div>
       <div class="spane" id="st-voice">
         <!-- Microphone -->
@@ -2031,8 +2022,8 @@ function stdOpts(){
   var o={name:__stdBlueprint&&__stdBlueprint.name};
   if(__stdDatasetFiles.length)o.datasetFiles=__stdDatasetFiles.map(f=>({name:f.name,content:f.content}));
   // Only meaningful when Settings → Remote Training (Kaggle) is enabled; ignored otherwise.
-  if(DATA.remoteTrainPreset)o.trainingPreset=DATA.remoteTrainPreset;
-  if(DATA.remoteTrainDeadline)o.trainingDeadlineHours=DATA.remoteTrainDeadline;
+  // Training compute is O-AI's own backend, not user-configurable — no preset/deadline
+  // fields here; the worker applies its own sensible defaults.
   return o;
 }
 // Shared status writer — every Studio path reports SOMETHING. Silent no-ops were the #1
@@ -3901,36 +3892,9 @@ async function initRemoteCompute(){
   });
 }
 
-// ── Remote TRAINING settings (O-AI Studio builds → Kaggle GPU worker) ──────
-async function initRemoteTraining(){
-  if(!OAI||!OAI.remoteTrainingGet)return;
-  const tog=$('tog-remote-train'),url=$('remote-train-url'),tok=$('remote-train-token'),stEl=$('remote-train-status');
-  const presetSel=$('remote-train-preset'),deadlineInp=$('remote-train-deadline');
-  let cfg={enabled:false,url:'',hasToken:false};
-  try{cfg=await OAI.remoteTrainingGet()||cfg;}catch(_){}
-  if(tog)tog.classList.toggle('on',!!cfg.enabled);
-  if(url)url.value=cfg.url||'';
-  if(tok)tok.placeholder=cfg.hasToken?'•••••• (saved — blank keeps it)':'leave blank if none';
-  if(stEl)stEl.textContent=cfg.enabled?(cfg.url?'Enabled → '+cfg.url:'Enabled (set a URL)'):'Off.';
-  if(presetSel&&DATA.remoteTrainPreset)presetSel.value=DATA.remoteTrainPreset;
-  if(deadlineInp&&DATA.remoteTrainDeadline)deadlineInp.value=DATA.remoteTrainDeadline;
-  if(tog)tog.addEventListener('click',()=>tog.classList.toggle('on'));
-  async function save(){
-    const r=await OAI.remoteTrainingSet({enabled:$('tog-remote-train').classList.contains('on'),url:(url.value||'').trim(),token:tok.value});
-    if(tok)tok.value='';
-    DATA.remoteTrainPreset=presetSel?presetSel.value:'balanced';
-    DATA.remoteTrainDeadline=deadlineInp?Number(deadlineInp.value)||6:6;
-    if(OAI)try{await OAI.writeStore(DATA);}catch(_){}
-    if(r&&r.ok){ if(tok)tok.placeholder=r.hasToken?'•••••• (saved — blank keeps it)':'leave blank if none'; notify('Remote training settings saved.'); if(stEl)stEl.textContent=r.enabled?(r.url?'Enabled → '+r.url:'Enabled (set a URL)'):'Off.'; }
-    return r;
-  }
-  $('remote-train-save-btn')?.addEventListener('click',save);
-  $('remote-train-test-btn')?.addEventListener('click',async()=>{
-    if(stEl)stEl.textContent='Testing…';
-    const r=await OAI.remoteTrainingTest({url:(url.value||'').trim(),token:tok.value});
-    if(stEl){ if(r&&r.ok)stEl.innerHTML='<span style="color:var(--green)">✓ Connected — '+esc(r.app||'worker')+'</span>'; else stEl.innerHTML='<span style="color:var(--red-c)">✗ '+esc((r&&r.error)||'unreachable')+'</span>'; }
-  });
-}
+// Remote-training Settings panel removed — Studio's training compute is O-AI's own
+// backend infrastructure, not something end users configure. See main.js
+// remoteTrainingConfig() (env-var-backed, operator-only).
 
 // ── Cloud AI providers (bring your own API key) ─────────────────────
 let __provState=null;
@@ -4248,7 +4212,6 @@ function _fmtGsc(sm,site){
 function initSettings(){
   document.querySelectorAll('.stab[data-pane]').forEach(t=>t.addEventListener('click',()=>{document.querySelectorAll('.stab').forEach(s=>s.classList.remove('act'));document.querySelectorAll('.spane').forEach(s=>s.classList.remove('act'));t.classList.add('act');const p=$(t.dataset.pane);if(p)p.classList.add('act');}));
   try{initRemoteCompute();}catch(_){}
-  try{initRemoteTraining();}catch(_){}
   try{initProviders();}catch(_){}
   [['sl-cpu','sv-cpu'],['sl-ram','sv-ram'],['sl-spd','sv-spd'],['sl-fs','sv-fs']].forEach(([s,v])=>{const sl=$(s),sv=$(v);if(sl&&sv)sl.addEventListener('input',()=>sv.textContent=sl.value);});
   $('sl-fs')?.addEventListener('input',()=>document.body.style.fontSize=$('sl-fs').value+'px');

@@ -58,10 +58,8 @@ contextBridge.exposeInMainWorld('oai', {
   remoteGet:          ()=>ipcRenderer.invoke('remote-get'),
   remoteSet:          o=>ipcRenderer.invoke('remote-set',o),
   remoteTest:         o=>ipcRenderer.invoke('remote-test',o||{}),
-  // Remote TRAINING (O-AI Studio builds routed to a Kaggle GPU worker)
-  remoteTrainingGet:  ()=>ipcRenderer.invoke('remote-training-get'),
-  remoteTrainingSet:  o=>ipcRenderer.invoke('remote-training-set',o),
-  remoteTrainingTest: o=>ipcRenderer.invoke('remote-training-test',o||{}),
+  // Note: Studio training compute is O-AI's own backend, not user-configurable — no
+  // remote-training-* IPC exposed here on purpose (see main.js remoteTrainingConfig()).
   // Cloud AI providers (bring your own API key — Claude/GPT/Gemini/…)
   providersGet:       ()=>ipcRenderer.invoke('providers-get'),
   providersSet:       o=>ipcRenderer.invoke('providers-set',o),
