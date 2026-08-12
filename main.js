@@ -4334,6 +4334,19 @@ function _decSecretOrPlain(s) {
   if (s.startsWith('enc:') || s.startsWith('b64:')) return _decSecret(s);
   return s;
 }
+
+// Safely embed arbitrary text inside a PowerShell DOUBLE-QUOTED string ("...") for the
+// several `powershell -Command "${ps}"` invocations elsewhere in this file. PowerShell
+// double-quoted strings interpolate `$variable` and evaluate `$(expression)` subexpressions
+// — meaning a value like `$(Start-Process calc)` embedded in one of these strings would
+// EXECUTE as PowerShell code even with the closing `"` itself properly escaped/handled.
+// Backtick is PowerShell's own escape character; escaping backtick, `$`, and `"` (backtick
+// FIRST, since it's the escape char itself) is the standard, correct way to neutralize this.
+// Only apply to genuinely external/caller-controlled text — not to values the app itself
+// constructs from fixed enums (those don't need it and escaping could change their meaning).
+function _psEscapeDq(s) {
+  return String(s == null ? '' : s).replace(/`/g, '``').replace(/\$/g, '`$').replace(/"/g, '`"');
+}
 function remoteConfig() { const s = readStore() || {}; return s.remoteCompute || { enabled: false, url: '', tokenEnc: null }; }
 function saveRemoteConfig(cfg) { const s = readStore() || {}; s.remoteCompute = cfg; writeStore(s); flushStoreSync(); }
 function _postJson(targetUrl, bodyObj, token, timeoutMs) {
@@ -6402,7 +6415,7 @@ ipcMain.handle('desktop-type', async (_, { text }) => {
     if (process.platform === 'win32') {
       const b64 = Buffer.from(String(text || ''), 'utf16le').toString('base64');
       if (!_sendInput('ty ' + b64)) {
-        const safe = (text||'').replace(/"/g,"'").replace(/[+^%~(){}[\]]/g,(c)=>'{'+c+'}');
+        const safe = _psEscapeDq((text||'').replace(/"/g,"'").replace(/[+^%~(){}[\]]/g,(c)=>'{'+c+'}'));
         const ps = `Add-Type -AssemblyName System.Windows.Forms;[System.Windows.Forms.SendKeys]::SendWait("${safe}")`;
         await new Promise((res,rej) => cp.exec(`powershell -NoProfile -Command "${ps}"`, (e)=>e?rej(e):res()));
       }
@@ -6416,7 +6429,11 @@ ipcMain.handle('desktop-hotkey', async (_, { keys }) => {
   if (!_pcControlAllowed()) return { ok:false, error: PC_CONSENT_ERR, needConsent:true };
   try {
     if (process.platform === 'win32') {
-      const ps = `Add-Type -AssemblyName System.Windows.Forms;[System.Windows.Forms.SendKeys]::SendWait("${keys}")`;
+      // keys uses SendKeys' own combinator syntax (^c, %{F4}, +{TAB}, etc.) — _psEscapeDq only
+      // touches backtick/$/" (never part of valid SendKeys syntax), so legitimate hotkeys pass
+      // through unchanged while `$(...)`-style PowerShell injection is neutralized.
+      const safeKeys = _psEscapeDq(keys);
+      const ps = `Add-Type -AssemblyName System.Windows.Forms;[System.Windows.Forms.SendKeys]::SendWait("${safeKeys}")`;
       await new Promise((res,rej) => cp.exec(`powershell -NoProfile -Command "${ps}"`, (e)=>e?rej(e):res()));
     }
     return { ok:true };
