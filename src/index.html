@@ -1005,7 +1005,13 @@ html,body,.auth-inp,.auth-tab,.auth-submit,.ob-inp,.ob-btn,.finput,.tbtn,button,
             <div style="font-size:11px;font-weight:600;color:var(--text2)">Agent Persona / Trained Knowledge</div>
             <select class="sselect" id="agent-module-sel" style="width:100%;"><option value="">Default (General Assistant)</option></select>
           </div>
-          <div style="font-size:13px;font-weight:700;color:var(--bright)">Task</div>
+          <div style="font-size:13px;font-weight:700;color:var(--bright);display:flex;justify-content:space-between;align-items:center;">
+            <span>Task</span>
+            <button id="agent-mic-btn" title="Dictate the task — press once to start, again to stop" style="padding:4px 10px;border-radius:16px;border:1px solid var(--border2);background:var(--s2);color:var(--text2);font-size:11px;cursor:pointer;display:inline-flex;align-items:center;gap:5px;transition:all .15s;">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+              <span id="agent-mic-lbl">Speak</span>
+            </button>
+          </div>
           <textarea id="agent-task-inp" placeholder="Ask anything or give a task:&#10;• What's on my screen?&#10;• Send an email to john@example.com&#10;• Create a folder called Projects&#10;• What is the best Python framework?" style="height:90px;resize:none;padding:10px;border-radius:8px;border:1px solid var(--border2);background:var(--bg);color:var(--text);font-size:12px;line-height:1.6;font-family:inherit;pointer-events:auto;"></textarea>
           <button id="agent-start-btn" disabled style="padding:9px;border-radius:8px;border:none;background:var(--bright);color:#000;font-size:12px;font-weight:700;cursor:not-allowed;opacity:.4">Start Task</button>
           <div style="display:flex;gap:6px;">
@@ -2360,6 +2366,29 @@ function launchUI(){
     // Wire mic button and wake test
     var _at=document.getElementById('agent-toggle-btn'); if(_at)_at.addEventListener('click',function(){setAgentMode(!agentActive);});
     var _as=document.getElementById('agent-start-btn');  if(_as)_as.addEventListener('click',runAgentTask);
+    // ── Agent mic (dictate the task, don't auto-send) ─────────────────
+    (function(){
+      var _mb=document.getElementById('agent-mic-btn'), _ml=document.getElementById('agent-mic-lbl');
+      if(!_mb) return;
+      async function _setMicUI(on){
+        if(on){ _mb.style.background='rgba(52,211,153,.18)'; _mb.style.color='#34d399'; _mb.style.borderColor='rgba(52,211,153,.55)'; if(_ml)_ml.textContent='Listening… tap to stop'; }
+        else  { _mb.style.background='var(--s2)'; _mb.style.color='var(--text2)'; _mb.style.borderColor='var(--border2)'; if(_ml)_ml.textContent='Speak'; }
+      }
+      _mb.addEventListener('click', async function(){
+        try{
+          if(!voiceOn){
+            window._agentMicRoute=true;              // route the next transcript to agent-task-inp
+            await toggleVoice();
+            _setMicUI(!!voiceOn);
+            if(!voiceOn) window._agentMicRoute=false; // startup failed — reset
+          } else {
+            await toggleVoice();
+            window._agentMicRoute=false;
+            _setMicUI(false);
+          }
+        }catch(e){ window._agentMicRoute=false; _setMicUI(false); notify('Mic failed: '+e.message,'var(--red-c)'); }
+      });
+    })();
     // Enter submits the agent task; Shift+Enter inserts a newline
     var _ati=document.getElementById('agent-task-inp');
     if(_ati) _ati.addEventListener('keydown',function(e){
@@ -2866,10 +2895,15 @@ async function sendMsg(){
         if(isAction && !isChat && !agentActive){
           try{ setAgentMode(true); }catch(_){}
           addMsg('ai','<em style="color:var(--accent);">↪ Auto-agent: this looks like a task, switching to Agent Mode.</em>');
-          // Route the same prompt to the agent input + kick it off.
+          // Route the same prompt to the agent input + kick it off. (id is agent-task-inp
+          // — was 'agent-input' in the original write, which silently no-op'd — the runAgentTask
+          // then had to fall back to its own read of the empty box and asked the user to type
+          // it again. Fixed now: value + input event so any listeners hydrate.)
           try{
-            var aIn=document.getElementById('agent-input');
-            if(aIn){ aIn.value=txt; }
+            var aIn=document.getElementById('agent-task-inp');
+            if(aIn){ aIn.value=txt; try{ aIn.dispatchEvent(new Event('input',{bubbles:true})); }catch(_){}
+              var _sb=document.getElementById('agent-start-btn');
+              if(_sb){ _sb.disabled=false; _sb.style.cursor='pointer'; _sb.style.opacity='1'; } }
           }catch(_){}
           setTimeout(function(){ try{ runAgentTask(); }catch(_){} }, 200);
           sending=false; if(OAI)try{OAI.setTrayStatus('idle');}catch{};
@@ -4367,11 +4401,24 @@ function initSettings(){
       await applyShadow();
     });
     pickBtn.addEventListener('click', async()=>{
-      if(!OAI||!OAI.browseGguf) return;
-      try{ var res=await OAI.browseGguf(); if(!res||!res.path) return;
-        DATA.shadowRun.draftPath=res.path; pathEl.value=res.path.split(/[\\/]/).pop();
-        if(OAI) try{ await OAI.writeStore(DATA);}catch{}
-        if(DATA.shadowRun.enabled) await applyShadow(); }catch(_){}
+      if(!OAI||!OAI.browseGguf){ stEl.textContent='⚠ browseGguf unavailable — restart the app so the new preload loads.'; return; }
+      var res;
+      try{ res=await OAI.browseGguf(); }
+      catch(e){ stEl.textContent='⚠ File picker failed: '+e.message; console.warn('browseGguf threw',e); return; }
+      // dialog was cancelled → don't overwrite anything, but tell the user why nothing happened
+      if(!res){ stEl.textContent='(no file chosen)'; return; }
+      // handle BOTH shapes: {ok:true,path} (current) and {filePath} / {file} (defensive)
+      var picked = res.path || res.filePath || res.file || (Array.isArray(res.filePaths)?res.filePaths[0]:null);
+      if(!picked){ stEl.textContent='(no file chosen — dialog returned '+JSON.stringify(res).slice(0,80)+')'; return; }
+      DATA.shadowRun.draftPath=picked;
+      pathEl.value=picked.split(/[\\/]/).pop();
+      pathEl.title=picked;                   // full path on hover
+      stEl.textContent='Draft selected: '+pathEl.value+(DATA.shadowRun.enabled?' — loading…':' — turn on Shadow Run to load it.');
+      if(OAI){ try{ await OAI.writeStore(DATA); }catch(e){ console.warn('writeStore failed',e); } }
+      if(DATA.shadowRun.enabled){
+        try{ await applyShadow(); }
+        catch(e){ stEl.textContent='⚠ Load failed: '+e.message; console.warn('applyShadow threw',e); }
+      }
     });
     refreshStatus();
   })();
@@ -9379,6 +9426,19 @@ function handleTranscribedUtterance(text,buf){
     learnFromAgentChat(text).catch(function(){});
     var _slbl=document.getElementById('silent-learn-log');
     if(_slbl){ _slbl.textContent='Heard: "'+text.substring(0,60)+(text.length>60?'…':'')+'"'; }
+    return;
+  }
+  // Agent-mic mode: route dictation to the agent task box, don't auto-send.
+  // Lets the user speak the task, review/edit, and press Start Task themselves.
+  if(window._agentMicRoute){
+    var ai=document.getElementById('agent-task-inp');
+    if(ai){
+      var _cur=(ai.value||'').trim();
+      ai.value=(_cur?_cur+' ':'')+text;
+      try{ ai.dispatchEvent(new Event('input',{bubbles:true})); }catch(_){}
+      var _sb=document.getElementById('agent-start-btn');
+      if(_sb){ _sb.disabled=false; _sb.style.cursor='pointer'; _sb.style.opacity='1'; }
+    }
     return;
   }
   var i=document.getElementById('msg-inp');
