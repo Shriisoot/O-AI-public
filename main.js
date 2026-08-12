@@ -1207,11 +1207,39 @@ function createWindow() {
       preload: path.join(__dirname,'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
-      webSecurity: false,
-      allowRunningInsecureContent: true,
+      // sandbox:true + webSecurity:true (the defaults) — the app previously ran with
+      // webSecurity:false + allowRunningInsecureContent:true and no sandbox, which:
+      //  (a) disabled the Same-Origin Policy for the WHOLE renderer (any script that ever
+      //      runs here — including third-party HTML previewed in O-Code — could fetch/XHR
+      //      cross-origin and read the response, bypassing CORS entirely), and
+      //  (b) meant the O-Code preview <iframe> (which loads AI/user-generated HTML/JS,
+      //      see oc-preview-frame) had no origin isolation from the parent app, so a
+      //      malicious/compromised preview could reach window.parent.oai.* — the FULL
+      //      IPC surface (file write, shell, email) — with zero sandboxing.
+      // preload.js only requires 'electron' (contextBridge/ipcRenderer), so sandbox:true
+      // doesn't break anything here.
+      sandbox: true,
+      webSecurity: true,
       backgroundThrottling: false,     // keep the UI smooth (no timer/animation throttling when unfocused)
     }
+  });
+  // Navigation guard: this is a frameless window (no URL bar), so if anything ever
+  // achieved script execution in the renderer, an unguarded top-level navigation could
+  // silently redirect the whole app to a phishing page with no visual indicator. Only
+  // allow navigation within our own local server origin; anything else opens in the
+  // system browser instead (which DOES show a URL bar) and the in-app navigation is
+  // cancelled. Same treatment for window.open()-style new windows.
+  mainWindow.webContents.on('will-navigate', (e, url) => {
+    try {
+      const u = new URL(url);
+      if (u.hostname === 'localhost' && u.protocol === 'http:') return; // our own served app
+    } catch (_) {}
+    e.preventDefault();
+    try { shell.openExternal(url); } catch (_) {}
+  });
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    try { shell.openExternal(url); } catch (_) {}
+    return { action: 'deny' };
   });
   // Show the finished frame in one go — smoother launch than watching it draw.
   mainWindow.once('ready-to-show', () => { try { mainWindow.show(); mainWindow.focus(); } catch {} });
@@ -1274,7 +1302,7 @@ function createPetWindow() {
         preload: path.join(__dirname, 'pet-preload.js'),
         contextIsolation: true,
         nodeIntegration: false,
-        sandbox: false,
+        sandbox: true,   // pet-preload.js only requires 'electron' — sandbox-compatible
       }
     });
     petWindow.setIgnoreMouseEvents(false);
@@ -4730,7 +4758,10 @@ ipcMain.handle('gsc-auth-start', async () => {
       const port = server.address().port;
       const redirectUri = 'http://127.0.0.1:' + port;
       const authUrl = searchConsole.buildAuthUrl(clientId, redirectUri);
-      authWin = new BrowserWindow({ width: 520, height: 680, title: 'Connect Google Search Console', autoHideMenuBar: true, webPreferences: { nodeIntegration: false, contextIsolation: true } });
+      // No preload here on purpose — Google's real OAuth page is loaded directly, and with
+      // no contextBridge exposed there's nothing on window for that page to call into even
+      // if it were somehow malicious. sandbox+webSecurity explicit for auditability.
+      authWin = new BrowserWindow({ width: 520, height: 680, title: 'Connect Google Search Console', autoHideMenuBar: true, webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true } });
       authWin.loadURL(authUrl);
       authWin.on('closed', () => { authWin = null; if (!done) { done = true; try { server.close(); } catch (_) {} resolve({ ok: false, error: 'Sign-in window was closed before finishing.' }); } });
     });
@@ -6117,7 +6148,7 @@ function ensureAgentCursor() {
   if (!agentCursorEnabled()) return null;
   if (agentCursorWindow && !agentCursorWindow.isDestroyed()) return agentCursorWindow;
   try {
-    agentCursorWindow = new BrowserWindow({ width: 46, height: 60, frame: false, transparent: true, alwaysOnTop: true, skipTaskbar: true, resizable: false, focusable: false, hasShadow: false, show: false, webPreferences: { preload: path.join(__dirname, 'agent-cursor-preload.js') } });
+    agentCursorWindow = new BrowserWindow({ width: 46, height: 60, frame: false, transparent: true, alwaysOnTop: true, skipTaskbar: true, resizable: false, focusable: false, hasShadow: false, show: false, webPreferences: { preload: path.join(__dirname, 'agent-cursor-preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
     agentCursorWindow.setIgnoreMouseEvents(true, { forward: true }); // click-through — never blocks the agent's own clicks
     try { agentCursorWindow.setAlwaysOnTop(true, 'screen-saver'); } catch (_) {}
     agentCursorWindow.loadFile(path.join(__dirname, 'src', 'agent-cursor.html'));
