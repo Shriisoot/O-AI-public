@@ -6,6 +6,8 @@ const os   = require('os');
 const fs   = require('fs');
 const https = require('https');
 const http  = require('http');
+const dns   = require('dns');
+const net   = require('net');
 const { exec, spawn, execSync, execFile } = require('child_process');
 const cp = { spawn, exec, execSync, execFile };
 let nodemailer = null;
@@ -464,10 +466,67 @@ function _networkAllowed() {
 }
 const NETWORK_OFF_ERR = 'Network access is off. Turn on "Allow O-AI to access the internet" in Settings → Privacy to let O-AI use the web.';
 
-// ── Web fetch ─────────────────────────────────────────────────────
-function fetchUrl(url, maxBytes = 300000, timeoutMs = 20000, _redirs = 0) {
+// ── SSRF guard ────────────────────────────────────────────────────
+// fetchUrl is the chokepoint for the agent's web research (read_website, web_search,
+// deep_research) — and the URLs it's given can be MODEL-DIRECTED, which (per the prompt-
+// injection threat model already established for the XSS fix earlier) means indirectly
+// ATTACKER-directed: a malicious webpage could steer the agent into fetching an internal
+// address (the user's router admin panel, another device on the LAN, a cloud metadata
+// endpoint if ever run in a VM) and have the results flow back into the conversation. There
+// is no legitimate reason for "read this public webpage for research" to ever need to reach
+// a private/loopback/link-local address, so those are blocked outright rather than allowed
+// with a warning.
+function _isPrivateOrReservedIp(ip) {
+  const kind = net.isIP(ip);
+  if (kind === 4) {
+    const o = ip.split('.').map(Number);
+    if (o.length !== 4 || o.some(n => Number.isNaN(n))) return true; // malformed — fail closed
+    if (o[0] === 127) return true;                                   // loopback
+    if (o[0] === 10) return true;                                    // 10.0.0.0/8
+    if (o[0] === 172 && o[1] >= 16 && o[1] <= 31) return true;        // 172.16.0.0/12
+    if (o[0] === 192 && o[1] === 168) return true;                   // 192.168.0.0/16
+    if (o[0] === 169 && o[1] === 254) return true;                   // 169.254.0.0/16 (link-local, incl. cloud metadata)
+    if (o[0] === 0) return true;                                     // 0.0.0.0/8
+    if (o[0] >= 224) return true;                                    // multicast/reserved (224+)
+    return false;
+  }
+  if (kind === 6) {
+    const low = ip.toLowerCase();
+    if (low === '::1') return true;                                  // loopback
+    if (low.startsWith('fc') || low.startsWith('fd')) return true;    // fc00::/7 unique local
+    if (low.startsWith('fe8') || low.startsWith('fe9') || low.startsWith('fea') || low.startsWith('feb')) return true; // fe80::/10 link-local
+    if (low.startsWith('::ffff:')) return _isPrivateOrReservedIp(low.slice(7)); // IPv4-mapped
+    return false;
+  }
+  return true; // not a recognizable IP — fail closed
+}
+function _assertPublicHost(urlStr) {
   return new Promise((resolve, reject) => {
-    if (!_networkAllowed()) { reject(new Error(NETWORK_OFF_ERR)); return; }
+    let u; try { u = new URL(urlStr); } catch { return reject(new Error('Bad URL')); }
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return reject(new Error('Only http/https URLs are allowed'));
+    const host = u.hostname;
+    if (net.isIP(host)) {
+      if (_isPrivateOrReservedIp(host)) return reject(new Error('Blocked: URL points to a private/internal address'));
+      return resolve();
+    }
+    if (/^localhost$/i.test(host)) return reject(new Error('Blocked: URL points to a private/internal address'));
+    dns.lookup(host, { all: true }, (err, addrs) => {
+      if (err) return reject(err); // DNS failure — let the caller's normal error path handle it
+      if (!addrs || !addrs.length) return reject(new Error('Could not resolve host'));
+      if (addrs.some(a => _isPrivateOrReservedIp(a.address))) return reject(new Error('Blocked: URL resolves to a private/internal address'));
+      resolve();
+    });
+  });
+}
+
+// ── Web fetch ─────────────────────────────────────────────────────
+// SSRF guard applies on the INITIAL call and every recursive redirect-hop call (fetchUrl
+// calls itself with the redirect target below), so a malicious/compromised remote server
+// can't bounce the fetch into the internal network via a 3xx redirect either.
+async function fetchUrl(url, maxBytes = 300000, timeoutMs = 20000, _redirs = 0) {
+  if (!_networkAllowed()) throw new Error(NETWORK_OFF_ERR);
+  await _assertPublicHost(url);
+  return new Promise((resolve, reject) => {
     let proto;
     try { proto = url.startsWith('https') ? https : http; } catch { return reject(new Error('Bad URL')); }
     const req = proto.get(url, {
