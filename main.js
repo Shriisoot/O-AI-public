@@ -2253,16 +2253,44 @@ function startOaiBridge() {
     initStudio(); // M25: O-AI Studio (AI creation platform — builder + planners + blueprint + validation + library)
     initRag().catch(e => log('[rag] init failed: ' + e.message));
   }
-  const setCors = (res) => {
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  // This bridge previously had NO origin/auth check at all, with Access-Control-Allow-Origin:'*'.
+  // Binding to 127.0.0.1 only blocks OTHER MACHINES on the network — it does NOT stop a webpage
+  // open in the user's regular browser from reaching it: browsers freely allow fetch()/XHR to
+  // localhost ports from any origin, and the request (with its side effects — /agent-task hands
+  // a goal straight to Agent Mode, /email sends real mail via the user's SMTP, /sync/* takes a
+  // passphrase, /permissions can grant permissions) executes on the SERVER before CORS ever
+  // decides whether the page's JS is allowed to read the response. This is the same class of
+  // vulnerability behind several real-world local-bridge CVEs (e.g. early Ollama).
+  //
+  // Fix: only requests whose Origin header identifies them as coming from OUR extension
+  // (chrome-extension://<id> — a scheme a normal webpage's JS cannot spoof; Chrome sets it
+  // authoritatively for extension-initiated fetches) are served. Requests with NO Origin header
+  // (same-machine tools, curl, direct navigation) are still allowed — full closure of that gap
+  // needs a shared-secret handshake with the extension, which is a larger follow-up; this closes
+  // the primary, highest-severity threat (any malicious webpage) today.
+  const _bridgeOriginOk = (req) => {
+    const origin = req.headers && req.headers.origin;
+    if (!origin) return true;                      // no Origin header — not a cross-origin browser fetch
+    return origin.startsWith('chrome-extension://');
   };
-  const sendJson = (res, code, obj) => { setCors(res); res.writeHead(code, {'Content-Type':'application/json'}); res.end(JSON.stringify(obj)); };
   oaiBridge = http.createServer((req, res) => {
+    // setCors/sendJson are (re)defined per-request so they close over THIS request's actual
+    // Origin header — every existing call site below (sendJson(res, code, obj), 2-3 args, no
+    // req) keeps working unchanged, now correctly echoing the specific chrome-extension://
+    // origin (required for the extension's fetch() to be allowed to read the response) instead
+    // of the old blanket '*'.
+    const origin = req.headers && req.headers.origin;
+    const originIsExtension = !!origin && origin.startsWith('chrome-extension://');
+    const setCors = (res2) => {
+      res2.setHeader('Access-Control-Allow-Origin', originIsExtension ? origin : 'null');
+      res2.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+      res2.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    };
+    const sendJson = (res2, code, obj) => { setCors(res2); res2.writeHead(code, {'Content-Type':'application/json'}); res2.end(JSON.stringify(obj)); };
     const url = (req.url || '').split('?')[0];
     _lastBridgeReq = Date.now(); // heartbeat: the extension polls /status, so this ≈ extension activity
     if (req.method === 'OPTIONS') { setCors(res); res.writeHead(204); res.end(); return; }
+    if (!_bridgeOriginOk(req)) { res.writeHead(403, {'Content-Type':'application/json'}); res.end(JSON.stringify({ ok:false, error:'origin not allowed' })); return; }
 
     if (req.method === 'GET' && url === '/status') {
       getEngine().then(e => {
