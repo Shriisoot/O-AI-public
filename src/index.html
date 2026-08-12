@@ -2754,7 +2754,12 @@ function updateChatHdr(p){
 function renderMsgs(p){
   const el=$('messages');if(!el)return;el.innerHTML='';
   if(!p.messages||!p.messages.length){addMsg('ai','Hey! I\'m O\u2011AI \u2014 running entirely on your machine, nothing leaves your device.\n\nI can:\n\u2022 <strong>Chat</strong> with real AI when a model is loaded\n\u2022 <strong>Browse websites</strong> and use that info in our conversation\n\u2022 <strong>Open apps</strong>: "Open Spotify", "Open Chrome"\n\u2022 <strong>Attach files</strong> \u2014 images, code, documents (use the paperclip)\n\u2022 <strong>Run system tasks</strong>: take screenshots, set volume\n\n<em style="color:var(--text3)">Load a model in Model Manager for full AI.</em>');return;}
-  p.messages.forEach(m=>addMsg(m.role==='user'?'usr':'ai',m.content,m.attachments));
+  // SECURITY: stored message content is always PLAIN TEXT (every .push({role:...,content:...})
+  // site strips tags or stores raw user/model text — never trusted HTML). Escape before handing
+  // to addMsg's innerHTML sink, or a model reply that was prompt-injected via a web page it read
+  // (read_website/web_search/deep_research) could carry live HTML (e.g. <img onerror=...>) that
+  // executes with full access to window.oai.* — the privileged IPC bridge — on every reload.
+  p.messages.forEach(m=>addMsg(m.role==='user'?'usr':'ai',esc(m.content).replace(/\n/g,'<br>'),m.attachments));
 }
 
 function addMsg(role,html,attachments){
@@ -3158,7 +3163,12 @@ ${actCtx}
 
   reply=enforceIdentity(reply);
   if(te)te.remove();
-  addMsg('ai',reply.replace(/\n/g,'<br>'));
+  // SECURITY: reply is the model's own generated text — it can be influenced by content the
+  // agent read from the web (read_website/web_search/deep_research put page text directly into
+  // the model's context). A page could prompt-inject the model into echoing raw HTML/event
+  // handlers; escape before the innerHTML sink so that can never execute with access to
+  // window.oai.* (file write, shell exec, email — the full IPC bridge).
+  addMsg('ai',esc(reply).replace(/\n/g,'<br>'));
   if(window.setPetMood) setPetMood('happy',3500);
   if(p){p.messages.push({role:'assistant',content:reply});if(OAI)try{OAI.writeStore(DATA);}catch{}}
   if(SESSION&&!SESSION.isAdmin&&SESSION.tokens!==-1)await spendTokens(cost);
