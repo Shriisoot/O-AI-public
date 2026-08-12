@@ -33,7 +33,15 @@ function verifyPass(password, stored) {
       const [salt, key] = stored.split(':');
       crypto.scrypt(password, salt, 64, (err, d) => {
         if (err) return resolve(false);
-        resolve(d.toString('hex') === key);
+        // Timing-safe comparison: plain === can short-circuit on the first differing byte,
+        // in principle leaking information about how many leading bytes of the derived key
+        // matched via response-time differences. crypto.timingSafeEqual compares in constant
+        // time regardless of where the buffers diverge. Buffers must be equal length (or it
+        // throws) — a malformed/wrong-length stored hash just fails closed as "no match".
+        let keyBuf;
+        try { keyBuf = Buffer.from(key, 'hex'); } catch { return resolve(false); }
+        if (keyBuf.length !== d.length) return resolve(false);
+        resolve(crypto.timingSafeEqual(d, keyBuf));
       });
     } catch { resolve(false); }
   });
