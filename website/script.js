@@ -30,6 +30,13 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { ConvexGeometry } from 'three/addons/geometries/ConvexGeometry.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+// Firebase (waitlist backend) — full-URL CDN imports so no importmap entry is needed.
+// Version pinned deliberately (Firebase's CDN serves exact versions only, no "latest"
+// alias) — bump both URLs together if you want a newer SDK; check
+// https://firebase.google.com/docs/web/setup for the current release.
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js';
+import { getFirestore, doc, setDoc, serverTimestamp } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js';
+import { FIREBASE_CONFIG } from './firebase-config.js';
 
 const isReducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const skipBtn = document.getElementById('skip-tunnel');
@@ -1615,14 +1622,30 @@ addEventListener('resize', updateChapters);
 requestAnimationFrame(updateChapters);
 
 /* ══════════════════════════════════════════════════════════════════
-   Early-access flow: activate → form → counter, one border pulse
+   Waitlist backend — Firestore. Emails are the DOCUMENT ID (lowercased,
+   trimmed), not an auto-generated one: resubmitting the same address just
+   overwrites its own doc harmlessly, which gives free, exact dedup without
+   the client ever needing READ access to the collection (Firestore security
+   rules can be create-only — nobody, including this site's own JS, can list
+   or scrape the collected emails). See FIREBASE_SETUP.md for project setup
+   + the exact security rules to paste.
+   ══════════════════════════════════════════════════════════════════ */
+const _fbConfigured = FIREBASE_CONFIG.apiKey && FIREBASE_CONFIG.apiKey !== 'REPLACE_ME';
+let _fsDb = null;
+if (_fbConfigured) {
+  try { _fsDb = getFirestore(initializeApp(FIREBASE_CONFIG)); }
+  catch (e) { console.error('[waitlist] Firebase init failed:', e); }
+}
+
+/* ══════════════════════════════════════════════════════════════════
+   Early-access flow: activate → form → Firestore write, one border pulse
    ══════════════════════════════════════════════════════════════════ */
 (function access() {
   const btn = document.getElementById('activate-btn');
   const form = document.getElementById('access-form');
   const success = document.getElementById('access-success');
+  const errorEl = document.getElementById('access-error');
   const overlay = document.getElementById('agent-border-overlay');
-  const counterEl = document.getElementById('access-counter');
   if (!btn) return;
 
   function pulseBorder() {
@@ -1640,27 +1663,49 @@ requestAnimationFrame(updateChapters);
     }, 500);
   });
 
-  form.addEventListener('submit', (e) => {
-    e.preventDefault();
-    const email = form.querySelector('input').value.trim();
-    if (!email) return;
-    // STUB: local-only storage, no backend wired yet. Deliberately not seeded
-    // with a fake inflated number — fabricated social proof is a dark pattern.
-    let list = [];
-    try { list = JSON.parse(localStorage.getItem('oai_waitlist') || '[]'); } catch (_) {}
-    if (!list.includes(email)) list.push(email);
-    try { localStorage.setItem('oai_waitlist', JSON.stringify(list)); } catch (_) {}
+  function showError(msg) {
+    if (!errorEl) return;
+    errorEl.textContent = msg;
+    errorEl.hidden = false;
+  }
 
-    form.hidden = true; success.hidden = false;
-    const target = list.length;
-    let n = 0; const dur = 700, t0 = performance.now();
-    function tick(t) {
-      const p = Math.min(1, (t - t0) / dur);
-      n = Math.round(target * (1 - Math.pow(1 - p, 3)));
-      counterEl.textContent = n;
-      if (p < 1) requestAnimationFrame(tick);
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const input = form.querySelector('input');
+    const email = input.value.trim().toLowerCase();
+    if (!email) return;
+    if (errorEl) errorEl.hidden = true;
+
+    if (!_fbConfigured || !_fsDb) {
+      // Honest failure — never claim success it didn't earn. If you're seeing this in
+      // production, firebase-config.js still has its REPLACE_ME placeholders.
+      showError("Waitlist is temporarily unavailable — please try again shortly, or email us directly.");
+      return;
     }
-    requestAnimationFrame(tick);
+    // Firestore doc IDs can't contain '/', can't be '.' or '..', and have a length cap —
+    // none of which a normal email should ever hit, but fail closed with a clear message
+    // rather than let a malformed edge case hit Firestore's own cryptic error.
+    if (email.includes('/') || email === '.' || email === '..' || email.length > 300) {
+      showError("That doesn't look like a valid email address.");
+      return;
+    }
+
+    const joinBtn = form.querySelector('.join-btn');
+    if (joinBtn) joinBtn.disabled = true;
+    try {
+      await setDoc(doc(_fsDb, 'waitlist', email), {
+        email,
+        source: 'website',
+        createdAt: serverTimestamp(),
+        userAgent: navigator.userAgent.slice(0, 200),
+      });
+      form.hidden = true; success.hidden = false;
+    } catch (err) {
+      console.error('[waitlist] Firestore write failed:', err);
+      showError("Couldn't save that — check your connection and try again.");
+    } finally {
+      if (joinBtn) joinBtn.disabled = false;
+    }
   });
 
   let buf = '';

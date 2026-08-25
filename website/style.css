@@ -400,6 +400,8 @@ body{background:var(--ink);color:var(--parchment);font-family:var(--font-body);o
 .access-success{display:flex;flex-direction:column;align-items:center;gap:2px;}
 .counter{font-family:var(--font-display);font-weight:800;font-size:42px;color:var(--bronze-light);font-variant-numeric:tabular-nums;}
 .counter-label{font-size:13px;color:var(--text2);}
+.access-error{max-width:400px;text-align:center;font-size:13px;color:#f87171;
+  background:rgba(248,113,113,.1);border:1px solid rgba(248,113,113,.3);border-radius:8px;padding:10px 14px;}
 
 /* ── Footer ──────────────────────────────────────────────────────── */
 .footer{text-align:center;padding:50px 24px 70px;color:var(--text3);font-size:12px;}

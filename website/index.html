@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://api.fontshare.com">
 <link href="https://api.fontshare.com/v2/css?f[]=cabinet-grotesk@800,700,500&f[]=general-sans@600,500,400&display=swap" rel="stylesheet">
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=emerald8">
+<link rel="stylesheet" href="style.css?v=emerald9">
 </head>
 <body>
 
@@ -332,18 +332,19 @@
     <div class="pin-viewport approach-viewport">
       <div class="approach-inner" id="approach-inner">
         <h2>Ready when you are.</h2>
-        <p>Activate to join the list — we'll let you in as spots open up.</p>
+        <p>Join the waitlist — we'll let you in as spots open up.</p>
         <div class="activate-wrap">
           <button class="activate-btn" id="activate-btn">
-            <span class="activate-dot"></span><span>Activate</span>
+            <span class="activate-dot"></span><span>Join Waitlist</span>
           </button>
           <form class="access-form" id="access-form" hidden>
             <input type="email" id="access-email" placeholder="you@email.com" required autocomplete="email">
             <button type="submit" class="join-btn"><span>Join</span></button>
           </form>
+          <div class="access-error" id="access-error" hidden></div>
           <div class="access-success" id="access-success" hidden>
-            <div class="counter" id="access-counter">0</div>
-            <div class="counter-label">on the list — you're in.</div>
+            <div class="counter" id="access-counter">✓</div>
+            <div class="counter-label">You're on the list.</div>
           </div>
         </div>
       </div>
