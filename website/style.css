@@ -28,12 +28,7 @@
 
 *{box-sizing:border-box;margin:0;padding:0;}
 [hidden]{display:none !important;}
-/* html (the actual scrolling box in standards mode) needs overflow-x:hidden too, not just
-   body: position:fixed elements (the tunnel canvas, cinematic overlay, film-grain layer)
-   are positioned relative to the viewport and are NOT contained by body's overflow at all
-   — confirmed causing a real ~60px horizontal scroll/sideways-scrollable page on phones
-   with only body's rule in place. */
-html{scroll-behavior:auto;overflow-x:hidden;}
+html{scroll-behavior:auto;}
 body{background:var(--ink);color:var(--parchment);font-family:var(--font-body);overflow-x:hidden;}
 ::selection{background:var(--bronze);color:var(--ink);}
 
@@ -149,6 +144,16 @@ body{background:var(--ink);color:var(--parchment);font-family:var(--font-body);o
   width:100vw;max-width:none;padding:0;
   opacity:0;transition:none;text-align:center;
   will-change:transform,mask-image,opacity;
+  /* Contains .c-inner::before below (the readability scrim), which is deliberately
+     oversized at 150%/240% of .c-inner's own box to feather out softly. On a narrow
+     .c-inner (mobile) that oversizing bled up to 60px past the actual viewport edge,
+     causing the whole page to become horizontally scrollable — confirmed as the true
+     root cause (not the tunnel/film-grain layer, which was already properly contained)
+     by toggling this exact property and watching document.scrollWidth drop from 435 to
+     375 on a 375px-wide viewport. Safe here: .c-panel is a descendant of the sticky
+     .core-text-layer, not an ancestor, so this cannot affect its sticky positioning
+     (unlike setting overflow on html/body, which risks exactly that — see below). */
+  overflow:hidden;
 }
 /* Readable column is CENTERED within the (translated) full-width panel and left-aligned
    for legibility. The panel's JS translateX is what places it on the correct side; keeping
@@ -892,7 +897,12 @@ body.page{background:#000;}
 }
 
 /* ══════════════ C1 "IGNITION" — cinematic tunnel overlay ══════════════ */
-.tunnel-cine{position:fixed;inset:0;z-index:6;pointer-events:none;opacity:0;transition:opacity .45s ease;}
+/* overflow:hidden contains its own oversized child .cine-grain (inset:-50%,
+   intentionally larger than the viewport for its pan animation). Turned out NOT to be
+   the cause of the real horizontal-scroll bug that was here (that was .c-panel's
+   ::before scrim, fixed separately, see .c-panel) — kept anyway as cheap, harmless
+   defense-in-depth for an element that's deliberately oversized on purpose. */
+.tunnel-cine{position:fixed;inset:0;z-index:6;pointer-events:none;opacity:0;transition:opacity .45s ease;overflow:hidden;}
 .tunnel-cine.on{opacity:1;}
 .cine-vignette{position:absolute;inset:0;background:radial-gradient(ellipse at center,transparent 42%,rgba(0,0,0,.58) 100%);}
 .cine-grain{position:absolute;inset:-50%;opacity:.055;mix-blend-mode:overlay;
