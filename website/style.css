@@ -499,7 +499,10 @@ body{background:var(--ink);color:var(--parchment);font-family:var(--font-body);o
 @media(max-width:820px){
   .cap-grid,.forge-steps{grid-template-columns:1fr;}
   .nav-links{gap:16px;}
-  .nav-links .nav-cta:not(.nav-cta-strong){display:none;}
+  /* "What it is" / "Studio" are same-page anchors — reachable by scrolling, safe to hide
+     on mobile to declutter the nav. "Pricing" is a SEPARATE PAGE with no other link anywhere
+     (no footer link, no menu) — hiding it here was a dead end for every mobile visitor. */
+  .nav-links .nav-cta:not(.nav-cta-strong):not([href="pricing.html"]){display:none;}
 }
 
 /* ══════════════════════════════════════════════════════════════════
