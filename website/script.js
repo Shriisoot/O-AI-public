@@ -1750,13 +1750,25 @@ function layoutSenses() {
   senseCanvas.style.width = r.width + 'px';
   senseCanvas.style.height = r.height + 'px';
   const cx = r.width / 2, cy = r.height / 2;
-  // elliptical orbit — uses the (wide) arena fully and stays legible on short viewports
-  const rx = cx - Math.min(120, r.width * 0.15);
+  // Reserve room for the caption box's OWN half-width so a node's orbit position can
+  // never place it past the arena's edge (previously a fixed 158px-wide box on a narrow
+  // mobile arena — where the old formula only reserved min(120, width*0.15) — put node
+  // centers close enough to the edge that captions bled up to 70px past the viewport,
+  // roughly half the box, on real phones). Measured live (offsetWidth), not a hardcoded
+  // desktop number, so this stays correct if the box width ever changes at any breakpoint.
+  const nodeHalfW = senseNodes[0] ? senseNodes[0].offsetWidth / 2 : 79;
+  const rx = Math.max(30, cx - Math.max(nodeHalfW + 10, r.width * 0.05));
   const ry = Math.max(70, cy - 46);
   const coreR = Math.max(30, Math.min(62, r.width * 0.072));
+  // Hard clamp as a final safety net: whatever the trig above produces, no node's CENTER
+  // may sit closer to either arena edge than its own half-width + a small margin — this
+  // makes off-arena bleed structurally impossible regardless of how well rx/cx/box-width
+  // agree with each other, rather than relying on getting that formula exactly right.
+  const minX = nodeHalfW + 4, maxX = r.width - nodeHalfW - 4;
   const pos = senseNodes.map((_, i) => {
     const ang = (-90 + i * (360 / senseNodes.length)) * Math.PI / 180;
-    return { x: cx + Math.cos(ang) * rx, y: cy + Math.sin(ang) * ry, ang };
+    const x = Math.max(minX, Math.min(maxX, cx + Math.cos(ang) * rx));
+    return { x, y: cy + Math.sin(ang) * ry, ang };
   });
   senseNodes.forEach((n, i) => { n.style.transform = `translate(-50%,-50%) translate(${pos[i].x.toFixed(1)}px,${pos[i].y.toFixed(1)}px)`; });
   senseGeom = { cx, cy, coreR, pos, dpr };
