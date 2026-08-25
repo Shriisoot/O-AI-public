@@ -3,6 +3,13 @@
    Each section has its own scroll personality. No section scrolls "normal."
    ══════════════════════════════════════════════════════════════════ */
 
+/* SEO/accessibility: the real, keyword-meaningful <h1> lives here, off-screen
+   but readable by search crawlers and screen readers (unlike display:none,
+   which some crawlers discount). The VISIBLE hero line ("Follow the signal.")
+   is stylized brand copy, not descriptive — it's a <p>, not a heading. */
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;
+  clip:rect(0,0,0,0);white-space:nowrap;border:0;}
+
 :root{
   --ink:#14120F;
   --ink2:#1B1814;
