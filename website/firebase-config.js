@@ -12,10 +12,10 @@
 // Security Rules (see FIREBASE_SETUP.md) — THAT is what determines whether a write
 // succeeds, not whether this file is "hidden". Don't spend effort obscuring this file.
 export const FIREBASE_CONFIG = {
-  apiKey: "REPLACE_ME",
-  authDomain: "REPLACE_ME.firebaseapp.com",
-  projectId: "REPLACE_ME",
-  storageBucket: "REPLACE_ME.appspot.com",
-  messagingSenderId: "REPLACE_ME",
-  appId: "REPLACE_ME",
+  apiKey: "REDACTED_CREDENTIAL",
+     authDomain: "o-aiweb.firebaseapp.com",
+     projectId: "o-aiweb",
+    storageBucket: "o-aiweb.firebasestorage.app",
+    messagingSenderId: "532751302328",
+    appId: "1:532751302328:web:e1bd8fafba86a930627e4d",
 };

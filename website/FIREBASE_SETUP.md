@@ -24,12 +24,12 @@ desktop app's data.
 
    ```js
    export const FIREBASE_CONFIG = {
-     apiKey: "AIzaSy...",
-     authDomain: "oai-website.firebaseapp.com",
-     projectId: "oai-website",
-     storageBucket: "oai-website.appspot.com",
-     messagingSenderId: "123456789",
-     appId: "1:123456789:web:abcdef123456",
+     apiKey: "REDACTED_CREDENTIAL",
+     authDomain: "o-aiweb.firebaseapp.com",
+     projectId: "o-aiweb",
+    storageBucket: "o-aiweb.firebasestorage.app",
+    messagingSenderId: "532751302328",
+    appId: "1:532751302328:web:e1bd8fafba86a930627e4d",
    };
    ```
 
