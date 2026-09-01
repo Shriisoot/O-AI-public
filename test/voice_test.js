@@ -56,6 +56,30 @@ createSuite('voice').run(async (s) => {
     s.throws('stt: rejects non-ISTTProvider', () => mgr.register({ id: 'x' }));
   }
 
+  // ════════════════ Anti-hallucination speech gate (Hazel §2) ════════════════
+  {
+    const { SpeechGate, transcriptRepetitionRatio } = require('../core/voice/stt');
+    const drop = (x) => SpeechGate.check(x).drop, keep = (x) => !SpeechGate.check(x).drop;
+    // Real commands must ALWAYS survive — a false drop = the user talks and nothing happens.
+    s.ok('gate: keeps a real short command', keep('open notepad'));
+    s.ok('gate: keeps a real question', keep('what is the weather today'));
+    s.ok('gate: keeps command that contains an artifact phrase', keep('thanks for watching, now open notepad'));
+    s.ok('gate: keeps a normal sentence with a repeated word', keep('please please open the file for me'));
+    // Whisper hallucinations must be dropped silently.
+    s.ok('gate: drops empty', drop('') && SpeechGate.check('').reason === 'empty');
+    s.ok('gate: drops [BLANK_AUDIO] tag', drop('[BLANK_AUDIO]') && SpeechGate.check('[BLANK_AUDIO]').reason === 'nonspeech-tag');
+    s.ok('gate: drops (silence) tag', drop('(silence)'));
+    s.ok('gate: drops bare "thanks for watching"', drop('Thanks for watching!'));
+    s.ok('gate: drops bare "thank you."', drop('Thank you.'));
+    s.ok('gate: drops single-token loop', drop('you you you you you'));
+    s.ok('gate: drops repeated-phrase hallucination', drop('the the the the the the the the'));
+    s.ok('gate: reason is repetition or single-token-loop', ['repetition', 'single-token-loop'].includes(SpeechGate.check('go go go go go go go').reason));
+    // Repetition ratio behaves.
+    s.ok('gate: ratio 0 for all-unique', transcriptRepetitionRatio('one two three four five') === 0);
+    s.ok('gate: ratio high for looped', transcriptRepetitionRatio('yes yes yes yes yes') > 0.6);
+    s.ok('gate: kept text is trimmed original', SpeechGate.check('  open notepad  ').text === 'open notepad');
+  }
+
   // ════════════════ TTS (model-agnostic) ════════════════
   {
     s.eq('tts: splitSentences', splitSentences('Hi there. How are you?').map(x => x.trim()), ['Hi there.', 'How are you?']);

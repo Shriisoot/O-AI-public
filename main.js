@@ -67,7 +67,7 @@ const { VisionService } = require('./core/vision/vision-service');
 // M13: Voice & Audio (Vol 11). Provider-based, offline-capable; VAD/normalization/
 // output/barge-in logic in core, renderer Whisper/TTS back the seams.
 const { AudioInputPipeline, VAD } = require('./core/voice/audio-pipeline');
-const { STTManager, MockSTTProvider } = require('./core/voice/stt');
+const { STTManager, MockSTTProvider, SpeechGate } = require('./core/voice/stt');
 const { TTSManager, UtterancePlanner } = require('./core/voice/tts');
 const { AudioOutputManager } = require('./core/voice/output-manager');
 const { SpeakerRegistry } = require('./core/voice/speaker');
@@ -1033,7 +1033,13 @@ ipcMain.handle('transcribe-audio', async (_, { samples, sampleRate, language }) 
     // Only lock to a specific language if explicitly requested; otherwise auto-detect (supports Hindi/Marathi/English)
     if (language && language !== 'auto') opts.language = language;
     const result = await wp(float32, opts);
-    return { ok:true, text: ((result && result.text) || '').trim(), detectedLanguage: result && result.language };
+    const raw = ((result && result.text) || '').trim();
+    // Anti-hallucination gate: Whisper invents caption artifacts / repeated phrases on
+    // silence & noise. Drop those SILENTLY (empty text, no error) so the renderer ignores
+    // them the way a person ignores a cough — never surfaced as a chat message or a warning.
+    const gate = SpeechGate.check(raw);
+    if (gate.drop) return { ok:true, text:'', dropped:true, reason: gate.reason, detectedLanguage: result && result.language };
+    return { ok:true, text: gate.text, detectedLanguage: result && result.language };
   } catch (e) { return { ok:false, error: e.message }; }
 });
 

@@ -26,6 +26,49 @@ const TranscriptNormalizer = {
   },
 };
 
+// ── Anti-hallucination speech gate (Hazel §2: "speech-vs-noise gating is the single most
+// important correctness feature"). Whisper — especially the tiny models — invents text on
+// silence/noise: bracketed non-speech tags, YouTube-caption artifacts ("thanks for watching"),
+// a phrase looped many times, or one word echoed. This catches those AFTER decoding, a
+// model-agnostic net needing no access to the decoder's internal probabilities. Everything is
+// matched loosely / length-bounded so a real short command ("open notepad") is never dropped.
+const HALLUCINATION_PHRASES = [
+  'thanks for watching', 'thank you for watching', 'thanks for listening', 'please subscribe',
+  'like and subscribe', 'subscribe to my channel', 'see you next time', 'see you in the next video',
+  "you're watching", 'bye bye', 'thank you', 'thank you.', 'thank you so much', 'okay', 'okay.',
+  'bye', 'the end',
+];
+function _stripPunct(s) { return String(s || '').toLowerCase().replace(/[^\p{L}\p{N}\s']/gu, ' ').replace(/\s+/g, ' ').trim(); }
+// 0 → every word unique; approaches 1 → highly repetitive (the classic Whisper hallucination).
+function transcriptRepetitionRatio(text) {
+  const words = _stripPunct(text).split(' ').filter(Boolean);
+  if (words.length < 4) return 0;
+  return 1 - (new Set(words).size / words.length);
+}
+const SpeechGate = {
+  phrases: HALLUCINATION_PHRASES,
+  // → { drop:true, reason } to discard silently, or { drop:false, text } to keep.
+  check(text) {
+    const t = String(text || '').trim();
+    if (!t) return { drop: true, reason: 'empty' };
+    // Bracketed non-speech tags Whisper emits on silence/noise/music: [BLANK_AUDIO], (silence), [MUSIC]…
+    if (/^[\[(][a-z0-9 _'-]+[\])][.!?]*$/i.test(t)) return { drop: true, reason: 'nonspeech-tag' };
+    const low = _stripPunct(t);
+    if (!low) return { drop: true, reason: 'empty' };
+    // Known caption-artifact phrases — but ONLY when they are essentially the whole utterance, so
+    // "thanks for watching, now open notepad" (a real command) survives.
+    if (low.length <= 24) {
+      for (const p of HALLUCINATION_PHRASES) { if (low === _stripPunct(p)) return { drop: true, reason: 'artifact' }; }
+    }
+    const words = low.split(' ').filter(Boolean);
+    // A single token repeated (e.g. "you you you you") — pure noise artifact.
+    if (words.length >= 4 && new Set(words).size === 1) return { drop: true, reason: 'single-token-loop' };
+    // A phrase looped many times — the classic hallucination signature.
+    if (words.length >= 6 && transcriptRepetitionRatio(t) > 0.6) return { drop: true, reason: 'repetition' };
+    return { drop: false, text: t };
+  },
+};
+
 // Delegates to an injected transcribe fn (the renderer's real engine).
 class DelegatingSTTProvider {
   constructor(opts = {}) { this.id = opts.id || 'delegating'; this._fn = opts.transcribe; if (typeof this._fn !== 'function') throw new Error('DelegatingSTTProvider requires a transcribe(audio,opts) fn'); }
@@ -54,4 +97,4 @@ class STTManager {
   }
 }
 
-module.exports = { STTManager, TranscriptNormalizer, DelegatingSTTProvider, MockSTTProvider };
+module.exports = { STTManager, TranscriptNormalizer, DelegatingSTTProvider, MockSTTProvider, SpeechGate, transcriptRepetitionRatio };
