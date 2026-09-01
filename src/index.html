@@ -3439,7 +3439,12 @@ function _emitSentencesFromBuf(force){
   // answer without punctuation still gets voiced in chunks rather than waiting for the end.
   for(var guard=0; guard<64; guard++){
     if(!SpeakStream.buf) return;
-    var m=SpeakStream.buf.match(/^[\s\S]*?[.!?…]+(\s|$)/), take='';
+    // Require real whitespace AFTER the terminator — NOT end-of-buffer. During streaming the
+    // buffer often ends right after a token that happens to be punctuation ("Wait" then "..."
+    // then " really?"); anchoring on $ would emit "Wait.." prematurely and shred decimals/
+    // ellipses. Waiting for the next token's whitespace confirms the sentence really ended. The
+    // trailing partial (no whitespace yet) is flushed by the force pass at end-of-turn.
+    var m=SpeakStream.buf.match(/^[\s\S]*?[.!?…]+\s/), take='';
     if(m){ take=m[0]; }
     else if(force){ take=SpeakStream.buf; }
     else if(SpeakStream.buf.length>200){ var sp=SpeakStream.buf.lastIndexOf(' ',200); take=SpeakStream.buf.slice(0, sp>40?sp:200); }
