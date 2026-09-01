@@ -2484,6 +2484,15 @@ function launchUI(){
   updateStats();updateModelStat();refreshWakeLabel();
   if(DATA.accentColor)document.documentElement.style.setProperty('--accent',DATA.accentColor);
   if(DATA.wakeActive){setWakeUI(true);startWakeListen();}
+  // Proactive STT warm-up (Hazel §2: "warm-up must happen in the background before the user's
+  // first utterance — a lazy load turns the first sentence into a multi-second stall that reads
+  // as 'it's broken'"). Wake-listening already preloads Whisper above; this covers voice-CHAT
+  // users who don't use wake. Gated so a user who never touches voice never pulls the ~75MB
+  // model: only warm if they've used voice before or granted mic-transcription consent. Delayed
+  // so it never competes with first paint / model load.
+  else if((DATA.voiceUsed || (DATA.consent&&DATA.consent.micTranscription)) && OAI && OAI.whisperPreload){
+    setTimeout(function(){ try{ OAI.whisperPreload().catch(function(){}); }catch(_){} }, 6000);
+  }
   // Load system info + Chrome profiles for AI context
   if(OAI){
     OAI.getSystemInfo().then(info=>{
@@ -3071,9 +3080,14 @@ Never write a long wall for a "short" request, and never write two lines for a "
     else if(DATA.langPref&&/marathi|mr\b/i.test(DATA.langPref)) sys+='\n\nThe user prefers Marathi. Reply in Marathi (Devanagari) when they speak Marathi.';
     // JARVIS persona overlay
     if(DATA.jarvisMode) sys+='\n\n'+jarvisPersonaBlock();
-    // Voice-aware formatting: when TTS is on, markdown gets read as literal symbols — avoid it
+    // Voice-aware formatting: when TTS is on, markdown gets read as literal symbols — avoid it.
+    // Also SHORT by default (Hazel §5.3: "Voice replies are short by default. One or two
+    // sentences unless the user asks for detail — a wall of text read aloud is a worse
+    // experience"). The "unless they ask" caveat keeps "read me the whole thing" working.
     if (typeof voiceOn !== 'undefined' && voiceOn) {
       sys += '\n\nIMPORTANT: Your response will be read aloud. Use plain spoken language — no markdown, no asterisks, no bullet symbols, no numbered lists with dots, no hash signs. Write naturally as if you are speaking out loud.';
+      var _wantsLong = /\b(long|detailed?|in ?depth|elaborate|comprehensive|essay|everything|full|read (it|the whole|me the)|step by step|list (all|every)|explain (in detail|fully))\b/i.test(txt);
+      if (!_wantsLong) sys += '\n\nKeep it SHORT — one or two sentences, like a quick spoken reply. Only go longer if I explicitly ask for detail.';
     }
 
     // Inject computer context so AI knows the user's system
@@ -3132,6 +3146,9 @@ ${actCtx}
     var _lenReq=/\b(super|extremely|really)\s+long\b|\bas long as possible\b|\bvery long\b|\bfull essay\b|\bvery detailed\b/i.test(txt)?8000
       :/\blong\b|\bdetailed\b|\bin depth\b|\bin-depth\b|\belaborate\b|\bcomprehensive\b|\bessay\b/i.test(txt)?3000
       :/\b(short|small|brief|quick|one[- ]line|concise|tl;?dr)\b/i.test(txt)?400:null;
+    // Voice turns are short by default: cap the budget so the model can't run on for paragraphs
+    // that get read aloud (Hazel §5.3), UNLESS the user asked for length (then keep their budget).
+    if((typeof voiceOn!=='undefined'&&voiceOn) && (_lenReq===null || _lenReq===400) && !_wantsLong) _lenReq=220;
     // ── Streaming voice: when voice output is on, speak the answer sentence-by-sentence as the
     // local model generates it (Hazel-style) instead of waiting for the whole reply. Tokens
     // arrive on 'chat-token' tagged with our streamId; we feed them to the streaming speak
@@ -3225,7 +3242,12 @@ async function toggleVoice(){
   }
   voiceOn=!voiceOn;
   const b=$('voice-btn');if(b)b.classList.toggle('von',voiceOn);
-  if(voiceOn){ notify('Voice mode on (offline) — speak now'); window._micErrShown=false; startVoice(); }
+  if(voiceOn){
+    // Remember that this user uses voice, so the next launch pre-warms Whisper in the background
+    // (see the startup warm-up) and the first utterance is instant instead of a cold-load stall.
+    if(!DATA.voiceUsed){ DATA.voiceUsed=true; if(OAI)try{OAI.writeStore(DATA);}catch(_){} }
+    notify('Voice mode on (offline) — speak now'); window._micErrShown=false; startVoice();
+  }
   else { notify('Voice off'); stopVoice(); }
 }
 function startVoice(){
