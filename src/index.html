@@ -3177,7 +3177,8 @@ ${actCtx}
     // arrive on 'chat-token' tagged with our streamId; we feed them to the streaming speak
     // pipeline. Cloud/remote answers don't stream — the final speak() fallback covers those. ──
     var _useVoiceStream = (typeof voiceOn!=='undefined'&&voiceOn) && DATA.autoSpeak!==false
-      && (typeof voiceOutputOn==='undefined'||voiceOutputOn) && window.OAI && OAI.chatStream && OAI.onChatToken;
+      && (typeof voiceOutputOn==='undefined'||voiceOutputOn) && DATA.ttsKokoro!==false  // respect "neural voice off" (Kokoro is the only voice)
+      && window.OAI && OAI.chatStream && OAI.onChatToken;
     var _streamId='s'+Date.now()+'-'+Math.floor(Math.random()*1e6), _tokUnsub=null;
     if(_useVoiceStream){
       try{ speakStreamStart(); }catch(_){}
