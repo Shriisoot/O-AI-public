@@ -85,10 +85,10 @@ async function createCtxWithRetry() {
   throw new Error('All context sizes failed. Not enough RAM/VRAM. Try a smaller model (3B or less).');
 }
 
-export function chat(messages, maxTokens) {
-  return runExclusive(() => chatInner(messages, maxTokens));
+export function chat(messages, maxTokens, onToken) {
+  return runExclusive(() => chatInner(messages, maxTokens, onToken));
 }
-async function chatInner(messages, maxTokens) {
+async function chatInner(messages, maxTokens, onToken) {
   if (!_model) {
     if (!await checkLlama())
       return { ok:false, error:'AI engine not installed. Open Model Manager → Install AI Engine.' };
@@ -153,7 +153,11 @@ async function chatInner(messages, maxTokens) {
     let response = '';
     await sess.prompt(promptText, {
       maxTokens: outTok,
-      onTextChunk: chunk => { response += chunk; },
+      // Forward each token chunk to the optional streaming callback AS it's produced
+      // (used by the renderer's sentence-streaming voice pipeline so O-AI starts
+      // speaking the first sentence while the model is still generating the rest),
+      // while still accumulating the full response for the normal return value.
+      onTextChunk: chunk => { response += chunk; if (onToken) { try { onToken(chunk); } catch (_) {} } },
     });
 
     await ctx.dispose();

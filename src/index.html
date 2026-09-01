@@ -3132,7 +3132,22 @@ ${actCtx}
     var _lenReq=/\b(super|extremely|really)\s+long\b|\bas long as possible\b|\bvery long\b|\bfull essay\b|\bvery detailed\b/i.test(txt)?8000
       :/\blong\b|\bdetailed\b|\bin depth\b|\bin-depth\b|\belaborate\b|\bcomprehensive\b|\bessay\b/i.test(txt)?3000
       :/\b(short|small|brief|quick|one[- ]line|concise|tl;?dr)\b/i.test(txt)?400:null;
-    try{const r=await OAI.chat(_lenReq?{messages:hist,maxTokens:_lenReq}:{messages:hist});reply=(r?.ok)?r.content:('Sorry, error: '+(r?.error||'unknown'));
+    // ── Streaming voice: when voice output is on, speak the answer sentence-by-sentence as the
+    // local model generates it (Hazel-style) instead of waiting for the whole reply. Tokens
+    // arrive on 'chat-token' tagged with our streamId; we feed them to the streaming speak
+    // pipeline. Cloud/remote answers don't stream — the final speak() fallback covers those. ──
+    var _useVoiceStream = (typeof voiceOn!=='undefined'&&voiceOn) && DATA.autoSpeak!==false
+      && (typeof voiceOutputOn==='undefined'||voiceOutputOn) && window.OAI && OAI.chatStream && OAI.onChatToken;
+    var _streamId='s'+Date.now()+'-'+Math.floor(Math.random()*1e6), _tokUnsub=null;
+    if(_useVoiceStream){
+      try{ speakStreamStart(); }catch(_){}
+      try{ _tokUnsub=OAI.onChatToken(function(d){ if(d&&d.streamId===_streamId){ try{ speakStreamPush(d.delta); }catch(_){} } }); }catch(_){}
+    }
+    try{
+      var _chatArgs=_lenReq?{messages:hist,maxTokens:_lenReq}:{messages:hist};
+      if(_useVoiceStream) _chatArgs.streamId=_streamId;
+      const r=await (_useVoiceStream?OAI.chatStream(_chatArgs):OAI.chat(_chatArgs));
+      reply=(r?.ok)?r.content:('Sorry, error: '+(r?.error||'unknown'));
     // If the model emitted an [[ACTION:]] tag it WANTS to act — run it, whether or not the
     // Agent toggle is on. (Previously actions only ran in agent mode, so "mail someone" from
     // normal chat just printed the email as text and never sent it.) executeAgentActions
@@ -3140,6 +3155,7 @@ ${actCtx}
     if(r?.ok&&reply&&reply.includes('[[ACTION:'))
       try{reply=await executeAgentActions(reply,p);}catch(_ae){}}
     catch(e){reply='Error: '+e.message;}
+    finally{ if(_tokUnsub){ try{_tokUnsub();}catch(_){} } }
 
     // Auto-learn from conversation
     if(p?.module&&txt)try{await autoLearnFromChat(txt,reply,p.module);}catch{}
@@ -3163,7 +3179,15 @@ ${actCtx}
   if(window.setPetMood) setPetMood('happy',3500);
   if(p){p.messages.push({role:'assistant',content:reply});if(OAI)try{OAI.writeStore(DATA);}catch{}}
   if(SESSION&&!SESSION.isAdmin&&SESSION.tokens!==-1)await spendTokens(cost);
-  if(voiceOn&&DATA.autoSpeak!==false)speak(reply.replace(/<[^>]+>/g,''));
+  if(voiceOn&&DATA.autoSpeak!==false){
+    // If the streaming pipeline already voiced this answer sentence-by-sentence, just flush its
+    // trailing sentence and DON'T re-speak. Otherwise (cloud/remote answer that didn't stream, an
+    // action-bearing reply we suppressed mid-stream, or streaming unavailable) speak the final
+    // cleaned reply — the guaranteed fallback so a turn is never left silent (Hazel §2 TTS).
+    var _streamSpoke=false;
+    try{ _streamSpoke=(typeof speakStreamEnd==='function')&&speakStreamEnd(); }catch(_){}
+    if(!_streamSpoke){ try{ if(typeof speakStreamCancel==='function') speakStreamCancel(); }catch(_){} speak(reply.replace(/<[^>]+>/g,'')); }
+  } else { try{ if(typeof speakStreamCancel==='function') speakStreamCancel(); }catch(_){} }
   updateStats();sending=false;if(OAI)try{OAI.setTrayStatus('idle');}catch{}
 }
 
@@ -3231,6 +3255,9 @@ function stopKokoro(){
   // flush loop — otherwise a barge-in / start-listening wouldn't cancel pending speech.
   try{ if(typeof _kokoroQueue!=='undefined')_kokoroQueue.length=0; }catch(_){}
   if(window._kokoroFlushTimer){ clearInterval(window._kokoroFlushTimer); window._kokoroFlushTimer=null; }
+  // Also tear down any in-flight streaming speech so barge-in / start-listening silences O-AI
+  // whether it was mid-answer via the streaming pipeline or the one-shot path.
+  try{ if(typeof speakStreamCancel==='function') speakStreamCancel(); }catch(_){}
 }
 // Kokoro is the ONLY voice — no Microsoft/system fallback anywhere.
 async function _kokoroSpeak(txt){
@@ -3352,6 +3379,99 @@ function _scheduleKokoroFlush(){
       if(!window._kokErrShown){ window._kokErrShown=true; try{notify('Neural voice failed to load — see the reason in Settings → Neural voice.','var(--red-c)');}catch(_){} }
     }
   },500);
+}
+// ═══════════════════════════════════════════════════════════════════════
+// STREAMING VOICE PIPELINE (Hazel-style) — speak sentences AS the model
+// generates them instead of waiting for the whole answer. Two decoupled
+// stages: a SYNTH pump turns queued sentences into WAV ahead of time, and a
+// PLAY pump drains finished WAVs gaplessly in order. Starting to speak after
+// the first sentence (~1s) instead of after the full generation is the entire
+// difference between "instant" and "laggy" — the total work is the same, the
+// perceived latency collapses. Barge-in and the echo guard both route through
+// stopKokoro()/_isTTSActive() so they cover streamed speech too.
+// ═══════════════════════════════════════════════════════════════════════
+var SpeakStream = {
+  active:false, gen:0, buf:'', spokenAny:false, suppressed:false,
+  synthQ:[], playQ:[], synthBusy:false, curAudio:null,
+};
+function _isTTSActive(){
+  return !!(_kokoroAudio || SpeakStream.curAudio || SpeakStream.playQ.length || SpeakStream.synthQ.length
+    || SpeakStream.synthBusy || window._kokoroFlushTimer || (window.speechSynthesis && window.speechSynthesis.speaking));
+}
+// Clean ONE sentence for speaking: drop [[ACTION:]] tags entirely, then the usual markdown/code/url pass.
+function _cleanSentenceForTTS(s){ return _cleanForTTS(String(s||'').replace(/\[\[ACTION:[\s\S]*?\]\]/g,' ')); }
+function speakStreamCancel(){
+  SpeakStream.gen++; SpeakStream.active=false; SpeakStream.buf='';
+  SpeakStream.synthQ.length=0; SpeakStream.playQ.length=0; SpeakStream.synthBusy=false;
+  if(SpeakStream.curAudio){ try{SpeakStream.curAudio.pause();}catch(_){} SpeakStream.curAudio=null; }
+}
+function speakStreamStart(){
+  stopKokoro();          // stop any prior non-streamed speech (also cancels a previous stream)
+  speakStreamCancel();   // reset stream state + bump generation so old callbacks are dropped
+  SpeakStream.active=true; SpeakStream.spokenAny=false; SpeakStream.suppressed=false;
+  try{ jarvisSetState('speaking'); }catch(_){}
+}
+function _emitSentencesFromBuf(force){
+  // Pull complete sentences out of the buffer. A sentence ends at . ! ? … followed by
+  // whitespace/end. Also force-flush an over-long run with no terminator so a rambling
+  // answer without punctuation still gets voiced in chunks rather than waiting for the end.
+  for(var guard=0; guard<64; guard++){
+    if(!SpeakStream.buf) return;
+    var m=SpeakStream.buf.match(/^[\s\S]*?[.!?…]+(\s|$)/), take='';
+    if(m){ take=m[0]; }
+    else if(force){ take=SpeakStream.buf; }
+    else if(SpeakStream.buf.length>200){ var sp=SpeakStream.buf.lastIndexOf(' ',200); take=SpeakStream.buf.slice(0, sp>40?sp:200); }
+    else return;
+    SpeakStream.buf=SpeakStream.buf.slice(take.length);
+    var clean=_cleanSentenceForTTS(take);
+    if(clean){ SpeakStream.synthQ.push(clean); SpeakStream.spokenAny=true; _synthPump(); }
+    if(!m && !force) return; // the length-flush path only runs once per call
+  }
+}
+function speakStreamPush(delta){
+  if(!SpeakStream.active || SpeakStream.suppressed) return;
+  SpeakStream.buf+=String(delta||'');
+  // The instant the model opens an [[ACTION:]] tag, stop speaking the raw stream — the final
+  // reply gets post-processed (tag executed → "Done, I sent it") and THAT clean text is what
+  // should be spoken. Cancel any partial stream audio; sendMsg's fallback speaks the clean reply.
+  if(SpeakStream.buf.indexOf('[[')>-1){ speakStreamCancel(); SpeakStream.suppressed=true; return; }
+  _emitSentencesFromBuf(false);
+}
+function speakStreamEnd(){
+  if(!SpeakStream.active) return false;
+  if(SpeakStream.suppressed) return false;        // caller falls back to speaking the cleaned reply
+  _emitSentencesFromBuf(true);                    // flush the trailing partial sentence
+  SpeakStream.active=false;
+  return SpeakStream.spokenAny;
+}
+async function _synthPump(){
+  if(SpeakStream.synthBusy || !SpeakStream.synthQ.length) return;
+  if(!(window.OAI&&OAI.kokoroSpeak)) return;
+  SpeakStream.synthBusy=true;
+  var myGen=SpeakStream.gen, sentence=SpeakStream.synthQ.shift();
+  try{
+    var voice=DATA.kokoroVoice||(DATA.jarvisMode?'bm_george':'af_heart');
+    var speed=(typeof _kokoroEmotionSpeed==='function')?_kokoroEmotionSpeed():1;
+    var r=await OAI.kokoroSpeak(sentence,voice,speed);
+    if(myGen===SpeakStream.gen && r&&r.ok&&r.wav){ _kokoroReady=true; SpeakStream.playQ.push(r.wav); _playPump(); }
+  }catch(_){}
+  SpeakStream.synthBusy=false;
+  if(myGen===SpeakStream.gen && SpeakStream.synthQ.length) _synthPump(); // synth the next one AHEAD of playback
+}
+function _playPump(){
+  if(SpeakStream.curAudio) return;                 // something is already playing
+  if(!SpeakStream.playQ.length){
+    if(!SpeakStream.active && !SpeakStream.synthBusy && !SpeakStream.synthQ.length){ try{jarvisSetState('idle');}catch(_){} }
+    return;
+  }
+  var myGen=SpeakStream.gen, wav=SpeakStream.playQ.shift();
+  try{
+    var a=new Audio('data:audio/wav;base64,'+wav); SpeakStream.curAudio=a;
+    try{ jarvisSetState('speaking'); }catch(_){}
+    var done=function(){ if(SpeakStream.curAudio===a) SpeakStream.curAudio=null; if(myGen===SpeakStream.gen) _playPump(); };
+    a.onended=done; a.onerror=done;
+    a.play().catch(function(){ done(); });
+  }catch(_){ SpeakStream.curAudio=null; _playPump(); }
 }
 // DISABLED: the Microsoft/system voice is no longer used — Kokoro is the only voice.
 // Kept as a no-op so any stray caller stays silent instead of speaking in a system voice.
@@ -9478,7 +9598,8 @@ function onAudioChunk(chunk){
     // (AEC isn't perfect for loud TTS) and would transcribe it as a new user message — an
     // endless self-talk loop. So while TTS is playing and the user isn't already mid-utterance,
     // require a clearly-louder level (a deliberate barge-in) before counting it as speech.
-    var _ttsPlaying = !!((window.speechSynthesis && window.speechSynthesis.speaking) || _kokoroAudio || window._kokoroFlushTimer);
+    var _ttsPlaying = (typeof _isTTSActive==='function') ? _isTTSActive()
+      : !!((window.speechSynthesis && window.speechSynthesis.speaking) || _kokoroAudio || window._kokoroFlushTimer);
     var _thr = (_ttsPlaying && !AudioPipe.speaking) ? Math.max(SPEECH_RMS_THRESHOLD*3.2, 0.05) : SPEECH_RMS_THRESHOLD;
     if(lvl>_thr){
       // Barge-in: the moment the user starts talking, stop the AI mid-sentence like a person

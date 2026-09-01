@@ -54,6 +54,10 @@ contextBridge.exposeInMainWorld('oai', {
   generateImage:  o=>ipcRenderer.invoke('generate-image',o),
   // AI
   chat:               o=>ipcRenderer.invoke('chat',o),
+  // Streaming chat: same result as chat(), but the local model's tokens also arrive live on the
+  // 'chat-token' channel (subscribe via onChatToken) so voice can speak sentence-by-sentence.
+  chatStream:         o=>ipcRenderer.invoke('chat-stream',o),
+  onChatToken:        cb=>{ const h=(_,d)=>{ try{ cb(d); }catch(_){} }; ipcRenderer.on('chat-token',h); return ()=>ipcRenderer.removeListener('chat-token',h); },
   // Remote compute (offload to another PC/VPS the user controls)
   remoteGet:          ()=>ipcRenderer.invoke('remote-get'),
   remoteSet:          o=>ipcRenderer.invoke('remote-set',o),

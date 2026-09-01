@@ -4587,7 +4587,7 @@ function _notifyDegraded(reason) {
   } catch (_) {}
 }
 // Shared chat entry: cloud provider (if selected) → remote worker → local model.
-async function llmChat(messages, maxTokens) {
+async function llmChat(messages, maxTokens, onToken) {
   let _degraded = null;
   try {
     const pc = await providerChat(messages, maxTokens);
@@ -4620,7 +4620,11 @@ async function llmChat(messages, maxTokens) {
     }
     return { ok: false, error: (rc.enabled ? 'Remote unreachable and no local model loaded.' : 'No model loaded. Go to Model Manager and load a model first.') };
   }
-  const lr = await e.chat(messages, maxTokens || null);
+  // onToken (when supplied by the streaming path) forwards each token chunk to the renderer's
+  // sentence-streaming voice pipeline. Only the LOCAL engine streams; cloud/remote providers
+  // above return their whole answer at once (the renderer's speak fallback handles those), which
+  // is fine — the streaming latency win matters most for the local model that generates slowly.
+  const lr = await e.chat(messages, maxTokens || null, onToken);
   if (_degraded && lr && lr.ok) lr.degraded = _degraded;   // answered, but weaker than the user expects
   return lr;
 }
@@ -4799,6 +4803,16 @@ async function _kaggleTrainer(trainingPlan, ctx) {
 }
 ipcMain.handle('chat', async(_,{messages, maxTokens}) => {
   return llmChat(messages, maxTokens);
+});
+// Streaming variant: identical to `chat`, but forwards each local-model token chunk to the
+// renderer over the 'chat-token' channel (tagged with streamId so a stale turn's late tokens
+// are ignored) as it's generated. Drives the sentence-streaming voice pipeline — O-AI begins
+// speaking the first finished sentence while the model is still producing the rest. Still
+// returns the same {ok,content} the non-streaming path does, so all existing post-processing
+// (action tags, identity enforcement, learning, history) is unchanged.
+ipcMain.handle('chat-stream', async(evt,{messages, maxTokens, streamId}) => {
+  const send = (delta) => { try { if (evt && evt.sender && !evt.sender.isDestroyed()) evt.sender.send('chat-token', { streamId, delta }); } catch (_) {} };
+  return llmChat(messages, maxTokens, send);
 });
 // Bridge / extension link status — for the admin self-test. running = the local
 // server the extension connects to is up; lastReqMsAgo = how long since anything
