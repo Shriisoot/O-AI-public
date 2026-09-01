@@ -2657,6 +2657,29 @@ async function fetchWebForAI(url){
 // ── Smart command handler ──────────────────────────────────────────
 async function handleCommand(txt){
   if(!OAI)return null;
+  // ── Voice memory (Hazel §2: "what did I just say" works from the rolling transcript) ──
+  // Answers from the transcripts O-AI already keeps (DATA.activityProfile.voiceTranscripts,
+  // gated by mic-transcription consent). Tight regex — the whole utterance must BE the question
+  // — so "what did I say to my boss" (a real request) still routes to the model.
+  try{
+    var _vmRx=/^\s*(what did i just say|what did i say just now|what did i just tell you|repeat what i just said|repeat what i said|what were my last words|say that back( to me)?)\s*[?.!]*\s*$/i;
+    if(_vmRx.test(txt)){
+      var _vt=(DATA.activityProfile&&DATA.activityProfile.voiceTranscripts)||[];
+      var _prior=_vt.filter(function(v){return v&&v.text&&!_vmRx.test(v.text);});
+      if(!_prior.length){
+        var _noMsg=(DATA.consent&&DATA.consent.micTranscription)
+          ? 'I don\'t have anything you said recently on record yet.'
+          : 'I\'m not keeping a record of what you say. Turn on mic transcription in Settings → Privacy if you\'d like me to remember.';
+        if(typeof voiceOn!=='undefined'&&voiceOn&&typeof speak==='function')try{speak(_noMsg);}catch(_){}
+        return {handled:true,msg:_noMsg};
+      }
+      var _last=_prior.slice(-3).map(function(v){return v.text;});
+      var _msg=_last.length===1?('You said: "'+esc(_last[0])+'"'):('Recently you said:\n'+_last.map(function(t){return '• '+esc(t);}).join('\n'));
+      var _spoken=_last.length===1?('You said, '+_last[0]):('Recently you said: '+_last.join('; '));
+      if(typeof voiceOn!=='undefined'&&voiceOn&&typeof speak==='function')try{speak(_spoken);}catch(_){}
+      return {handled:true,msg:_msg};
+    }
+  }catch(_){}
   try{
     const r=await OAI.runCommand(txt);
     if(!r)return null;
