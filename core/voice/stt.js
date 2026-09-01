@@ -32,11 +32,14 @@ const TranscriptNormalizer = {
 // a phrase looped many times, or one word echoed. This catches those AFTER decoding, a
 // model-agnostic net needing no access to the decoder's internal probabilities. Everything is
 // matched loosely / length-bounded so a real short command ("open notepad") is never dropped.
+// Deliberately conservative: only phrases that are unambiguous YouTube-caption artifacts (never
+// a real command to an assistant) plus the two canonical Whisper silence-hallucinations
+// ("thank you", "bye bye"). Bare "okay" / "bye" / "the end" were removed on purpose — those ARE
+// things a user says, and a FALSE drop ("user talks, nothing happens") is the worst failure mode.
 const HALLUCINATION_PHRASES = [
   'thanks for watching', 'thank you for watching', 'thanks for listening', 'please subscribe',
   'like and subscribe', 'subscribe to my channel', 'see you next time', 'see you in the next video',
-  "you're watching", 'bye bye', 'thank you', 'thank you.', 'thank you so much', 'okay', 'okay.',
-  'bye', 'the end',
+  "you're watching", 'bye bye', 'thank you', 'thank you.', 'thank you so much',
 ];
 function _stripPunct(s) { return String(s || '').toLowerCase().replace(/[^\p{L}\p{N}\s']/gu, ' ').replace(/\s+/g, ' ').trim(); }
 // 0 → every word unique; approaches 1 → highly repetitive (the classic Whisper hallucination).

@@ -78,6 +78,11 @@ createSuite('voice').run(async (s) => {
     s.ok('gate: ratio 0 for all-unique', transcriptRepetitionRatio('one two three four five') === 0);
     s.ok('gate: ratio high for looped', transcriptRepetitionRatio('yes yes yes yes yes') > 0.6);
     s.ok('gate: kept text is trimmed original', SpeechGate.check('  open notepad  ').text === 'open notepad');
+    // Precision: ambiguous short words a user really might say must NOT be dropped.
+    s.ok('gate: keeps bare "okay"', keep('okay'));
+    s.ok('gate: keeps bare "bye"', keep('bye'));
+    s.ok('gate: keeps "the end"', keep('the end'));
+    s.ok('gate: keeps "yes"', keep('yes') && keep('no') && keep('stop'));
   }
 
   // ════════════════ TTS (model-agnostic) ════════════════

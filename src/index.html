@@ -3512,8 +3512,16 @@ async function _synthPump(){
     var voice=DATA.kokoroVoice||(DATA.jarvisMode?'bm_george':'af_heart');
     var speed=(typeof _kokoroEmotionSpeed==='function')?_kokoroEmotionSpeed():1;
     var r=await OAI.kokoroSpeak(sentence,voice,speed);
-    if(myGen===SpeakStream.gen && r&&r.ok&&r.wav){ _kokoroReady=true; SpeakStream.playQ.push(r.wav); _playPump(); }
-  }catch(_){}
+    if(myGen===SpeakStream.gen){
+      if(r&&r.ok&&r.wav){ _kokoroReady=true; window._kokErrShown=false; SpeakStream.playQ.push(r.wav); _playPump(); }
+      // Surface a synthesis failure instead of swallowing it. Because spokenAny is already set,
+      // the end-of-turn fallback WON'T re-speak — so if this were silent the user would get no
+      // audio AND no reason. Mirror the one-shot _kokoroSpeak error handling (status + one notify).
+      else if(r&&r.error){ _kokoroReady=false; _setKokoroStatus('Kokoro error: '+r.error,'var(--red-c)'); if(!window._kokErrShown){ window._kokErrShown=true; try{notify('Neural voice error: '+r.error,'var(--red-c)');}catch(_){} } }
+    }
+  }catch(e){
+    if(myGen===SpeakStream.gen){ var _em=(e&&e.message)||String(e); _setKokoroStatus('Kokoro error: '+_em,'var(--red-c)'); if(!window._kokErrShown){ window._kokErrShown=true; try{notify('Neural voice error: '+_em,'var(--red-c)');}catch(_){} } }
+  }
   SpeakStream.synthBusy=false;
   if(myGen===SpeakStream.gen && SpeakStream.synthQ.length) _synthPump(); // synth the next one AHEAD of playback
 }
@@ -3527,7 +3535,9 @@ function _playPump(){
   try{
     var a=new Audio('data:audio/wav;base64,'+wav); SpeakStream.curAudio=a;
     try{ jarvisSetState('speaking'); }catch(_){}
-    var done=function(){ if(SpeakStream.curAudio===a) SpeakStream.curAudio=null; if(myGen===SpeakStream.gen) _playPump(); };
+    // Idempotent: onended, onerror, and a rejected play() can all fire for one bad buffer —
+    // guarantee we advance the queue exactly once per clip.
+    var done=function(){ if(a._done) return; a._done=true; if(SpeakStream.curAudio===a) SpeakStream.curAudio=null; if(myGen===SpeakStream.gen) _playPump(); };
     a.onended=done; a.onerror=done;
     a.play().catch(function(){ done(); });
   }catch(_){ SpeakStream.curAudio=null; _playPump(); }
