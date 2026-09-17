@@ -224,9 +224,15 @@ contextBridge.exposeInMainWorld('oai', {
   studioRemove:    (id)                => ipcRenderer.invoke('studio-remove', { id }),
   studioFavorite:  (id, on)            => ipcRenderer.invoke('studio-favorite', { id, on }),
   ragQuery:        (query, opts)       => ipcRenderer.invoke('rag-query', { query, opts }),
-  // Desktop pet (floating overlay window)
-  setPetMood:     (mood, ms) => ipcRenderer.send('pet-mood',      { mood, ms }),
-  petSay:         (text, ms) => ipcRenderer.send('pet-say',       { text, ms }),
-  setPetListening:(on)       => ipcRenderer.send('pet-listening',  { on }),
-  setPetType:     (type)     => ipcRenderer.send('pet-save-type',  { petType: type }),
+  // Clicky AI — the floating desktop companion. The main window is the SERVER
+  // side of the Clicky bridge: it receives 'clicky-run' (a query from Clicky's
+  // window forwarded through main.js), routes it through the existing chat/
+  // agent pipeline, and streams back tokens + a final reply via the three
+  // clickyReply* channels. Enable/status are used by Settings.
+  onClickyRun:      cb => { const h=(_,d)=>{ try{ cb(d); }catch(_){} }; ipcRenderer.on('clicky-run', h); return () => ipcRenderer.removeListener('clicky-run', h); },
+  clickyReplyToken: (requestId, delta) => ipcRenderer.send('clicky-reply-token', { requestId, delta }),
+  clickyReplyFinal: (requestId, text, meta) => ipcRenderer.send('clicky-reply-final', { requestId, text, meta: meta||null }),
+  clickyReplyState: (requestId, state) => ipcRenderer.send('clicky-reply-state', { requestId, state }),
+  clickyToggle:     on => ipcRenderer.invoke('clicky-toggle', { on }),
+  clickyStatus:     () => ipcRenderer.invoke('clicky-status'),
 });

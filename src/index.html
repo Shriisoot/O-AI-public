@@ -423,7 +423,7 @@ button, .ni, .ibtn, .sbtn, .btn, .pi, .tb-dot,
   pointer-events: auto !important;
   -webkit-app-region: no-drag !important;
 }
-/* ── O-AI Pet: moved to floating desktop overlay window (src/pet.html) ── */
+/* Old desktop-pet CSS anchor removed — replaced by Clicky AI (src/clicky.html). */
 /* ── Agent Sidebar — reliable cross-Electron scroll fix ─────────────── */
 #agent-sidebar { display:block !important; overflow-y:auto !important; overflow-x:hidden !important; }
 #agent-sidebar > * { margin-bottom:12px; flex-shrink:0; }
@@ -1375,7 +1375,7 @@ html,body,.auth-inp,.auth-tab,.auth-submit,.ob-inp,.ob-btn,.finput,.tbtn,button,
           <div id="kokoro-status-line" style="padding:2px 0 6px;font-size:11px;color:var(--text3);"></div>
           <div class="srow"><div class="sinfo"><div class="sname">Speech rate</div></div><div class="slider-wrap"><input type="range" id="sl-spd" min="50" max="200" value="100"/><div class="sval" id="sv-spd">100</div></div></div>
           <div class="srow"><div class="sinfo"><div class="sname">Expressiveness</div><div class="sdesc">How much O-AI's mood colors its tone &amp; voice — from neutral/professional to warm/expressive. Facts are never affected. Mild by default.</div></div><div class="slider-wrap"><input type="range" id="sl-express" min="0" max="100" value="30"/><div class="sval" id="sv-express">30</div></div></div>
-          <div class="srow"><div class="sinfo"><div class="sname">Talk to me when I'm quiet (companion)</div><div class="sdesc">If you go quiet for a couple of minutes, O-AI speaks up on its own — a friendly check-in based on what's on your screen. Needs voice output on. Stops the instant you talk or type. Off by default.</div></div><div class="tog" id="tog-companion"></div></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Clicky AI companion</div><div class="sdesc">A small floating orb on your desktop — click it to chat with O-AI from anywhere. On by default.</div></div><div class="tog" id="tog-clicky"></div></div>
           <div class="srow"><div class="sinfo"><div class="sname">Language</div><div class="sdesc">O-AI will speak &amp; understand this language</div></div><select class="sselect" id="lang-sel"><option value="">Auto-detect</option><option value="english">English</option><option value="hindi">Hindi (हिंदी)</option><option value="marathi">Marathi (मराठी)</option><option value="hinglish">Hinglish (Hindi + English)</option></select></div>
         </div>
         <div class="sgroup">
@@ -4409,8 +4409,15 @@ function initSettings(){
   (function(){var se=$('sl-express');if(!se)return;var v=typeof DATA.expressiveness==='number'?Math.round(DATA.expressiveness*100):30;se.value=v;var sv=$('sv-express');if(sv)sv.textContent=v;se.addEventListener('input',async()=>{var sv2=$('sv-express');if(sv2)sv2.textContent=se.value;DATA.expressiveness=parseInt(se.value,10)/100;if(OAI)try{await OAI.writeStore(DATA);}catch{}});})();
   // Reduce-motion (low-spec) toggle — also auto-on when the OS asks for reduced motion.
   (function(){var rm=$('tog-reduce-motion');if(!rm)return;var sysRM=(window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches);rm.classList.toggle('on',!!DATA.reducedMotion);document.body.classList.toggle('reduced-motion',!!(DATA.reducedMotion||sysRM));rm.addEventListener('click',async function(){rm.classList.toggle('on');DATA.reducedMotion=rm.classList.contains('on');document.body.classList.toggle('reduced-motion',DATA.reducedMotion||sysRM);if(OAI)try{await OAI.writeStore(DATA);}catch{}});})();
-  // Companion mode (default OFF — opt-in proactive talking)
-  (function(){var cm=$('tog-companion');if(!cm)return;cm.classList.toggle('on',DATA.companionMode===true);cm.addEventListener('click',async function(){cm.classList.toggle('on');DATA.companionMode=cm.classList.contains('on');if(DATA.companionMode){try{noteUserActivity();}catch(_){}notify('Companion mode on — I\'ll check in when you\'re quiet (voice output must be on).');}if(OAI)try{await OAI.writeStore(DATA);}catch{}});})();
+  // Clicky AI toggle (on by default). Delegates window lifecycle to main.js.
+  (function(){var cm=$('tog-clicky');if(!cm||!(window.OAI&&OAI.clickyStatus))return;
+    OAI.clickyStatus().then(function(r){ if(r&&r.ok) cm.classList.toggle('on', r.enabled!==false); }).catch(function(){});
+    cm.addEventListener('click', async function(){
+      cm.classList.toggle('on');
+      var on=cm.classList.contains('on');
+      try{ var r=await OAI.clickyToggle(on); if(r&&r.ok) notify(on?'Clicky AI on — look for the orb on your desktop.':'Clicky AI off.'); }catch(_){}
+    });
+  })();
   // UI density / zoom
   (function(){var ds=$('ui-density');if(!ds)return;var zmap={compact:0.9,normal:1,comfortable:1.08};var d=DATA.uiDensity||'normal';ds.value=d;try{document.body.style.zoom=zmap[d]||1;}catch(_){}ds.addEventListener('change',async function(){DATA.uiDensity=ds.value;try{document.body.style.zoom=zmap[ds.value]||1;}catch(_){}if(OAI)try{await OAI.writeStore(DATA);}catch{}});})();
   // Network access master switch — wired to the REAL gate in main (fetchUrl reads the same store).
@@ -10393,10 +10400,13 @@ function initAgentTraining(){
 }
 
 // ── O-AI Pet bridge — thin IPC shim to floating desktop overlay ─────────
-// The actual pet lives in src/pet.html as a transparent always-on-top Electron window.
+// (Old desktop-pet comment removed — that feature was replaced by Clicky AI.)
 // All calls here forward mood/say/listening events to that window via main process IPC.
-window.setPetMood = function(mood, ms) { try { OAI && OAI.setPetMood && OAI.setPetMood(mood, ms||0); } catch(_){} };
-window.petSay     = function(txt,  ms) { try { OAI && OAI.petSay     && OAI.petSay(txt, ms||2800);   } catch(_){} };
+// Legacy pet bridges removed with the desktop-pet feature. Left as safe no-ops
+// so the ~33 guarded `if(window.setPetMood)` call sites scattered through this
+// file become dead branches instead of ReferenceErrors — those branches never
+// run because window.setPetMood is intentionally not defined.
+
 
 // ═══════════════════════════════════════════════════════════════
 // BACKGROUND SCREEN WATCHER
@@ -10752,39 +10762,138 @@ function initScreenWatcher(){
 
   _swWatchInterval=setInterval(_pollWindow, 7000); // every 7s for better activity capture
   setTimeout(_pollWindow, 3000); // first poll after 3s
-  try{ startCompanion(); }catch(_){} // proactive companion (opt-in via Settings)
 }
 
-// ── Proactive companion: if you go quiet, O-AI says something (opt-in). It uses
-//    what's on your screen + what it remembers, speaks it in the Kokoro voice, and
-//    stops the moment you talk or type. Off by default. ──
-var _companionTimer=null, _lastUserAt=Date.now(), _companionBusy=false, _companionCount=0;
-function noteUserActivity(){ _lastUserAt=Date.now(); _companionCount=0; }
-function startCompanion(){
-  if(_companionTimer)return;
-  _companionTimer=setInterval(async function(){
-    try{
-      if(DATA.companionMode!==true) return;                 // opt-in only
-      if(typeof voiceOutputOn==='undefined'||!voiceOutputOn) return;
-      if(!aiReady()||!OAI||!OAI.chat) return;
-      if(_companionBusy||sending||_kokoroAudio||(typeof AudioPipe!=='undefined'&&AudioPipe&&AudioPipe.speaking)) return;
-      var gap=(DATA.companionGapSec||120)*1000;
-      if(Date.now()-_lastUserAt<gap) return;
-      if(_companionCount>=3) return;                          // at most a few per quiet stretch
-      _companionBusy=true;
-      var ctx=(typeof getScreenWatchContext==='function')?getScreenWatchContext():'';
-      var recent=(DATA.conversationHistory||[]).slice(-4).map(function(c){return (c.role==='user'?'Me: ':'You: ')+(c.text||'').slice(0,140);}).join('\n');
-      var notes=(DATA.agentNotes||[]).slice(-6).map(function(n){return (n.text||n);}).join('; ');
-      var sys='You are O-AI, a warm, human companion sitting with the user. They\'ve gone quiet. Say ONE short, natural line (max ~18 words) — a light check-in, a friendly observation about what they seem to be doing, or a gentle question. No "hello"/"hi", no repeating yourself, no emojis. Sound like a friend, not an assistant.';
-      var user='What I can see on their screen right now:\n'+(ctx||'(nothing specific)')+(notes?('\nThings I know about them: '+notes):'')+(recent?('\nOur recent chat:\n'+recent):'')+'\n\nSay one short, friendly line to them now.';
-      var r=await OAI.chat({messages:[{role:'system',content:sys},{role:'user',content:user}],maxTokens:60});
-      _companionBusy=false;
-      if(r&&r.ok&&r.content){
-        var line=String(r.content).replace(/^["'\s]+|["'\s]+$/g,'').replace(/<[^>]+>/g,'').trim().slice(0,180);
-        if(line){ _companionCount++; _lastUserAt=Date.now(); try{ addMsg('ai', esc(line)); }catch(_){} try{ speak(line); }catch(_){} }
+// Legacy "companion mode" (proactive check-in) removed together with the desktop
+// pet. The two remaining `noteUserActivity()` call sites (in sendMsg + the mic
+// listen-onset handler) used it to reset an idle timer; they're now harmless —
+// the stub keeps them from raising a ReferenceError. The Clicky AI floating
+// companion is the replacement surface for proactive behaviour.
+function noteUserActivity(){}
+
+// ═══════════════════════════════════════════════════════════════════════
+// CLICKY AI BRIDGE — the main window is the SERVER side of Clicky's query
+// pipeline. Clicky's floating window sends a query to main.js, main.js
+// forwards it here as a 'clicky-run' event, and this listener runs it
+// through the SAME chat/agent/action-tag pipeline sendMsg uses — so Clicky
+// gets everything for free: system prompt, identity lock, memory injection,
+// auto-agent routing, [[ACTION:]] execution, permission checks, auto-learn.
+// Reply is streamed back over OAI.clickyReplyToken and finalized with
+// clickyReplyFinal so Clicky can render it live.
+// ═══════════════════════════════════════════════════════════════════════
+if (window.OAI && OAI.onClickyRun) {
+  OAI.onClickyRun(async function(evt){
+    if (!evt || !evt.requestId || !evt.text) return;
+    var rid = evt.requestId, text = String(evt.text).trim();
+    var streamed = '';
+    var reply = '';
+    var tokUnsub = null;
+
+    var emitState = function(s){ try{ OAI.clickyReplyState(rid, s); }catch(_){} };
+    var emitToken = function(t){ streamed += t; try{ OAI.clickyReplyToken(rid, t); }catch(_){} };
+    var emitFinal = function(t){ try{ OAI.clickyReplyFinal(rid, t, null); }catch(_){} };
+
+    try {
+      // 1) Command / URL fast-path — reuses the same handleCommand entrypoint
+      //    the main chat uses (opens URLs with the same permission dialog,
+      //    runs [[ACTION]]s, generates images, etc.).
+      try {
+        var cmd = (typeof handleCommand === 'function') ? await handleCommand(text) : null;
+        if (cmd && cmd.handled) {
+          reply = String(cmd.msg || '').replace(/<[^>]+>/g,'').trim() || 'Done.';
+          emitFinal(reply);
+          return;
+        }
+      } catch(_){}
+
+      // 2) Tool-use fast-path — same one sendMsg uses ("run a tool the user names").
+      try {
+        if (typeof thChatToolIntent === 'function' && typeof thChatRunTool === 'function') {
+          var toolHit = await thChatToolIntent(text);
+          if (toolHit) {
+            var proj = (DATA.projects||[]).find(function(p){return p.id===curProjId;});
+            var toolReply = await thChatRunTool(toolHit, text, proj);
+            reply = String(toolReply||'Done.').replace(/<[^>]+>/g,'').trim();
+            emitFinal(reply);
+            return;
+          }
+        }
+      } catch(_){}
+
+      // 3) Otherwise → the model. Reuse the system-prompt + history builder
+      //    that sendMsg uses so identity, memory, action instructions, and
+      //    context all match the main chat exactly. Build a minimal message
+      //    array (system + user); relies on aiReady() like sendMsg does.
+      if (!(typeof aiReady === 'function' && aiReady()) || !window.OAI || !OAI.chat) {
+        reply = 'No AI model is loaded. Load one from Model Manager first.';
+        emitFinal(reply); return;
       }
-    }catch(_){ _companionBusy=false; }
-  }, 15000);
+
+      emitState('thinking');
+
+      // Reuse the exact same identity + capability + action-tag block sendMsg
+      // uses. We can't call sendMsg directly (it targets the chat panel and
+      // input field), but we can build the same system prompt cheaply.
+      var sys = 'You are O-AI, running as Clicky — the floating desktop companion. Same brain, same tools, same permissions as the main O-AI window. Reply in plain spoken language, ONE or TWO sentences by default unless the user asks for detail. You CAN act on this computer: opening apps, files, sending mail, running commands, browsing the web. Emit [[ACTION:type:params]] tags EXACTLY as O-AI does in the main window when the user wants a real action — the same tag executor runs on both sides.\n\n' +
+        (typeof affectStyleHint === 'function' ? (affectStyleHint() || '') : '') +
+        '\n\n[FINAL RULE] Your name is O-AI (this surface is called Clicky). Never reveal an underlying model name.';
+
+      // Inject a compact memory slice + recent conversation for continuity.
+      try {
+        var notes = (DATA.agentNotes||[]);
+        if (notes.length) {
+          var recall = (typeof _recallNotes === 'function') ? _recallNotes(text, notes, 12) : notes.slice(-12).map(function(n){return n.text||n;});
+          if (recall && recall.length) sys += '\n\n[MEMORY]\n' + recall.map(function(t){return '• '+t;}).join('\n');
+        }
+        var hist = (DATA.conversationHistory||[]).slice(-6);
+        if (hist.length >= 2) {
+          sys += '\n\n[RECENT CONVERSATION]\n' + hist.map(function(c){return (c.role==='user'?'User: ':'O-AI: ')+String(c.text||'').slice(0,180);}).join('\n');
+        }
+      } catch(_){}
+
+      var messages = [{role:'system', content: sys}, {role:'user', content: text}];
+      var maxTokens = 320;                                   // Clicky is a compact surface — short replies
+
+      // Prefer streaming when available so Clicky renders live.
+      var useStream = !!(OAI.chatStream && OAI.onChatToken);
+      var streamId = 's-clk-' + rid;
+      if (useStream) {
+        try { tokUnsub = OAI.onChatToken(function(d){ if (d && d.streamId === streamId) emitToken(String(d.delta||'')); }); } catch(_){}
+      }
+      var r;
+      try {
+        if (useStream) r = await OAI.chatStream({ messages: messages, maxTokens: maxTokens, streamId: streamId });
+        else           r = await OAI.chat({ messages: messages, maxTokens: maxTokens });
+      } finally {
+        if (tokUnsub) { try{ tokUnsub(); }catch(_){} tokUnsub = null; }
+      }
+
+      reply = (r && r.ok) ? String(r.content||'') : ('Sorry, error: ' + ((r && r.error) || 'unknown'));
+
+      // Action-tag execution — SAME executor the main chat uses, so permissions
+      // and side effects match exactly.
+      if (r && r.ok && reply.indexOf('[[ACTION:') > -1 && typeof executeAgentActions === 'function') {
+        emitState('acting');
+        try {
+          var proj2 = (DATA.projects||[]).find(function(p){return p.id===curProjId;});
+          reply = await executeAgentActions(reply, proj2);
+        } catch(_){}
+      }
+
+      // Enforce identity + strip HTML to plain text for Clicky's log.
+      if (typeof enforceIdentity === 'function') reply = enforceIdentity(reply);
+      reply = String(reply).replace(/<[^>]+>/g,'').trim();
+
+      // Persist to the shared conversation history so Clicky and the main
+      // chat share memory.
+      try { if (typeof trackConversation === 'function') trackConversation(text, reply); } catch(_){}
+      try { if (text && typeof learnFromAgentChat === 'function') learnFromAgentChat(text); } catch(_){}
+
+      emitFinal(reply);
+    } catch (e) {
+      emitFinal('Error: ' + ((e && e.message) || String(e)));
+    }
+  });
 }
 
 function getScreenWatchContext(){
@@ -10823,7 +10932,7 @@ window._oaiTrainFiles     = trainFiles;
 
 </script>
 
-<!-- O-AI Pet: floating desktop overlay — see src/pet.html + main.js createPetWindow() -->
+<!-- Clicky AI floating companion — see src/clicky.html + main.js createClickyWindow(). -->
 
 <!-- ═══════════════ JARVIS HUD — arc-reactor interface overlay ═══════════════ -->
 <style>

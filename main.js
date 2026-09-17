@@ -1224,7 +1224,7 @@ function getCpu() {
 }
 
 // ── Tray / Window ─────────────────────────────────────────────────
-let tray = null, mainWindow = null, petWindow = null, agentBorderWin = null, isQuitting = false;
+let tray = null, mainWindow = null, clickyWindow = null, agentBorderWin = null, isQuitting = false;
 let agentCursorWindow = null; // M24: the agent's own visible cursor overlay (opt-in)
 // ── Static HTTP server so Speech API works from localhost ────────
 let _httpServer = null;
@@ -1348,65 +1348,108 @@ function createWindow() {
   mainWindow.webContents.on('unresponsive', () => log('[renderer] unresponsive — waiting...'));
   mainWindow.webContents.on('responsive',   () => log('[renderer] responsive again'));
 }
-function createPetWindow() {
+// ══════════════════════════════════════════════════════════════════════════
+// CLICKY AI — floating desktop companion. A small always-on-top orb the user
+// clicks to expand into a compact chat/action panel; queries are forwarded to
+// the main window's existing chat/agent pipeline (sendMsg → handleCommand →
+// llmChat/chatStream) so Clicky reuses the full O-AI stack (permissions,
+// action-tag execution, memory injection, auto-agent detection, streaming)
+// rather than duplicating it. Replaced the old desktop-pet companion.
+// ══════════════════════════════════════════════════════════════════════════
+const CLICKY_ORB_SIZE     = { width: 82,  height: 82  };
+const CLICKY_PANEL_SIZE   = { width: 380, height: 500 };
+function createClickyWindow() {
   try {
-    const store = readStore();
+    const store = readStore() || {};
+    // Clicky is opt-out: on by default, remembered per user via store.clickyEnabled
+    if (store.clickyEnabled === false) return;
     const disp  = screen.getPrimaryDisplay();
     const { width, height } = disp.workAreaSize;
-    const savedPos = store.petPosition || [width - 160, height - 355];
-    petWindow = new BrowserWindow({
+    const savedPos = store.clickyPosition || [width - CLICKY_ORB_SIZE.width - 24, height - CLICKY_ORB_SIZE.height - 24];
+    clickyWindow = new BrowserWindow({
       x: savedPos[0], y: savedPos[1],
-      width: 150, height: 340,
-      transparent: true,
-      frame: false,
-      resizable: false,
-      alwaysOnTop: true,
-      skipTaskbar: true,
-      focusable: false,
+      width: CLICKY_ORB_SIZE.width, height: CLICKY_ORB_SIZE.height,
+      transparent: true, frame: false, resizable: false,
+      alwaysOnTop: true, skipTaskbar: true, hasShadow: false,
+      minimizable: false, maximizable: false,
+      show: false,           // shown after DOM ready to avoid a flash
       webPreferences: {
-        preload: path.join(__dirname, 'pet-preload.js'),
-        contextIsolation: true,
-        nodeIntegration: false,
-        sandbox: true,   // pet-preload.js only requires 'electron' — sandbox-compatible
+        preload: path.join(__dirname, 'clicky-preload.js'),
+        contextIsolation: true, nodeIntegration: false, sandbox: true,
       }
     });
-    petWindow.setIgnoreMouseEvents(false);
-    petWindow.loadFile(path.join(__dirname, 'src', 'pet.html'));
-    petWindow.on('closed', () => { petWindow = null; });
-    log('Pet window created at ' + savedPos);
-  } catch(e) { log('[pet-window] create failed: ' + e.message); }
+    try { clickyWindow.setAlwaysOnTop(true, 'screen-saver'); } catch (_) {}
+    try { clickyWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true }); } catch (_) {}
+    clickyWindow.loadFile(path.join(__dirname, 'src', 'clicky.html'));
+    clickyWindow.once('ready-to-show', () => { try { clickyWindow.showInactive(); } catch (_) {} });
+    clickyWindow.on('closed', () => { clickyWindow = null; });
+    log('Clicky window created at ' + savedPos);
+  } catch (e) { log('[clicky] create failed: ' + e.message); }
 }
-
-// ── Pet IPC handlers ──────────────────────────────────────────────
-ipcMain.handle('pet-get-pos', () => petWindow && !petWindow.isDestroyed() ? petWindow.getPosition() : [0,0]);
-ipcMain.on('pet-set-pos', (_, { x, y }) => {
-  if (!petWindow || petWindow.isDestroyed()) return;
+// Correlation for the panel↔main-window↔renderer round trip. Each Clicky
+// submission gets a unique requestId; the main-window renderer streams tokens
+// and a final reply back on that id, which Clicky's window filters on.
+let _clickyReq = 0;
+function _clickyForwardToMain(kind, payload) {
+  if (!mainWindow || mainWindow.isDestroyed()) return false;
+  try { mainWindow.webContents.send(kind, payload); return true; } catch (_) { return false; }
+}
+function _clickySendToWindow(kind, payload) {
+  if (!clickyWindow || clickyWindow.isDestroyed()) return;
+  try { clickyWindow.webContents.send(kind, payload); } catch (_) {}
+}
+// Position / drag persistence (Clicky is user-draggable via its own header).
+ipcMain.on('clicky-set-pos',   (_, { x, y })   => {
+  if (!clickyWindow || clickyWindow.isDestroyed()) return;
   const disp = screen.getPrimaryDisplay();
-  const { width, height } = disp.workAreaSize;
-  const nx = Math.max(0, Math.min(x, width - 130));
-  const ny = Math.max(0, Math.min(y, height - 185));
-  petWindow.setPosition(nx, ny);
+  const wa = disp.workAreaSize;
+  const [ww, wh] = clickyWindow.getSize();
+  const nx = Math.max(0, Math.min(x|0, wa.width  - ww));
+  const ny = Math.max(0, Math.min(y|0, wa.height - wh));
+  clickyWindow.setPosition(nx, ny);
 });
-ipcMain.on('pet-save-pos', () => {
-  if (!petWindow || petWindow.isDestroyed()) return;
-  const pos = petWindow.getPosition();
-  const store = readStore(); store.petPosition = pos; writeStore(store);
+ipcMain.on('clicky-save-pos',  ()              => {
+  if (!clickyWindow || clickyWindow.isDestroyed()) return;
+  try { const pos = clickyWindow.getPosition(); const s = readStore() || {}; s.clickyPosition = pos; writeStore(s); } catch (_) {}
 });
-ipcMain.on('pet-show-menu', (e) => {
-  const types = ['cat','dog','robot','dragon'];
-  const menu = Menu.buildFromTemplate(types.map(t => ({
-    label: { cat:'🐱 Cat', dog:'🐶 Dog', robot:'🤖 Robot', dragon:'🐉 Dragon' }[t],
-    click: () => {
-      const store = readStore(); store.petType = t; writeStore(store);
-      if (petWindow && !petWindow.isDestroyed()) petWindow.webContents.send('pet-type', { petType: t });
-    }
-  })));
-  menu.popup({ window: mainWindow });
+ipcMain.on('clicky-resize',    (_, { w, h })   => {
+  if (!clickyWindow || clickyWindow.isDestroyed()) return;
+  try { clickyWindow.setSize(Math.max(60, w|0), Math.max(60, h|0)); } catch (_) {}
 });
-ipcMain.on('pet-save-type', (_, { petType }) => {
-  const store = readStore(); store.petType = petType; writeStore(store);
+ipcMain.on('clicky-close',     ()              => {
+  if (!clickyWindow || clickyWindow.isDestroyed()) return;
+  try { clickyWindow.close(); } catch (_) {}
+  try { const s = readStore() || {}; s.clickyEnabled = false; writeStore(s); } catch (_) {}
 });
-// Forward mood/say/listening events from main window → pet window
+// Bridge to the main renderer's existing pipeline — reuses sendMsg/handleCommand
+// via a mainWindow-side listener. Returns the correlation id so Clicky can
+// filter incoming tokens / the final reply.
+ipcMain.handle('clicky-submit', (_, { text }) => {
+  const requestId = 'clk-' + (++_clickyReq) + '-' + Date.now().toString(36);
+  const ok = _clickyForwardToMain('clicky-run', { requestId, text: String(text || '') });
+  if (!ok) return { ok: false, error: 'O-AI main window is not available.' };
+  return { ok: true, requestId };
+});
+// Fan-outs from the main renderer back to Clicky (streamed token, final reply,
+// state signals). The renderer picks up 'clicky-run' via preload and calls
+// these channels through OAI.clickyReply* — see preload.js additions below.
+ipcMain.on('clicky-reply-token', (_, d) => _clickySendToWindow('clicky-reply-token', d));
+ipcMain.on('clicky-reply-final', (_, d) => _clickySendToWindow('clicky-reply-final', d));
+ipcMain.on('clicky-reply-state', (_, d) => _clickySendToWindow('clicky-reply-state', d));
+// Toggling Clicky on/off from main window Settings.
+ipcMain.handle('clicky-toggle', (_, { on }) => {
+  try {
+    const s = readStore() || {}; s.clickyEnabled = (on !== false); writeStore(s);
+    if (s.clickyEnabled) { if (!clickyWindow || clickyWindow.isDestroyed()) createClickyWindow(); else try { clickyWindow.showInactive(); } catch (_) {} }
+    else if (clickyWindow && !clickyWindow.isDestroyed()) { try { clickyWindow.close(); } catch (_) {} }
+    return { ok: true, enabled: !!s.clickyEnabled };
+  } catch (e) { return { ok: false, error: e.message }; }
+});
+ipcMain.handle('clicky-status', () => {
+  const s = readStore() || {};
+  return { ok: true, enabled: s.clickyEnabled !== false, running: !!(clickyWindow && !clickyWindow.isDestroyed()) };
+});
+// Legacy no-op forward — some renderer paths still send these; ignore silently.
 // ══════════════════════════════════════════════════════════════════════════
 // AGENT BORDER OVERLAY — a transparent, always-on-top, click-through window
 // that draws a glowing emerald border AROUND THE ENTIRE SCREEN while agent
@@ -1463,10 +1506,6 @@ function hideAgentBorder() {
 }
 ipcMain.handle('agent-border-show', () => { showAgentBorder(); return { ok: true }; });
 ipcMain.handle('agent-border-hide', () => { hideAgentBorder(); return { ok: true }; });
-
-ipcMain.on('pet-mood',      (_, d) => { if (petWindow && !petWindow.isDestroyed()) petWindow.webContents.send('pet-mood', d); });
-ipcMain.on('pet-say',       (_, d) => { if (petWindow && !petWindow.isDestroyed()) petWindow.webContents.send('pet-say', d); });
-ipcMain.on('pet-listening', (_, d) => { if (petWindow && !petWindow.isDestroyed()) petWindow.webContents.send('pet-listening', d); });
 
 // ── Generate the O-AI logo icon PNG at runtime (no external assets needed) ──
 function createOaiIconPNG(size) {
@@ -2903,7 +2942,7 @@ app.whenReady().then(() => {
   scanData = scanner.loadCachedScan(DATA_DIR);
 
   createWindow();
-  createPetWindow();
+  createClickyWindow();
   createTray();
   getEngine().catch(console.error);
   startOaiBridge(); // expose local model to the O-AI Chrome extension
