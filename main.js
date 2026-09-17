@@ -1224,7 +1224,7 @@ function getCpu() {
 }
 
 // ── Tray / Window ─────────────────────────────────────────────────
-let tray = null, mainWindow = null, clickyWindow = null, agentBorderWin = null, isQuitting = false;
+let tray = null, mainWindow = null, cursorWindow = null, agentBorderWin = null, isQuitting = false;
 let agentCursorWindow = null; // M24: the agent's own visible cursor overlay (opt-in)
 // ── Static HTTP server so Speech API works from localhost ────────
 let _httpServer = null;
@@ -1349,107 +1349,121 @@ function createWindow() {
   mainWindow.webContents.on('responsive',   () => log('[renderer] responsive again'));
 }
 // ══════════════════════════════════════════════════════════════════════════
-// CLICKY AI — floating desktop companion. A small always-on-top orb the user
-// clicks to expand into a compact chat/action panel; queries are forwarded to
-// the main window's existing chat/agent pipeline (sendMsg → handleCommand →
-// llmChat/chatStream) so Clicky reuses the full O-AI stack (permissions,
-// action-tag execution, memory injection, auto-agent detection, streaming)
-// rather than duplicating it. Replaced the old desktop-pet companion.
+// O-AI CURSOR — a small, transparent, always-on-top, CLICK-THROUGH overlay
+// that follows the OS mouse pointer everywhere. Not a chat surface: a live
+// visual guide next to the pointer that O-AI can speak through (bubble text)
+// and drive real desktop actions from (via the existing desktop-* / launch-app
+// / run-command IPC). Replaced the desktop-pet AND the earlier Clicky AI
+// floating orb concept.
+//
+// Key design notes:
+//  • CLICK-THROUGH: setIgnoreMouseEvents(true, { forward:true }) so the
+//    overlay NEVER intercepts user clicks — it's a passive guide, not a
+//    widget the user has to fight with. Interaction is via the main O-AI
+//    chat / voice (which talks TO the cursor via IPC).
+//  • FOLLOW-CURSOR: setInterval at 20ms (~50Hz) polls
+//    screen.getCursorScreenPoint() and reposition the window. A 2px
+//    deadband skips no-op setPosition() calls when the user is idle.
+//  • Bubble is anchored to the RIGHT of the OS pointer by default and
+//    flips to the LEFT when it would go off the right edge of the display.
+//    Similar vertical flip near the bottom.
 // ══════════════════════════════════════════════════════════════════════════
-const CLICKY_ORB_SIZE     = { width: 82,  height: 82  };
-const CLICKY_PANEL_SIZE   = { width: 380, height: 500 };
-function createClickyWindow() {
+const CURSOR_WIN_SIZE = { width: 320, height: 96 };
+const CURSOR_OFFSET   = { x: 18, y: 14 };                  // orb sits down-and-right of the pointer
+let _cursorPoll = null, _cursorLastX = -9999, _cursorLastY = -9999;
+
+function createCursorWindow() {
   try {
     const store = readStore() || {};
-    // Clicky is opt-out: on by default, remembered per user via store.clickyEnabled
-    if (store.clickyEnabled === false) return;
-    const disp  = screen.getPrimaryDisplay();
-    const { width, height } = disp.workAreaSize;
-    const savedPos = store.clickyPosition || [width - CLICKY_ORB_SIZE.width - 24, height - CLICKY_ORB_SIZE.height - 24];
-    clickyWindow = new BrowserWindow({
-      x: savedPos[0], y: savedPos[1],
-      width: CLICKY_ORB_SIZE.width, height: CLICKY_ORB_SIZE.height,
+    // Opt-out: on by default; user turns it off from Settings.
+    if (store.cursorEnabled === false) return;
+    cursorWindow = new BrowserWindow({
+      x: 0, y: 0,
+      width: CURSOR_WIN_SIZE.width, height: CURSOR_WIN_SIZE.height,
       transparent: true, frame: false, resizable: false,
       alwaysOnTop: true, skipTaskbar: true, hasShadow: false,
-      minimizable: false, maximizable: false,
-      show: false,           // shown after DOM ready to avoid a flash
+      focusable: false, minimizable: false, maximizable: false, closable: false,
+      show: false,
       webPreferences: {
-        preload: path.join(__dirname, 'clicky-preload.js'),
+        preload: path.join(__dirname, 'cursor-preload.js'),
         contextIsolation: true, nodeIntegration: false, sandbox: true,
+        backgroundThrottling: false,       // must render at full speed even when unfocused
       }
     });
-    try { clickyWindow.setAlwaysOnTop(true, 'screen-saver'); } catch (_) {}
-    try { clickyWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true }); } catch (_) {}
-    clickyWindow.loadFile(path.join(__dirname, 'src', 'clicky.html'));
-    clickyWindow.once('ready-to-show', () => { try { clickyWindow.showInactive(); } catch (_) {} });
-    clickyWindow.on('closed', () => { clickyWindow = null; });
-    log('Clicky window created at ' + savedPos);
-  } catch (e) { log('[clicky] create failed: ' + e.message); }
+    // Click-through: pointer events (mouse move, clicks, wheel) all pass
+    // straight through the overlay to whatever's underneath it. `forward:true`
+    // still lets the renderer see cursor-move events (used only for the
+    // hover-fade effect below), it does NOT let the window capture clicks.
+    try { cursorWindow.setIgnoreMouseEvents(true, { forward: true }); } catch (_) {}
+    try { cursorWindow.setAlwaysOnTop(true, 'screen-saver'); } catch (_) {}
+    try { cursorWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true }); } catch (_) {}
+    cursorWindow.loadFile(path.join(__dirname, 'src', 'cursor.html'));
+    cursorWindow.once('ready-to-show', () => { try { cursorWindow.showInactive(); } catch (_) {} });
+    cursorWindow.on('closed', () => { cursorWindow = null; _stopCursorPoll(); });
+    _startCursorPoll();
+    log('O-AI Cursor overlay created');
+  } catch (e) { log('[cursor] create failed: ' + e.message); }
 }
-// Correlation for the panel↔main-window↔renderer round trip. Each Clicky
-// submission gets a unique requestId; the main-window renderer streams tokens
-// and a final reply back on that id, which Clicky's window filters on.
-let _clickyReq = 0;
-function _clickyForwardToMain(kind, payload) {
-  if (!mainWindow || mainWindow.isDestroyed()) return false;
-  try { mainWindow.webContents.send(kind, payload); return true; } catch (_) { return false; }
+
+// Position poller — snaps the overlay window to sit next to the OS pointer.
+// Runs at 50Hz. Deadband: skip setPosition() when the pointer hasn't moved
+// (avoids 50 syscalls/sec of no-op work while the user is reading).
+function _startCursorPoll() {
+  if (_cursorPoll) return;
+  _cursorPoll = setInterval(() => {
+    if (!cursorWindow || cursorWindow.isDestroyed()) { _stopCursorPoll(); return; }
+    try {
+      const p = screen.getCursorScreenPoint();
+      if (Math.abs(p.x - _cursorLastX) < 2 && Math.abs(p.y - _cursorLastY) < 2) return;
+      _cursorLastX = p.x; _cursorLastY = p.y;
+      // Clamp inside the display containing the pointer, and flip sides so
+      // the bubble never gets cut off at a screen edge.
+      const disp = screen.getDisplayNearestPoint(p);
+      const b = disp.bounds;
+      const [ww, wh] = cursorWindow.getSize();
+      let nx = p.x + CURSOR_OFFSET.x;
+      let ny = p.y + CURSOR_OFFSET.y;
+      if (nx + ww > b.x + b.width  - 4) nx = p.x - CURSOR_OFFSET.x - ww;   // flip left
+      if (ny + wh > b.y + b.height - 4) ny = p.y - CURSOR_OFFSET.y - wh;   // flip up
+      if (nx < b.x + 4) nx = b.x + 4;
+      if (ny < b.y + 4) ny = b.y + 4;
+      cursorWindow.setPosition(Math.round(nx), Math.round(ny));
+    } catch (_) {}
+  }, 20);
 }
-function _clickySendToWindow(kind, payload) {
-  if (!clickyWindow || clickyWindow.isDestroyed()) return;
-  try { clickyWindow.webContents.send(kind, payload); } catch (_) {}
+function _stopCursorPoll() {
+  if (_cursorPoll) { clearInterval(_cursorPoll); _cursorPoll = null; }
 }
-// Position / drag persistence (Clicky is user-draggable via its own header).
-ipcMain.on('clicky-set-pos',   (_, { x, y })   => {
-  if (!clickyWindow || clickyWindow.isDestroyed()) return;
-  const disp = screen.getPrimaryDisplay();
-  const wa = disp.workAreaSize;
-  const [ww, wh] = clickyWindow.getSize();
-  const nx = Math.max(0, Math.min(x|0, wa.width  - ww));
-  const ny = Math.max(0, Math.min(y|0, wa.height - wh));
-  clickyWindow.setPosition(nx, ny);
-});
-ipcMain.on('clicky-save-pos',  ()              => {
-  if (!clickyWindow || clickyWindow.isDestroyed()) return;
-  try { const pos = clickyWindow.getPosition(); const s = readStore() || {}; s.clickyPosition = pos; writeStore(s); } catch (_) {}
-});
-ipcMain.on('clicky-resize',    (_, { w, h })   => {
-  if (!clickyWindow || clickyWindow.isDestroyed()) return;
-  try { clickyWindow.setSize(Math.max(60, w|0), Math.max(60, h|0)); } catch (_) {}
-});
-ipcMain.on('clicky-close',     ()              => {
-  if (!clickyWindow || clickyWindow.isDestroyed()) return;
-  try { clickyWindow.close(); } catch (_) {}
-  try { const s = readStore() || {}; s.clickyEnabled = false; writeStore(s); } catch (_) {}
-});
-// Bridge to the main renderer's existing pipeline — reuses sendMsg/handleCommand
-// via a mainWindow-side listener. Returns the correlation id so Clicky can
-// filter incoming tokens / the final reply.
-ipcMain.handle('clicky-submit', (_, { text }) => {
-  const requestId = 'clk-' + (++_clickyReq) + '-' + Date.now().toString(36);
-  const ok = _clickyForwardToMain('clicky-run', { requestId, text: String(text || '') });
-  if (!ok) return { ok: false, error: 'O-AI main window is not available.' };
-  return { ok: true, requestId };
-});
-// Fan-outs from the main renderer back to Clicky (streamed token, final reply,
-// state signals). The renderer picks up 'clicky-run' via preload and calls
-// these channels through OAI.clickyReply* — see preload.js additions below.
-ipcMain.on('clicky-reply-token', (_, d) => _clickySendToWindow('clicky-reply-token', d));
-ipcMain.on('clicky-reply-final', (_, d) => _clickySendToWindow('clicky-reply-final', d));
-ipcMain.on('clicky-reply-state', (_, d) => _clickySendToWindow('clicky-reply-state', d));
-// Toggling Clicky on/off from main window Settings.
-ipcMain.handle('clicky-toggle', (_, { on }) => {
+
+// ── Helpers used by the main renderer to talk TO the cursor ────────────
+function _cursorSend(kind, payload) {
+  if (!cursorWindow || cursorWindow.isDestroyed()) return false;
+  try { cursorWindow.webContents.send(kind, payload); return true; } catch (_) { return false; }
+}
+// Show a bubble next to the pointer for `ms` milliseconds (default 4s). A
+// second bubble supersedes the first — Clippy-style stacking would be worse
+// than a single always-current message. Passing text:'' hides the bubble.
+ipcMain.on('cursor-bubble',  (_, d) => _cursorSend('cursor-bubble', d));
+ipcMain.on('cursor-state',   (_, d) => _cursorSend('cursor-state',  d));   // 'idle'|'thinking'|'pointing'|'acting'|'success'|'error'
+// Toggle + status — called from Settings in the main window.
+ipcMain.handle('cursor-toggle', (_, { on }) => {
   try {
-    const s = readStore() || {}; s.clickyEnabled = (on !== false); writeStore(s);
-    if (s.clickyEnabled) { if (!clickyWindow || clickyWindow.isDestroyed()) createClickyWindow(); else try { clickyWindow.showInactive(); } catch (_) {} }
-    else if (clickyWindow && !clickyWindow.isDestroyed()) { try { clickyWindow.close(); } catch (_) {} }
-    return { ok: true, enabled: !!s.clickyEnabled };
+    const s = readStore() || {}; s.cursorEnabled = (on !== false); writeStore(s);
+    if (s.cursorEnabled) {
+      if (!cursorWindow || cursorWindow.isDestroyed()) createCursorWindow();
+      else try { cursorWindow.showInactive(); _startCursorPoll(); } catch (_) {}
+    } else if (cursorWindow && !cursorWindow.isDestroyed()) {
+      _stopCursorPoll();
+      try { cursorWindow.destroy(); } catch (_) {}
+      cursorWindow = null;
+    }
+    return { ok: true, enabled: !!s.cursorEnabled };
   } catch (e) { return { ok: false, error: e.message }; }
 });
-ipcMain.handle('clicky-status', () => {
+ipcMain.handle('cursor-status', () => {
   const s = readStore() || {};
-  return { ok: true, enabled: s.clickyEnabled !== false, running: !!(clickyWindow && !clickyWindow.isDestroyed()) };
+  return { ok: true, enabled: s.cursorEnabled !== false, running: !!(cursorWindow && !cursorWindow.isDestroyed()) };
 });
-// Legacy no-op forward — some renderer paths still send these; ignore silently.
 // ══════════════════════════════════════════════════════════════════════════
 // AGENT BORDER OVERLAY — a transparent, always-on-top, click-through window
 // that draws a glowing emerald border AROUND THE ENTIRE SCREEN while agent
@@ -2942,7 +2956,7 @@ app.whenReady().then(() => {
   scanData = scanner.loadCachedScan(DATA_DIR);
 
   createWindow();
-  createClickyWindow();
+  createCursorWindow();
   createTray();
   getEngine().catch(console.error);
   startOaiBridge(); // expose local model to the O-AI Chrome extension

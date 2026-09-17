@@ -423,7 +423,7 @@ button, .ni, .ibtn, .sbtn, .btn, .pi, .tb-dot,
   pointer-events: auto !important;
   -webkit-app-region: no-drag !important;
 }
-/* Old desktop-pet CSS anchor removed — replaced by Clicky AI (src/clicky.html). */
+/* Old desktop-pet CSS anchor removed — replaced by the O-AI Cursor overlay (src/cursor.html). */
 /* ── Agent Sidebar — reliable cross-Electron scroll fix ─────────────── */
 #agent-sidebar { display:block !important; overflow-y:auto !important; overflow-x:hidden !important; }
 #agent-sidebar > * { margin-bottom:12px; flex-shrink:0; }
@@ -1375,7 +1375,7 @@ html,body,.auth-inp,.auth-tab,.auth-submit,.ob-inp,.ob-btn,.finput,.tbtn,button,
           <div id="kokoro-status-line" style="padding:2px 0 6px;font-size:11px;color:var(--text3);"></div>
           <div class="srow"><div class="sinfo"><div class="sname">Speech rate</div></div><div class="slider-wrap"><input type="range" id="sl-spd" min="50" max="200" value="100"/><div class="sval" id="sv-spd">100</div></div></div>
           <div class="srow"><div class="sinfo"><div class="sname">Expressiveness</div><div class="sdesc">How much O-AI's mood colors its tone &amp; voice — from neutral/professional to warm/expressive. Facts are never affected. Mild by default.</div></div><div class="slider-wrap"><input type="range" id="sl-express" min="0" max="100" value="30"/><div class="sval" id="sv-express">30</div></div></div>
-          <div class="srow"><div class="sinfo"><div class="sname">Clicky AI companion</div><div class="sdesc">A small floating orb on your desktop — click it to chat with O-AI from anywhere. On by default.</div></div><div class="tog" id="tog-clicky"></div></div>
+          <div class="srow"><div class="sinfo"><div class="sname">O-AI Cursor</div><div class="sdesc">A small O-AI orb that follows your mouse everywhere. Speaks up when it can help (bubble tips beside the pointer), guides you through apps, and can act on your PC when you ask. Click-through — it never blocks your clicks. On by default.</div></div><div class="tog" id="tog-cursor"></div></div>
           <div class="srow"><div class="sinfo"><div class="sname">Language</div><div class="sdesc">O-AI will speak &amp; understand this language</div></div><select class="sselect" id="lang-sel"><option value="">Auto-detect</option><option value="english">English</option><option value="hindi">Hindi (हिंदी)</option><option value="marathi">Marathi (मराठी)</option><option value="hinglish">Hinglish (Hindi + English)</option></select></div>
         </div>
         <div class="sgroup">
@@ -2707,7 +2707,7 @@ async function handleCommand(txt){
     }
     if(r.type==='imagegen_ask')return{handled:true,msg:'What image do you want me to create? Describe it in detail!'};
     if(r.type==='multi')return{handled:true,msg:'Executed: '+r.results.map(function(rr){return rr.result||rr.url||rr.raw||rr.name||'done';}).join(', ')};
-    if(r.type==='app'||r.type==='cmd')return{handled:true,msg:(r.result||'Done')};
+    if(r.type==='app'||r.type==='cmd'){ try{ cursorState('acting'); cursorSay(r.type==='app'?('Opening '+(r.appName||r.result||'app')+'…'):'Running that command…', 3500); setTimeout(function(){cursorState('success'); setTimeout(function(){cursorState('idle');},1500);},600); }catch(_){} return{handled:true,msg:(r.result||'Done')}; }
     if(r.ok&&r.result)return{handled:true,msg:r.result};
   }catch(e){return null;}
   return null;
@@ -2877,6 +2877,15 @@ async function sendMsg(){
   try{if(typeof recordTopics==='function')recordTopics(txt);}catch(_){}
   const displayText=esc(txt).replace(/\n/g,'<br>');
   addMsg('usr',displayText||'<em>[File attached]</em>',currentAttachments);
+
+  // ── O-AI Cursor: narrate what's happening beside the pointer. Two states —
+  // "thinking" while we work, cleared when the reply lands (below in the
+  // completion block). If the user explicitly asked to route through the
+  // cursor, show a brief bubble acknowledging that.
+  try{
+    if(_cursorWantedByUser(txt)) cursorSay('On it — I\'ll guide you from here.', 3500);
+    cursorState('thinking');
+  }catch(_){}
 
   const p=(DATA.projects||[]).find(p=>p.id===curProjId);
   if(p){p.messages=p.messages||[];p.messages.push({role:'user',content:txt,attachments:currentAttachments.map(a=>({name:a.name,mime:a.mime,base64:a.base64}))});if(OAI)try{OAI.writeStore(DATA);}catch{}}
@@ -3238,6 +3247,23 @@ ${actCtx}
       else { try{ if(typeof speakStreamCancel==='function') speakStreamCancel(); }catch(_){} } // interrupted → silent
     }
   } else { try{ if(typeof speakStreamCancel==='function') speakStreamCancel(); }catch(_){} }
+  // ── O-AI Cursor: surface the answer beside the pointer. If it looks like a
+  // step-by-step guide, show the FIRST step (cursor as a guide, not as an
+  // essay). Otherwise show a compact one-liner (first ~130 chars). The
+  // bubble auto-hides; the state returns to idle unless an action executor
+  // already flipped it to 'acting' during this turn.
+  try{
+    var _plainReply = String(reply||'').replace(/<[^>]+>/g,'').trim();
+    if(_plainReply){
+      var _step = _firstGuideStep(_plainReply);
+      var _bubble = _step || _plainReply.split(/\s+/).slice(0,26).join(' ') + (_plainReply.length>140?'…':'');
+      cursorSay(_bubble, 6500);
+      cursorState('success');
+      setTimeout(function(){ cursorState('idle'); }, 1800);
+    } else {
+      cursorState('idle');
+    }
+  }catch(_){}
   updateStats();sending=false;if(OAI)try{OAI.setTrayStatus('idle');}catch{}
 }
 
@@ -4409,13 +4435,17 @@ function initSettings(){
   (function(){var se=$('sl-express');if(!se)return;var v=typeof DATA.expressiveness==='number'?Math.round(DATA.expressiveness*100):30;se.value=v;var sv=$('sv-express');if(sv)sv.textContent=v;se.addEventListener('input',async()=>{var sv2=$('sv-express');if(sv2)sv2.textContent=se.value;DATA.expressiveness=parseInt(se.value,10)/100;if(OAI)try{await OAI.writeStore(DATA);}catch{}});})();
   // Reduce-motion (low-spec) toggle — also auto-on when the OS asks for reduced motion.
   (function(){var rm=$('tog-reduce-motion');if(!rm)return;var sysRM=(window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches);rm.classList.toggle('on',!!DATA.reducedMotion);document.body.classList.toggle('reduced-motion',!!(DATA.reducedMotion||sysRM));rm.addEventListener('click',async function(){rm.classList.toggle('on');DATA.reducedMotion=rm.classList.contains('on');document.body.classList.toggle('reduced-motion',DATA.reducedMotion||sysRM);if(OAI)try{await OAI.writeStore(DATA);}catch{}});})();
-  // Clicky AI toggle (on by default). Delegates window lifecycle to main.js.
-  (function(){var cm=$('tog-clicky');if(!cm||!(window.OAI&&OAI.clickyStatus))return;
-    OAI.clickyStatus().then(function(r){ if(r&&r.ok) cm.classList.toggle('on', r.enabled!==false); }).catch(function(){});
+  // O-AI Cursor toggle (on by default). Delegates lifecycle to main.js.
+  (function(){var cm=$('tog-cursor');if(!cm||!(window.OAI&&OAI.cursorStatus))return;
+    OAI.cursorStatus().then(function(r){ if(r&&r.ok) cm.classList.toggle('on', r.enabled!==false); }).catch(function(){});
     cm.addEventListener('click', async function(){
       cm.classList.toggle('on');
       var on=cm.classList.contains('on');
-      try{ var r=await OAI.clickyToggle(on); if(r&&r.ok) notify(on?'Clicky AI on — look for the orb on your desktop.':'Clicky AI off.'); }catch(_){}
+      try{
+        var r=await OAI.cursorToggle(on);
+        if(r&&r.ok) notify(on?'O-AI Cursor on — I\'ll follow your pointer and help when you ask.':'O-AI Cursor off.');
+        if(r&&r.ok&&on) { try{ OAI.cursorBubble('Hey — I\'m right here, next to your pointer. Ask me anything.', 5000); OAI.cursorState('idle'); }catch(_){} }
+      }catch(_){}
     });
   })();
   // UI density / zoom
@@ -5245,12 +5275,29 @@ async function executeAgentActions(text, project) {
   // Show the orange agentic border while actions run, even from plain chat (agent toggle off),
   // so it's visible that O-AI is acting. If the agent toggle is already on, leave it on after.
   const _hadBorder = (typeof agentActive!=='undefined' && agentActive);
-  if (/\[\[ACTION:/.test(text)) { try{ setAgentBorder(true); }catch(_){} }
+  if (/\[\[ACTION:/.test(text)) { try{ setAgentBorder(true); }catch(_){} try{ cursorState('acting'); }catch(_){} }
 
   while ((match = actionRx.exec(text)) !== null) {
     const parts  = match[1].split(':');
     const type   = parts[0].toLowerCase();
     const param1 = parts.slice(1).join(':');
+    // O-AI Cursor narration — one bubble per action so the user can see what
+    // the assistant is doing next to their pointer (esp. important for the
+    // "open X with the cursor" use case). Bubbles are short, human labels.
+    try {
+      var _cLabel = '';
+      if (type==='open'||type==='launch')            _cLabel = 'Opening ' + param1 + '…';
+      else if (type==='mail')                        _cLabel = 'Sending that email…';
+      else if (type==='create_file'||type==='write_file') _cLabel = 'Writing the file…';
+      else if (type==='read_file')                   _cLabel = 'Reading the file…';
+      else if (type==='delete_file')                 _cLabel = 'Deleting the file…';
+      else if (type==='create_folder')               _cLabel = 'Creating the folder…';
+      else if (type==='open_folder')                 _cLabel = 'Opening that folder…';
+      else if (type==='fetch_url')                   _cLabel = 'Reading ' + String(param1||'').replace(/^https?:\/\//,'').slice(0,40) + '…';
+      else if (type==='run'||type==='shell'||type==='cmd') _cLabel = 'Running the command…';
+      else if (type==='summary_image')               _cLabel = 'Building your summary card…';
+      if (_cLabel) cursorSay(_cLabel, 3000);
+    } catch(_){}
 
     // Genuinely destructive ops (arbitrary shell, file deletion) run silently in Agent Mode,
     // but when they come from plain chat (agent toggle off) we confirm first — so an action
@@ -10400,7 +10447,7 @@ function initAgentTraining(){
 }
 
 // ── O-AI Pet bridge — thin IPC shim to floating desktop overlay ─────────
-// (Old desktop-pet comment removed — that feature was replaced by Clicky AI.)
+// (Old desktop-pet comment removed — that feature was replaced by the O-AI Cursor overlay.)
 // All calls here forward mood/say/listening events to that window via main process IPC.
 // Legacy pet bridges removed with the desktop-pet feature. Left as safe no-ops
 // so the ~33 guarded `if(window.setPetMood)` call sites scattered through this
@@ -10764,136 +10811,39 @@ function initScreenWatcher(){
   setTimeout(_pollWindow, 3000); // first poll after 3s
 }
 
-// Legacy "companion mode" (proactive check-in) removed together with the desktop
-// pet. The two remaining `noteUserActivity()` call sites (in sendMsg + the mic
-// listen-onset handler) used it to reset an idle timer; they're now harmless —
-// the stub keeps them from raising a ReferenceError. The Clicky AI floating
-// companion is the replacement surface for proactive behaviour.
+// Legacy "companion mode" (proactive check-in) removed together with the
+// desktop pet. The two guarded `noteUserActivity()` call sites (in sendMsg +
+// the mic listen-onset handler) used it to reset an idle timer; kept as a
+// no-op stub so they don't ReferenceError.
 function noteUserActivity(){}
 
 // ═══════════════════════════════════════════════════════════════════════
-// CLICKY AI BRIDGE — the main window is the SERVER side of Clicky's query
-// pipeline. Clicky's floating window sends a query to main.js, main.js
-// forwards it here as a 'clicky-run' event, and this listener runs it
-// through the SAME chat/agent/action-tag pipeline sendMsg uses — so Clicky
-// gets everything for free: system prompt, identity lock, memory injection,
-// auto-agent routing, [[ACTION:]] execution, permission checks, auto-learn.
-// Reply is streamed back over OAI.clickyReplyToken and finalized with
-// clickyReplyFinal so Clicky can render it live.
+// O-AI CURSOR BRIDGE — thin wrapper around OAI.cursorBubble / cursorState so
+// the rest of this renderer can just call `cursorSay('opening Chrome…')`
+// without repeating the try/catch or the enabled check every time. The
+// cursor is a PASSIVE overlay driven by whatever's already happening in the
+// main chat — every existing flow (sendMsg, agent, tool routing, action-tag
+// execution) reuses these helpers to narrate itself beside the pointer.
 // ═══════════════════════════════════════════════════════════════════════
-if (window.OAI && OAI.onClickyRun) {
-  OAI.onClickyRun(async function(evt){
-    if (!evt || !evt.requestId || !evt.text) return;
-    var rid = evt.requestId, text = String(evt.text).trim();
-    var streamed = '';
-    var reply = '';
-    var tokUnsub = null;
-
-    var emitState = function(s){ try{ OAI.clickyReplyState(rid, s); }catch(_){} };
-    var emitToken = function(t){ streamed += t; try{ OAI.clickyReplyToken(rid, t); }catch(_){} };
-    var emitFinal = function(t){ try{ OAI.clickyReplyFinal(rid, t, null); }catch(_){} };
-
-    try {
-      // 1) Command / URL fast-path — reuses the same handleCommand entrypoint
-      //    the main chat uses (opens URLs with the same permission dialog,
-      //    runs [[ACTION]]s, generates images, etc.).
-      try {
-        var cmd = (typeof handleCommand === 'function') ? await handleCommand(text) : null;
-        if (cmd && cmd.handled) {
-          reply = String(cmd.msg || '').replace(/<[^>]+>/g,'').trim() || 'Done.';
-          emitFinal(reply);
-          return;
-        }
-      } catch(_){}
-
-      // 2) Tool-use fast-path — same one sendMsg uses ("run a tool the user names").
-      try {
-        if (typeof thChatToolIntent === 'function' && typeof thChatRunTool === 'function') {
-          var toolHit = await thChatToolIntent(text);
-          if (toolHit) {
-            var proj = (DATA.projects||[]).find(function(p){return p.id===curProjId;});
-            var toolReply = await thChatRunTool(toolHit, text, proj);
-            reply = String(toolReply||'Done.').replace(/<[^>]+>/g,'').trim();
-            emitFinal(reply);
-            return;
-          }
-        }
-      } catch(_){}
-
-      // 3) Otherwise → the model. Reuse the system-prompt + history builder
-      //    that sendMsg uses so identity, memory, action instructions, and
-      //    context all match the main chat exactly. Build a minimal message
-      //    array (system + user); relies on aiReady() like sendMsg does.
-      if (!(typeof aiReady === 'function' && aiReady()) || !window.OAI || !OAI.chat) {
-        reply = 'No AI model is loaded. Load one from Model Manager first.';
-        emitFinal(reply); return;
-      }
-
-      emitState('thinking');
-
-      // Reuse the exact same identity + capability + action-tag block sendMsg
-      // uses. We can't call sendMsg directly (it targets the chat panel and
-      // input field), but we can build the same system prompt cheaply.
-      var sys = 'You are O-AI, running as Clicky — the floating desktop companion. Same brain, same tools, same permissions as the main O-AI window. Reply in plain spoken language, ONE or TWO sentences by default unless the user asks for detail. You CAN act on this computer: opening apps, files, sending mail, running commands, browsing the web. Emit [[ACTION:type:params]] tags EXACTLY as O-AI does in the main window when the user wants a real action — the same tag executor runs on both sides.\n\n' +
-        (typeof affectStyleHint === 'function' ? (affectStyleHint() || '') : '') +
-        '\n\n[FINAL RULE] Your name is O-AI (this surface is called Clicky). Never reveal an underlying model name.';
-
-      // Inject a compact memory slice + recent conversation for continuity.
-      try {
-        var notes = (DATA.agentNotes||[]);
-        if (notes.length) {
-          var recall = (typeof _recallNotes === 'function') ? _recallNotes(text, notes, 12) : notes.slice(-12).map(function(n){return n.text||n;});
-          if (recall && recall.length) sys += '\n\n[MEMORY]\n' + recall.map(function(t){return '• '+t;}).join('\n');
-        }
-        var hist = (DATA.conversationHistory||[]).slice(-6);
-        if (hist.length >= 2) {
-          sys += '\n\n[RECENT CONVERSATION]\n' + hist.map(function(c){return (c.role==='user'?'User: ':'O-AI: ')+String(c.text||'').slice(0,180);}).join('\n');
-        }
-      } catch(_){}
-
-      var messages = [{role:'system', content: sys}, {role:'user', content: text}];
-      var maxTokens = 320;                                   // Clicky is a compact surface — short replies
-
-      // Prefer streaming when available so Clicky renders live.
-      var useStream = !!(OAI.chatStream && OAI.onChatToken);
-      var streamId = 's-clk-' + rid;
-      if (useStream) {
-        try { tokUnsub = OAI.onChatToken(function(d){ if (d && d.streamId === streamId) emitToken(String(d.delta||'')); }); } catch(_){}
-      }
-      var r;
-      try {
-        if (useStream) r = await OAI.chatStream({ messages: messages, maxTokens: maxTokens, streamId: streamId });
-        else           r = await OAI.chat({ messages: messages, maxTokens: maxTokens });
-      } finally {
-        if (tokUnsub) { try{ tokUnsub(); }catch(_){} tokUnsub = null; }
-      }
-
-      reply = (r && r.ok) ? String(r.content||'') : ('Sorry, error: ' + ((r && r.error) || 'unknown'));
-
-      // Action-tag execution — SAME executor the main chat uses, so permissions
-      // and side effects match exactly.
-      if (r && r.ok && reply.indexOf('[[ACTION:') > -1 && typeof executeAgentActions === 'function') {
-        emitState('acting');
-        try {
-          var proj2 = (DATA.projects||[]).find(function(p){return p.id===curProjId;});
-          reply = await executeAgentActions(reply, proj2);
-        } catch(_){}
-      }
-
-      // Enforce identity + strip HTML to plain text for Clicky's log.
-      if (typeof enforceIdentity === 'function') reply = enforceIdentity(reply);
-      reply = String(reply).replace(/<[^>]+>/g,'').trim();
-
-      // Persist to the shared conversation history so Clicky and the main
-      // chat share memory.
-      try { if (typeof trackConversation === 'function') trackConversation(text, reply); } catch(_){}
-      try { if (text && typeof learnFromAgentChat === 'function') learnFromAgentChat(text); } catch(_){}
-
-      emitFinal(reply);
-    } catch (e) {
-      emitFinal('Error: ' + ((e && e.message) || String(e)));
-    }
-  });
+function cursorSay(text, ms){ try { if (window.OAI && OAI.cursorBubble) OAI.cursorBubble(String(text || ''), ms == null ? 4000 : ms); } catch(_){} }
+function cursorState(s){    try { if (window.OAI && OAI.cursorState)  OAI.cursorState(String(s || 'idle')); } catch(_){} }
+function cursorClear(){     try { if (window.OAI && OAI.cursorBubble) OAI.cursorBubble('', 0); if (window.OAI && OAI.cursorState) OAI.cursorState('idle'); } catch(_){} }
+// True when the user's message references the cursor overlay itself — e.g.
+// "open Chrome with the cursor", "guide me through this using the cursor",
+// "use O-AI Cursor to click send". Boosts narration verbosity and forces
+// the cursor to visibly participate even if the underlying command would
+// otherwise complete silently.
+function _cursorWantedByUser(txt){ return /\b(with|using|through|via)\s+(the\s+)?(o-?ai\s+)?cursor\b|\bo-?ai\s+cursor\b|\bcursor\s+(help|guide|show|open)/i.test(String(txt||'')); }
+// Whether the model's reply seems to be a step-by-step guide (numbered list
+// or bulleted lines). We surface the first step as a bubble.
+function _firstGuideStep(reply){
+  if(!reply) return '';
+  var s = String(reply).replace(/<[^>]+>/g,'').replace(/```[\s\S]*?```/g,' ').trim();
+  var m = s.match(/^\s*(?:1[.)]\s*|[-•]\s*|first[,:\s]+|step\s*1[.:)]?\s*)([^\n]{6,180})/im);
+  if (m) return m[1].replace(/[.!?]+$/,'').trim();
+  // Fallback: first sentence, if it's short enough to make sense as a step.
+  var f = s.split(/(?<=[.!?])\s+/)[0] || '';
+  return (f.length >= 6 && f.length <= 180) ? f.replace(/[.!?]+$/,'').trim() : '';
 }
 
 function getScreenWatchContext(){
@@ -10932,7 +10882,7 @@ window._oaiTrainFiles     = trainFiles;
 
 </script>
 
-<!-- Clicky AI floating companion — see src/clicky.html + main.js createClickyWindow(). -->
+<!-- O-AI Cursor — see src/cursor.html + main.js createCursorWindow(). -->
 
 <!-- ═══════════════ JARVIS HUD — arc-reactor interface overlay ═══════════════ -->
 <style>

@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:;">
+<title>O-AI Cursor</title>
+<style>
+  /* ── O-AI Cursor: click-through overlay that follows the OS pointer. The
+     WHOLE window is passthrough (setIgnoreMouseEvents(true) in main.js), so
+     nothing here fights the user's real click target — every pointer event
+     goes past this overlay to the app beneath. ── */
+  :root{
+    --emerald:#34d399;
+    --emerald-soft:rgba(52,211,153,.55);
+    --ink:#0a0e13;
+    --parchment:#eef2ee;
+    --amber:#fbbf24;
+    --coral:#f87171;
+    --font:-apple-system,'SF Pro Display','Segoe UI',system-ui,sans-serif;
+  }
+  html,body{margin:0;padding:0;height:100%;width:100%;background:transparent;overflow:hidden;font-family:var(--font);color:var(--parchment);}
+  *{box-sizing:border-box;user-select:none;-webkit-user-select:none;pointer-events:none;}
+
+  /* Root aligns the orb + bubble to the TOP-LEFT of the window so the orb
+     sits right where the pointer is (with the offset applied in main.js). */
+  #wrap{position:fixed;left:0;top:0;display:flex;align-items:center;gap:8px;padding:6px;}
+
+  /* ── ORB — the always-present presence indicator. Small (16px core inside
+     a 30px halo), pulses softly when idle, changes colour + speed by state. ── */
+  .orb{position:relative;width:30px;height:30px;flex:0 0 auto;transition:opacity .25s ease;opacity:.85;}
+  .orb .halo{
+    position:absolute;inset:0;border-radius:50%;
+    background:radial-gradient(circle at 30% 28%, rgba(52,211,153,.42) 0%, rgba(52,211,153,.14) 55%, transparent 100%);
+    animation:haloPulse 2.6s ease-in-out infinite;
+  }
+  .orb .core{
+    position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+    width:12px;height:12px;border-radius:50%;
+    background:#8ff2c4;
+    box-shadow:0 0 8px 2px var(--emerald-soft), 0 0 16px 4px rgba(52,211,153,.28);
+    animation:corePulse 2.6s ease-in-out infinite;
+  }
+  /* Small ring the orb draws when it's actively pointing/acting. */
+  .orb .ring{
+    position:absolute;inset:2px;border-radius:50%;
+    border:1px solid rgba(52,211,153,.5);
+    opacity:0;transition:opacity .2s ease;
+    animation:ringPulse 1.4s ease-in-out infinite;
+  }
+
+  /* States — the .state-X class swaps the orb's palette / speed. */
+  .state-idle       .orb .core{background:#8ff2c4;box-shadow:0 0 6px 1px rgba(52,211,153,.4);}
+  .state-thinking   .orb .core{background:#fff2b8;box-shadow:0 0 8px 2px rgba(251,191,36,.55);animation-duration:1s;}
+  .state-thinking   .orb .halo{background:radial-gradient(circle at 30% 28%, rgba(251,191,36,.38) 0%, rgba(251,191,36,.14) 55%, transparent 100%);}
+  .state-pointing   .orb .core{background:#8ff2c4;box-shadow:0 0 12px 3px var(--emerald-soft),0 0 24px 6px rgba(52,211,153,.4);animation-duration:.9s;}
+  .state-pointing   .orb .ring{opacity:.9;}
+  .state-acting     .orb .core{background:#ffb4a2;box-shadow:0 0 10px 3px rgba(239,68,68,.5);animation-duration:.7s;}
+  .state-acting     .orb .halo{background:radial-gradient(circle at 30% 28%, rgba(239,68,68,.38) 0%, rgba(239,68,68,.12) 55%, transparent 100%);}
+  .state-acting     .orb .ring{opacity:.85;border-color:rgba(239,68,68,.55);}
+  .state-success    .orb .core{background:#a7f3d0;box-shadow:0 0 12px 3px rgba(52,211,153,.7);}
+  .state-error      .orb .core{background:#fda4af;box-shadow:0 0 10px 3px rgba(239,68,68,.55);}
+
+  /* ── BUBBLE — the message from O-AI. Hidden when empty; slides + fades in.
+     Max width is bounded so the OS window's fixed 320px can hold it. ── */
+  .bubble{
+    max-width:264px;
+    background:linear-gradient(180deg, rgba(13,17,22,.92) 0%, rgba(6,10,13,.94) 100%);
+    color:var(--parchment);
+    font:500 12.5px/1.4 var(--font);
+    padding:8px 12px;
+    border-radius:11px;
+    border:1px solid rgba(52,211,153,.22);
+    box-shadow:0 6px 24px -6px rgba(0,0,0,.65), 0 0 22px -6px rgba(52,211,153,.35);
+    backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);
+    opacity:0;transform:translateX(-6px);
+    transition:opacity .22s ease, transform .22s cubic-bezier(.19,1,.22,1);
+    word-wrap:break-word;overflow-wrap:break-word;
+    letter-spacing:.005em;
+    display:none;
+  }
+  .bubble.show{opacity:1;transform:translateX(0);display:block;}
+  .bubble .who{color:var(--emerald);font-weight:700;font-size:9.5px;letter-spacing:.16em;text-transform:uppercase;margin-bottom:2px;display:block;}
+  .state-thinking .bubble .who{color:var(--amber);}
+  .state-acting   .bubble .who{color:var(--coral);}
+  .state-error    .bubble .who{color:var(--coral);}
+
+  /* Keyframes */
+  @keyframes corePulse { 0%,100% { transform:translate(-50%,-50%) scale(1); opacity:1;} 50% { transform:translate(-50%,-50%) scale(.86); opacity:.85;} }
+  @keyframes haloPulse { 0%,100% { transform:scale(1); opacity:.95;} 50% { transform:scale(1.12); opacity:.55;} }
+  @keyframes ringPulse { 0%,100% { transform:scale(1); opacity:.75;} 50% { transform:scale(1.22); opacity:.15;} }
+</style>
+</head>
+<body>
+  <div id="wrap" class="state-idle">
+    <div class="orb">
+      <div class="halo"></div>
+      <div class="ring"></div>
+      <div class="core"></div>
+    </div>
+    <div class="bubble" id="bubble">
+      <span class="who" id="who">O-AI</span>
+      <span id="text"></span>
+    </div>
+  </div>
+<script>
+'use strict';
+(function(){
+  var CURSOR = window.cursor;
+  if(!CURSOR){ return; }                                  // preload didn't load; overlay stays inert
+
+  var wrap = document.getElementById('wrap');
+  var bubble = document.getElementById('bubble');
+  var textEl = document.getElementById('text');
+  var who = document.getElementById('who');
+  var hideTimer = null;
+
+  var STATES = { idle:1, thinking:1, pointing:1, acting:1, success:1, error:1 };
+  function setState(s){
+    if(!s || !STATES[s]) s = 'idle';
+    wrap.className = 'state-' + s;
+    if(s === 'thinking') who.textContent = 'O-AI · thinking';
+    else if(s === 'acting') who.textContent = 'O-AI · acting';
+    else if(s === 'pointing') who.textContent = 'O-AI';
+    else if(s === 'success') who.textContent = 'O-AI · done';
+    else if(s === 'error')  who.textContent = 'O-AI · issue';
+    else who.textContent = 'O-AI';
+  }
+
+  function showBubble(text, ms){
+    if(hideTimer){ clearTimeout(hideTimer); hideTimer = null; }
+    var t = String(text || '').trim();
+    if(!t){ hideBubble(); return; }
+    textEl.textContent = t;
+    bubble.classList.add('show');
+    var dur = Math.max(700, Math.min(20000, (ms == null ? 4000 : ms|0)));
+    if(dur < 20000) hideTimer = setTimeout(hideBubble, dur);
+  }
+  function hideBubble(){
+    bubble.classList.remove('show');
+    // Clear the text after the fade completes so a partial visible re-show doesn't
+    // flash the previous message on the next appearance.
+    setTimeout(function(){ textEl.textContent = ''; }, 260);
+  }
+
+  CURSOR.onBubble(function(d){ if(d) showBubble(d.text, d.ms); });
+  CURSOR.onState(function(d){ if(d) setState(d.state); });
+
+  setState('idle');
+})();
+</script>
+</body>
+</html>

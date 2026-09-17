@@ -224,15 +224,16 @@ contextBridge.exposeInMainWorld('oai', {
   studioRemove:    (id)                => ipcRenderer.invoke('studio-remove', { id }),
   studioFavorite:  (id, on)            => ipcRenderer.invoke('studio-favorite', { id, on }),
   ragQuery:        (query, opts)       => ipcRenderer.invoke('rag-query', { query, opts }),
-  // Clicky AI — the floating desktop companion. The main window is the SERVER
-  // side of the Clicky bridge: it receives 'clicky-run' (a query from Clicky's
-  // window forwarded through main.js), routes it through the existing chat/
-  // agent pipeline, and streams back tokens + a final reply via the three
-  // clickyReply* channels. Enable/status are used by Settings.
-  onClickyRun:      cb => { const h=(_,d)=>{ try{ cb(d); }catch(_){} }; ipcRenderer.on('clicky-run', h); return () => ipcRenderer.removeListener('clicky-run', h); },
-  clickyReplyToken: (requestId, delta) => ipcRenderer.send('clicky-reply-token', { requestId, delta }),
-  clickyReplyFinal: (requestId, text, meta) => ipcRenderer.send('clicky-reply-final', { requestId, text, meta: meta||null }),
-  clickyReplyState: (requestId, state) => ipcRenderer.send('clicky-reply-state', { requestId, state }),
-  clickyToggle:     on => ipcRenderer.invoke('clicky-toggle', { on }),
-  clickyStatus:     () => ipcRenderer.invoke('clicky-status'),
+  // O-AI Cursor — a click-through overlay that follows the OS pointer. The
+  // main window drives it via these outbound channels:
+  //  • cursorBubble(text, ms) — show a bubble next to the pointer for ms
+  //    milliseconds (text:'' hides). Superseded by the next bubble.
+  //  • cursorState(state)     — set the orb state: 'idle' | 'thinking' |
+  //    'pointing' | 'acting' | 'success' | 'error'. Drives colour + pulse.
+  //  • cursorToggle(on)       — enable/disable + persist. Called by Settings.
+  //  • cursorStatus()         — { enabled, running }.
+  cursorBubble: (text, ms) => ipcRenderer.send('cursor-bubble', { text: String(text || ''), ms: (ms == null ? 4000 : (ms|0)) }),
+  cursorState:  (state)    => ipcRenderer.send('cursor-state',  { state: String(state || 'idle') }),
+  cursorToggle: (on)       => ipcRenderer.invoke('cursor-toggle', { on }),
+  cursorStatus: ()         => ipcRenderer.invoke('cursor-status'),
 });
