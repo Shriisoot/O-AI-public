@@ -3,424 +3,287 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>O-AI — Local AI Agent for Windows | Runs Fully Offline On Your PC</title>
-<meta name="description" content="O-AI is a local-first AI agent for your PC — it watches your screen, acts on your computer, and verifies every action before saying it's done. Fully offline, nothing leaves your device. Join the private beta.">
-<meta name="keywords" content="local AI agent, offline AI assistant, private AI, AI that runs on your PC, local LLM desktop app, autonomous PC agent, O-AI">
-<meta name="robots" content="index, follow, max-image-preview:large">
+<title>O-AI — Local AI that runs on your own machine</title>
+<meta name="description" content="O-AI is a local-first AI that runs on your own PC. It listens, speaks, writes code, builds its own assistants, and acts on your desktop — and nothing you say has to leave the room.">
+<meta name="keywords" content="O-AI, local AI, private AI, offline AI, local LLM, AI assistant, on-device AI, AI coding agent, O-AI Studio">
 <meta name="author" content="O-AI">
-<link rel="canonical" href="https://www.oai-studio.com/">
-<meta name="theme-color" content="#000000">
+<meta name="robots" content="index, follow">
+<meta name="theme-color" content="#050505">
+<link rel="canonical" href="https://oai-studio.com/">
 
-<!-- Open Graph / Facebook / LinkedIn / iMessage / Slack -->
+<!-- Open Graph -->
 <meta property="og:type" content="website">
-<meta property="og:url" content="https://www.oai-studio.com/">
 <meta property="og:site_name" content="O-AI">
-<meta property="og:title" content="O-AI — Local AI Agent for Windows | Runs Fully Offline On Your PC">
-<meta property="og:description" content="A local-first AI agent that watches your screen, acts on your PC, and verifies its own work — fully offline, nothing leaves your device.">
-<meta property="og:image" content="https://www.oai-studio.com/assets/og-image.png">
+<meta property="og:url" content="https://oai-studio.com/">
+<meta property="og:title" content="O-AI — Local AI that runs on your own machine">
+<meta property="og:description" content="Your machine, thinking. A local-first AI that listens, speaks, writes code, builds its own assistants, and acts on your desktop — private by default.">
+<meta property="og:image" content="https://oai-studio.com/og-image.svg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="O-AI — your AI, running on your PC">
+<meta property="og:image:alt" content="O-AI — local AI system, running on your own PC">
 <meta property="og:locale" content="en_US">
 
 <!-- Twitter / X -->
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="O-AI — Local AI Agent for Windows | Runs Fully Offline On Your PC">
-<meta name="twitter:description" content="A local-first AI agent that watches your screen, acts on your PC, and verifies its own work — fully offline, nothing leaves your device.">
-<meta name="twitter:image" content="https://www.oai-studio.com/assets/og-image.png">
-<meta name="twitter:image:alt" content="O-AI — your AI, running on your PC">
+<meta name="twitter:title" content="O-AI — Local AI that runs on your own machine">
+<meta name="twitter:description" content="Your machine, thinking. A local-first AI that listens, speaks, writes code, and acts on your desktop — private by default.">
+<meta name="twitter:image" content="https://oai-studio.com/og-image.svg">
 
-<link rel="icon" href="assets/logo.png">
-<link rel="apple-touch-icon" href="assets/logo.png">
+<link rel="icon" type="image/png" href="favicon.png">
+<link rel="apple-touch-icon" href="favicon.png">
 
-<link rel="preconnect" href="https://api.fontshare.com">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="preconnect" href="https://unpkg.com">
-<link rel="preconnect" href="https://www.gstatic.com">
-<link href="https://api.fontshare.com/v2/css?f[]=cabinet-grotesk@800,700,500&f[]=general-sans@600,500,400&display=swap" rel="stylesheet">
-<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=emerald14">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,300..800&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css?v=flyin1">
 
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
-  "@type": "Organization",
-  "name": "O-AI",
-  "url": "https://www.oai-studio.com/",
-  "logo": "https://www.oai-studio.com/assets/logo.png",
-  "description": "O-AI is a local-first AI agent that runs entirely on your PC — it watches your screen, acts on your computer, and verifies its own work, fully offline."
+  "@graph": [
+    {
+      "@type": "SoftwareApplication",
+      "name": "O-AI",
+      "applicationCategory": "UtilitiesApplication",
+      "operatingSystem": "Windows 10, Windows 11",
+      "description": "O-AI is a local-first AI that runs on your own PC. It listens, speaks, writes code, builds its own assistants, and acts on your desktop — private by default.",
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+      "url": "https://oai-studio.com/"
+    },
+    {
+      "@type": "WebSite",
+      "name": "O-AI",
+      "url": "https://oai-studio.com/"
+    }
+  ]
 }
 </script>
-<script type="application/ld+json">
-{
-  "@context": "https://schema.org",
-  "@type": "SoftwareApplication",
-  "name": "O-AI",
-  "applicationCategory": "UtilitiesApplication",
-  "operatingSystem": "Windows",
-  "url": "https://www.oai-studio.com/",
-  "image": "https://www.oai-studio.com/assets/og-image.png",
-  "description": "A local-first AI agent that watches your screen, acts on your PC, and verifies its own work — fully offline, nothing leaves your device.",
-  "publisher": { "@type": "Organization", "name": "O-AI" }
-}
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
 </script>
 </head>
 <body>
 
-<header class="nav" id="nav">
-  <div class="nav-inner">
-    <div class="nav-logo">
-      <span class="nav-logo-mark"></span>
-      <span class="nav-logo-text">O-AI</span>
-    </div>
-    <nav class="nav-links">
-      <a href="#what" class="nav-cta">What it is</a>
-      <a href="#studio" class="nav-cta">Studio</a>
-      <a href="pricing.html" class="nav-cta">Pricing</a>
-      <a href="#access" class="nav-cta nav-cta-strong">Early Access</a>
-    </nav>
-  </div>
-</header>
+<div class="cursor" id="cursor" aria-hidden="true"></div>
 
-<button class="skip-tunnel" id="skip-tunnel">Skip intro</button>
+<canvas id="machine" aria-hidden="true"></canvas>
+<div class="prog" aria-hidden="true"><i id="progBar"></i></div>
 
-<!-- ── The tunnel ────────────────────────────────────────────────── -->
-<canvas id="tunnel-canvas"></canvas>
-<!-- C1 "Ignition" cinematic overlay: letterbox + vignette + film grain (driven by stepTunnel) -->
-<div class="tunnel-cine" id="tunnel-cine" aria-hidden="true">
-  <div class="cine-vignette"></div>
-  <div class="cine-grain"></div>
-  <div class="cine-bar cine-bar-top"></div>
-  <div class="cine-bar cine-bar-bottom"></div>
+<nav class="rail" aria-label="Sections">
+  <a href="#hero" data-rail><span class="rail-n">00</span><span class="rail-l">Index</span></a>
+  <a href="#local" data-rail><span class="rail-n">01</span><span class="rail-l">Local</span></a>
+  <a href="#acts" data-rail><span class="rail-n">02</span><span class="rail-l">Acts</span></a>
+  <a href="#studio" data-rail><span class="rail-n">03</span><span class="rail-l">Studio</span></a>
+  <a href="#code" data-rail><span class="rail-n">04</span><span class="rail-l">Code</span></a>
+  <a href="#app" data-rail><span class="rail-n">05</span><span class="rail-l">App</span></a>
+</nav>
+
+<div class="topbar">
+  <a href="pricing.html" class="corner mono">PRICING</a>
+  <a href="#" data-waitlist class="corner mono">JOIN WAITLIST →</a>
 </div>
-<div class="cine-flash" id="cine-flash" aria-hidden="true"></div>
-<h1 class="sr-only">O-AI — a local-first AI agent that runs entirely on your PC, watches your screen, acts on your computer, and verifies its own work, fully offline.</h1>
-<div class="tunnel-text-layer" id="tunnel-text-layer">
-  <div class="t-panel" data-at="0.05" data-side="center">
-    <p class="t-eyebrow">Private beta</p>
-    <p class="t-hero">Follow the signal.</p>
-    <p class="t-sub">Scroll — you're going somewhere.</p>
-  </div>
-  <div class="t-panel" data-at="0.22" data-side="left"><p>It watches.</p></div>
-  <div class="t-panel" data-at="0.40" data-side="right"><p>It acts.</p></div>
-  <div class="t-panel" data-at="0.58" data-side="left"><p>It verifies.</p></div>
-  <div class="t-panel" data-at="0.76" data-side="right"><p>It doesn't guess.</p></div>
-  <div class="t-panel t-final" data-at="0.92" data-side="center">
-    <p class="t-eyebrow">Arrive</p>
-    <h2 class="t-hero">This is O-AI.</h2>
-  </div>
-</div>
-<div class="scroll-spacer" id="scroll-spacer" aria-hidden="true"></div>
 
-<!-- ── The Core: orbit-navigated 3D symbol ─────────────────────────
-     Scroll here doesn't move the page vertically — it orbits the camera
-     around a faceted amber core (the logo evolved into a real object,
-     styled after the real app's JARVIS arc-reactor HUD). Each orbit
-     waypoint reveals a capability panel tied to that facet.
-     Renders into the SAME canvas the tunnel used, so we only ever have
-     one WebGL context alive (cheaper, cleaner). -->
-<section class="core-section" id="core">
-  <div class="core-text-layer">
-    <div class="c-panel" data-at="0.0">
-      <p class="c-eyebrow">You arrived.</p>
-      <h2 class="c-title">Meet the core.</h2>
-      <p class="c-sub">Scroll to orbit.</p>
-    </div>
-    <div class="c-panel c-facet" data-at="0.25" data-side="right">
-      <div class="c-inner">
-        <p class="c-facet-label">Facet I</p>
-        <h3>It watches.</h3>
-        <p>Live screen awareness. It sees what you see, then acts on the real thing — not on assumptions.</p>
+<!-- ===================== HERO ===================== -->
+<section id="hero" class="sect sect-hero">
+  <div class="hero-kick mono">
+    <span>O-AI ULTIMATE</span>
+    <span class="dim">LOCAL AI SYSTEM · v2.7</span>
+  </div>
+  <div class="panel hero-panel" data-suck>
+    <h1 class="wordmark kinetic">O&#8209;AI</h1>
+    <div class="hero-rule"><i id="heroRule"></i></div>
+    <p class="hero-status mono"><span id="heroType"></span><b class="caret" id="heroCaret">_</b></p>
+  </div>
+  <div class="hero-foot mono dim" id="heroFoot">
+    <span>SCROLL TO ORBIT</span>
+    <span class="hero-tick"></span>
+  </div>
+</section>
+
+<!-- ===================== 01 · LOCAL ===================== -->
+<section id="local" class="sect">
+  <div class="panel scrim" data-suck>
+    <div class="sect-tag mono reveal">01 — Ownership</div>
+    <h2 class="sect-title kinetic">
+      <span class="line reveal" style="--d:0">Nothing you say</span>
+      <span class="line reveal" style="--d:1">leaves this room.</span>
+    </h2>
+    <div class="split">
+      <div class="split-body">
+        <p class="lede reveal" style="--d:2">Load an open model and O&#8209;AI runs entirely on your own silicon — every core, maximum GPU offload. No account. No prompt has to touch a server unless you decide to add one. Your files, your conversations, your work: they stay exactly where you put them.</p>
       </div>
-    </div>
-    <div class="c-panel c-facet" data-at="0.5" data-side="left">
-      <div class="c-inner">
-        <p class="c-facet-label">Facet II</p>
-        <h3>It talks.</h3>
-        <p>Fully offline voice, both ways. Speak; it answers in a real voice, on your machine.</p>
+      <div class="readout reveal" style="--d:2">
+        <div class="ro-row"><span class="ro-k mono">GPU OFFLOAD</span><span class="ro-v mono" data-count="92" data-suffix="%">0%</span></div>
+        <div class="ro-row"><span class="ro-k mono">CPU THREADS</span><span class="ro-v mono" data-count="16" data-suffix=" / 16">0 / 16</span></div>
+        <div class="ro-row"><span class="ro-k mono">MEMORY</span><span class="ro-v mono" data-count="5.4" data-dec="1" data-suffix=" GB">0.0 GB</span></div>
+        <div class="ro-row ro-hi"><span class="ro-k mono">NETWORK OUT</span><span class="ro-v mono">0 KB/s</span></div>
       </div>
-    </div>
-    <div class="c-panel c-facet" data-at="0.75" data-side="right">
-      <div class="c-inner">
-        <p class="c-facet-label">Facet III</p>
-        <h3>It verifies.</h3>
-        <p>Every action confirmed against the real resulting state. It doesn't tell you "done" until it's true.</p>
-      </div>
-    </div>
-    <div class="c-panel" data-at="0.95">
-      <p class="c-eyebrow">Open</p>
-      <h2 class="c-title">Step inside.</h2>
     </div>
   </div>
 </section>
 
-<!-- ── After the tunnel + core ─────────────────────────────────── -->
-<main class="post-tunnel" id="post-tunnel">
+<!-- ===================== 02 · IT ACTS ===================== -->
+<section id="acts" class="sect">
+  <div class="panel row-panel" data-suck>
+    <div class="scene-side scrim mono">
+      <div class="sect-tag mono">02 — Agency</div>
+      <h2 class="scene-title">It doesn't answer.<br>It <em>acts.</em></h2>
+      <p class="scene-note dim">Consent-gated control of your mouse, keyboard and apps. Ask in plain words — watch it run.</p>
+    </div>
+    <div class="term">
+      <div class="term-bar">
+        <span class="term-dot"></span><span class="term-dot"></span><span class="term-dot"></span>
+        <span class="term-name mono">o-ai · session</span>
+      </div>
+      <pre class="term-body mono"><code id="termOut"></code><b class="caret" id="termCaret">▊</b></pre>
+    </div>
+  </div>
+</section>
 
-  <!-- WHAT O-AI IS — "THE LIVING CORE" (W1): a canvas-drawn molten core sits pinned at
-       centre and *grows* its six senses one at a time as you scroll — a droplet detaches
-       from the core, flies to its orbit slot, and that sense ignites (label + micro-visual).
-       By the end all six orbit the core, filaments still connected: one core, every sense. -->
-  <section class="pin-section sense-pin" id="what">
-    <div class="pin-viewport">
-      <div class="sense-stage">
-        <p class="sec-eyebrow">What it is</p>
-        <h2 class="sec-title sense-title">One core.<br>Every sense.</h2>
-
-        <div class="sense-arena" id="sense-arena">
-          <canvas class="sense-canvas" id="sense-canvas"></canvas>
-
-          <!-- centre read-out: cross-fades to whichever sense is currently igniting -->
-          <div class="sense-focus" id="sense-focus">
-            <span class="sense-focus-k" id="sense-focus-k">Live</span>
-            <span class="sense-focus-t" id="sense-focus-t">The core</span>
-          </div>
-
-          <!-- six sense nodes; JS places them on a circle so canvas droplets line up exactly -->
-          <div class="sense-node" data-i="0">
-            <span class="sense-ico"><svg viewBox="0 0 40 24"><g class="wave"><rect x="2" y="8" width="3" height="8"/><rect x="8" y="4" width="3" height="16"/><rect x="14" y="1" width="3" height="22"/><rect x="20" y="6" width="3" height="12"/><rect x="26" y="2" width="3" height="20"/><rect x="32" y="9" width="3" height="6"/></g></svg></span>
-            <b>It talks</b><i>Offline voice, both ways.</i>
-          </div>
-          <div class="sense-node" data-i="1">
-            <span class="sense-ico"><svg viewBox="0 0 40 28"><path d="M2 14 Q20 2 38 14 Q20 26 2 14Z" fill="none"/><circle cx="20" cy="14" r="5"/><line class="scan" x1="4" y1="14" x2="36" y2="14"/></svg></span>
-            <b>It watches</b><i>Live screen awareness.</i>
-          </div>
-          <div class="sense-node" data-i="2">
-            <span class="sense-ico"><svg viewBox="0 0 28 28"><path d="M4 3 L4 22 L9 17 L13 25 L16 24 L12 16 L19 16 Z"/></svg></span>
-            <b>It acts</b><i>Moves the mouse, types, runs code.</i>
-          </div>
-          <div class="sense-node" data-i="3">
-            <span class="sense-ico"><svg viewBox="0 0 28 28"><circle cx="14" cy="14" r="12" fill="none"/><path class="tick" d="M8 14 l4 4 l8 -9" fill="none"/></svg></span>
-            <b>It verifies</b><i>Never says "done" until it's true.</i>
-          </div>
-          <div class="sense-node" data-i="4">
-            <span class="sense-ico"><svg viewBox="0 0 32 28"><circle cx="8" cy="8" r="3"/><circle cx="24" cy="7" r="3"/><circle cx="16" cy="20" r="3"/><line x1="8" y1="8" x2="24" y2="7"/><line x1="8" y1="8" x2="16" y2="20"/><line x1="24" y1="7" x2="16" y2="20"/></svg></span>
-            <b>It remembers</b><i>Persistent memory of you.</i>
-          </div>
-          <div class="sense-node" data-i="5">
-            <span class="sense-ico"><svg viewBox="0 0 24 28"><rect x="4" y="12" width="16" height="13" rx="2" fill="none"/><path d="M7 12 V8 a5 5 0 0 1 10 0 V12" fill="none"/><circle cx="12" cy="18" r="2"/></svg></span>
-            <b>It stays private</b><i>Runs on your PC. Nothing leaves.</i>
-          </div>
-        </div>
+<!-- ===================== 03 · STUDIO ===================== -->
+<section id="studio" class="sect">
+  <div class="panel scrim" data-suck>
+    <div class="sect-tag mono reveal">03 — Creation</div>
+    <h2 class="sect-title kinetic">
+      <span class="line reveal" style="--d:0">Don't just use</span>
+      <span class="line reveal" style="--d:1">an AI. Build one.</span>
+    </h2>
+    <div class="split">
+      <div class="split-body">
+        <p class="lede reveal" style="--d:2">Describe the assistant you want. O&#8209;AI Studio plans it, builds it, checks it, and packages it into your own library — ready to use in chat one click later. Training only happens when you ask for it.</p>
+      </div>
+      <div class="buildlog">
+        <div class="bl-row reveal" style="--d:2"><span class="bl-k mono">BLUEPRINT</span><span class="bl-v">parsed intent · drafted architecture</span><span class="bl-ok mono">ok</span></div>
+        <div class="bl-row reveal" style="--d:3"><span class="bl-k mono">BUILD</span><span class="bl-v">assembled 14 components</span><span class="bl-ok mono">ok</span></div>
+        <div class="bl-row reveal" style="--d:4"><span class="bl-k mono">CERTIFY</span><span class="bl-v">42 checks passed</span><span class="bl-ok mono">ok</span></div>
+        <div class="bl-row reveal" style="--d:5"><span class="bl-k mono">PACKAGE</span><span class="bl-v">added to your library</span><span class="bl-ok mono">✓</span></div>
       </div>
     </div>
-  </section>
+  </div>
+</section>
 
-  <!-- STAT BAND — the proof in numbers (count up on reveal). -->
-  <section class="stat-band" id="stats">
-    <div class="stat-inner">
-      <div class="stat"><div class="stat-num" data-to="100" data-suffix="%">100%</div><div class="stat-lbl">On your machine</div></div>
-      <div class="stat"><div class="stat-num" data-to="0">0</div><div class="stat-lbl">Bytes that leave your PC</div></div>
-      <div class="stat"><div class="stat-num">&lt;1s</div><div class="stat-lbl">Voice, in and out</div></div>
-      <div class="stat"><div class="stat-num">∞</div><div class="stat-lbl">Custom AIs you can forge</div></div>
+<!-- ===================== 04 · O-CODE ===================== -->
+<section id="code" class="sect">
+  <div class="panel row-panel" data-suck>
+    <div class="scene-side scrim mono">
+      <div class="sect-tag mono">04 — Engineering</div>
+      <h2 class="scene-title">A coding agent<br>that <em>writes it</em><br>in front of you.</h2>
+      <p class="scene-note dim">Markdown, real diffs, MCP tools, actual file edits. It plans before it touches a line.</p>
     </div>
-  </section>
+    <div class="diff">
+      <div class="diff-bar mono"><span class="diff-file">core/model/load.js</span><span class="diff-meta dim" id="diffMeta">+0 −0</span></div>
+      <pre class="diff-body mono"><code id="diffOut"></code></pre>
+    </div>
+  </div>
+</section>
 
-  <!-- O-AI STUDIO — "TYPE-TO-BUILD" (S1): a real, interactive playground. Type the AI you
-       want (or tap an idea) and watch Studio assemble it live — blueprint → skills → train →
-       guardrails → certify → package → it drops into Your Library. Fully client-side demo. -->
-  <section class="studio-build" id="studio">
-    <div class="sb-inner">
-      <p class="sec-eyebrow">O-AI Studio</p>
-      <h2 class="sec-title">Describe it. Watch it build.</h2>
-      <p class="sb-sub">Type the AI you wish existed — or tap an idea. Studio drafts it, trains it, and certifies it, live.</p>
-
-      <div class="sb-console">
-        <form class="sb-inputrow" id="sb-form">
-          <span class="sb-caret">›</span>
-          <input class="sb-input" id="sb-input" placeholder="a contract-review assistant…" autocomplete="off" spellcheck="false" maxlength="70">
-          <button class="sb-go" id="sb-go" type="submit">Build</button>
-        </form>
-        <div class="sb-chips" id="sb-chips">
-          <button class="sb-chip" type="button">a contract-review assistant</button>
-          <button class="sb-chip" type="button">a study tutor for organic chemistry</button>
-          <button class="sb-chip" type="button">a code reviewer for my repo</button>
-          <button class="sb-chip" type="button">a calm daily-standup writer</button>
-        </div>
-      </div>
-
-      <div class="sb-stage" id="sb-stage">
-        <div class="sb-core" id="sb-core">
-          <svg class="sb-ring" viewBox="0 0 240 240" aria-hidden="true">
-            <circle class="sb-ring-bg" cx="120" cy="120" r="110"/>
-            <circle class="sb-ring-fg" id="sb-ring-fg" cx="120" cy="120" r="110"/>
-          </svg>
-          <div class="sb-core-glow"></div>
-          <div class="sb-name" id="sb-name">your AI</div>
-          <div class="sb-stamp" id="sb-stamp">Certified&nbsp;✓</div>
-        </div>
-
-        <div class="sb-side">
-          <ol class="sb-steps" id="sb-steps">
-            <li class="sb-step" data-k="blueprint"><span class="sb-dot"></span>Draft the blueprint</li>
-            <li class="sb-step" data-k="skills"><span class="sb-dot"></span>Wire the skills</li>
-            <li class="sb-step" data-k="train"><span class="sb-dot"></span>Train the model</li>
-            <li class="sb-step" data-k="guard"><span class="sb-dot"></span>Set guardrails</li>
-            <li class="sb-step" data-k="certify"><span class="sb-dot"></span>Certify it works</li>
-            <li class="sb-step" data-k="package"><span class="sb-dot"></span>Package to run offline</li>
-          </ol>
-          <div class="sb-status" id="sb-status">Describe an AI to begin — nothing here is pre-canned.</div>
-          <div class="sb-skills" id="sb-skills" aria-hidden="true"></div>
-        </div>
-      </div>
-
-      <div class="sb-library" id="sb-library" hidden>
-        <span class="sb-lib-label">Your Library</span>
-        <div class="sb-lib-grid" id="sb-lib-grid"></div>
+<!-- ===================== 05 · THE APP (floating product UI) ===================== -->
+<section id="app" class="sect sect-app">
+  <div class="panel app-panel">
+    <div class="app-copy">
+      <div class="sect-tag mono reveal">05 — The app</div>
+      <h2 class="sect-title kinetic"><span class="line reveal" style="--d:0">This is what</span><span class="line reveal" style="--d:1">it looks like.</span></h2>
+      <p class="lede reveal" style="--d:2">One quiet window on your desktop. Chat, voice, code, and your own AIs — all of it running locally, all of it yours.</p>
+      <div class="app-tabs mono reveal" style="--d:3">
+        <button class="app-tab is-on" data-view="0">Chat</button>
+        <button class="app-tab" data-view="1">Voice</button>
+        <button class="app-tab" data-view="2">O-Code</button>
+        <button class="app-tab" data-view="3">Studio</button>
       </div>
     </div>
-  </section>
 
-  <!-- SECTION A — Pin-and-morph: the device stays pinned as its inner scene
-       cycles through what O-AI does. Pins for the duration of its scroll track. -->
-  <section class="pin-section" id="reveal-pin">
-    <div class="pin-viewport">
-      <p class="reveal-eyebrow">You arrived at the machine.</p>
-      <div class="device-frame" id="device-frame">
-        <div class="device-bar">
-          <span class="dot r"></span><span class="dot y"></span><span class="dot g"></span>
-          <span class="device-title" id="device-title">O-AI — Agent Mode</span>
-        </div>
-        <div class="device-body" id="device-body">
-
-          <div class="scene scene-agent" data-scene="0">
-            <div class="d-line d-user">open the invoice spreadsheet and total column C</div>
-            <div class="d-line d-sys">reading screen — Invoices.xlsx is not yet open</div>
-            <div class="d-line d-sys">opening Invoices.xlsx</div>
-            <div class="d-line d-verify">verifying: file actually opened, not just assumed <span class="check">✓</span></div>
-            <div class="d-line d-sys">reading column C, 214 rows</div>
-            <div class="d-line d-result">total: <strong>$48,213.06</strong> — done in 4.2s</div>
-          </div>
-
-          <div class="scene scene-mail" data-scene="1">
-            <div class="mail-head">
-              <div><span class="mail-lbl">To</span> priya@company.com</div>
-              <div><span class="mail-lbl">Subject</span> Report is ready</div>
+    <div class="device" id="device">
+      <div class="device-bar">
+        <span class="term-dot"></span><span class="term-dot"></span><span class="term-dot"></span>
+        <span class="device-title mono">O-AI · local</span>
+        <span class="device-net mono">◦ 0 KB sent</span>
+      </div>
+      <div class="device-body">
+        <aside class="device-rail">
+          <span class="dr-dot is-on"></span><span class="dr-dot"></span><span class="dr-dot"></span><span class="dr-dot"></span>
+          <span class="dr-sp"></span><span class="dr-dot dr-dim"></span>
+        </aside>
+        <div class="device-view">
+          <!-- Chat -->
+          <div class="view is-on" data-view="0">
+            <div class="msg msg-you"><span>Summarize this contract and flag anything risky.</span></div>
+            <div class="msg msg-ai">
+              <span class="msg-who mono">O-AI</span>
+              <p>Three clauses need attention — auto-renewal in §4, an uncapped liability in §9, and a data-sharing term in §12. Want me to draft redlines?</p>
             </div>
-            <div class="mail-body">
-              <p>Hi Priya, just letting you know the Q3 report is finalized and ready for review.</p>
-              <p>Attaching the summary — let me know if you'd like anything changed before I circulate.</p>
-              <p class="mail-signoff">— Sankalp</p>
-            </div>
-            <div class="mail-status">
-              <span class="mail-status-dot"></span> Sent — verified: message appears in "Sent" folder <span class="check">✓</span>
-            </div>
+            <div class="msg-foot mono">· answered locally · nothing left your machine</div>
           </div>
-
-          <div class="scene scene-code" data-scene="2">
-            <div class="code-line"><span class="ln">1</span><span class="tok kw">def</span> <span class="tok fn">extract_totals</span>(path: <span class="tok ty">str</span>) -&gt; <span class="tok ty">dict</span>:</div>
-            <div class="code-line"><span class="ln">2</span>    <span class="tok kw">import</span> pandas <span class="tok kw">as</span> pd</div>
-            <div class="code-line"><span class="ln">3</span>    df = pd.read_excel(path, sheet_name=<span class="tok str">"Invoices"</span>)</div>
-            <div class="code-line"><span class="ln">4</span>    <span class="tok kw">return</span> {</div>
-            <div class="code-line"><span class="ln">5</span>        <span class="tok str">"total"</span>: df[<span class="tok str">"Amount"</span>].sum(),</div>
-            <div class="code-line"><span class="ln">6</span>        <span class="tok str">"rows"</span>: <span class="tok fn">len</span>(df),</div>
-            <div class="code-line"><span class="ln">7</span>    }</div>
-            <div class="d-line d-verify" style="margin-top:14px;">wrote and ran extract_totals.py — <span class="check">✓</span></div>
+          <!-- Voice -->
+          <div class="view" data-view="1">
+            <div class="voice-ring"></div>
+            <div class="voice-wave"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+            <div class="voice-label mono">LISTENING</div>
+            <p class="voice-transcript">"open figma and start a new file"</p>
           </div>
-
-          <div class="scene scene-voice" data-scene="3">
-            <div class="voice-caption d-line d-user">"O-AI, summarize the meeting notes."</div>
-            <div class="waveform">
-              <span></span><span></span><span></span><span></span><span></span>
-              <span></span><span></span><span></span><span></span><span></span>
-              <span></span><span></span><span></span><span></span><span></span>
-              <span></span><span></span><span></span><span></span><span></span>
-            </div>
-            <div class="voice-caption d-line d-sys">Speaking response — fully offline. No cloud, no latency, no data leaving your PC.</div>
+          <!-- O-Code -->
+          <div class="view" data-view="2">
+            <div class="code-head mono">core/model/load.js</div>
+            <pre class="code-mini mono"><span class="cl">  async function loadModel(path) {</span><span class="cl cl-rem">  const gpu = await detect();</span><span class="cl cl-add">  const gpu = await detectGPU();</span><span class="cl cl-add">  return hybridCompute(path, gpu, {</span><span class="cl cl-add">    threads: allCores, offload: 'max'</span><span class="cl cl-add">  });</span><span class="cl">  }</span></pre>
           </div>
-
-        </div>
-        <div class="device-agent-border"></div>
-      </div>
-      <div class="scene-labels" id="scene-labels">
-        <button class="scene-dot on" data-target="0" aria-label="Agent"></button>
-        <button class="scene-dot" data-target="1" aria-label="Mail"></button>
-        <button class="scene-dot" data-target="2" aria-label="Code"></button>
-        <button class="scene-dot" data-target="3" aria-label="Voice"></button>
-      </div>
-    </div>
-  </section>
-
-  <!-- SECTION B — Horizontal capabilities gallery. Pins, then the row of 4
-       full-screen capability pages slides in from the right one at a time. -->
-  <section class="pin-section h-caps-section" id="h-caps">
-    <div class="pin-viewport">
-      <div class="h-caps-track" id="h-caps-track">
-        <article class="h-cap">
-          <div class="h-cap-num">01</div>
-          <h3>Agent Mode</h3>
-          <p>Watches the screen, moves the mouse, types for you — and verifies every action against what actually happened, not what it assumed happened.</p>
-        </article>
-        <article class="h-cap">
-          <div class="h-cap-num">02</div>
-          <h3>A voice that talks back</h3>
-          <p>Fully offline speech, in and out. No cloud round-trip between you finishing a sentence and it answering.</p>
-        </article>
-        <article class="h-cap">
-          <div class="h-cap-num">03</div>
-          <h3>Runs on your machine</h3>
-          <p>The model lives on your PC. Nothing leaves it — not your files, not your screen, not your conversations — unless you explicitly turn that on.</p>
-        </article>
-        <article class="h-cap">
-          <div class="h-cap-num">04</div>
-          <h3>O-AI Studio</h3>
-          <p>Describe the AI you want. O-AI builds it, trains it, and packages it — you don't need to know what a GPU is.</p>
-        </article>
-      </div>
-      <div class="h-caps-progress"><span id="h-caps-bar"></span></div>
-    </div>
-  </section>
-
-  <!-- SECTION C — Typewriter reveal: the honest confession types itself out
-       as you scroll. You literally write it. -->
-  <section class="pin-section chapter-honest" id="honest">
-    <div class="pin-viewport typewriter-viewport">
-      <p class="honest-line">
-        <span id="typewriter"></span><span class="caret"></span>
-      </p>
-    </div>
-  </section>
-
-  <!-- SECTION D — Slow-approach access. Pinned; scroll pushes the button
-       toward you (scale + rise from opacity 0). Deliberate final moment. -->
-  <section class="pin-section chapter-access" id="access">
-    <div class="pin-viewport approach-viewport">
-      <div class="approach-inner" id="approach-inner">
-        <h2>Ready when you are.</h2>
-        <p>Join the waitlist — we'll let you in as spots open up.</p>
-        <div class="activate-wrap">
-          <button class="activate-btn" id="activate-btn">
-            <span class="activate-dot"></span><span>Join Waitlist</span>
-          </button>
-          <form class="access-form" id="access-form" hidden>
-            <input type="email" id="access-email" placeholder="you@email.com" required autocomplete="email">
-            <button type="submit" class="join-btn"><span>Join</span></button>
-          </form>
-          <div class="access-error" id="access-error" hidden></div>
-          <div class="access-success" id="access-success" hidden>
-            <div class="counter" id="access-counter">✓</div>
-            <div class="counter-label">You're on the list.</div>
+          <!-- Studio -->
+          <div class="view" data-view="3">
+            <div class="st-row mono"><span class="st-k">BLUEPRINT</span><span class="st-v">drafted architecture</span><span class="st-ok">ok</span></div>
+            <div class="st-row mono"><span class="st-k">BUILD</span><span class="st-v">assembled 14 components</span><span class="st-ok">ok</span></div>
+            <div class="st-row mono"><span class="st-k">CERTIFY</span><span class="st-v">42 checks passed</span><span class="st-ok">ok</span></div>
+            <div class="st-row mono"><span class="st-k">PACKAGE</span><span class="st-v">added to your library</span><span class="st-ok">✓</span></div>
           </div>
         </div>
       </div>
     </div>
-  </section>
+  </div>
+</section>
 
-  <footer class="footer">
-    <span class="footer-logo"></span>
-    <p>O-AI — built by Sankalp Kulkarni.</p>
+<!-- ===================== OUTRO ===================== -->
+<section id="outro" class="sect">
+  <div class="panel scrim center">
+    <h2 class="outro-title">
+      <span class="line reveal" style="--d:0">Your machine.</span>
+      <span class="line reveal" style="--d:1">Finally thinking</span>
+      <span class="line reveal" style="--d:2">for <em>you.</em></span>
+    </h2>
+    <div class="outro-actions reveal" style="--d:3">
+      <a href="#" data-waitlist class="btn-signal">Join the waitlist</a>
+      <a href="pricing.html" class="btn-plain mono">See the plans →</a>
+    </div>
+    <p class="outro-more mono reveal" style="--d:4">Also — it plays chess. It syncs to your phone. It lives inside your browser.</p>
+  </div>
+  <footer class="foot">
+    <span class="mono">O-AI ULTIMATE</span>
+    <span class="mono dim">LOCAL-FIRST · PRIVATE BY DEFAULT · © 2026</span>
   </footer>
-</main>
+</section>
 
-<div id="agent-border-overlay"></div>
+<!-- ===================== WAITLIST MODAL ===================== -->
+<div class="wait-modal" id="waitModal" role="dialog" aria-modal="true" aria-label="Join the waitlist">
+  <div class="wait-box">
+    <button class="wait-close mono" id="waitClose" aria-label="Close">ESC ✕</button>
+    <div id="waitPanel">
+      <div class="mono wait-eyebrow">EARLY ACCESS · PRIVATE BETA</div>
+      <h3 class="wait-title">Get in early.</h3>
+      <p class="wait-sub">O&#8209;AI is in private beta. Drop your email and you'll be first in line the moment it opens — no spam, no card, just your spot.</p>
+      <form id="waitForm" novalidate>
+        <input id="waitEmail" type="email" inputmode="email" autocomplete="email" placeholder="you@domain.com" aria-label="Email address">
+        <div class="wait-err mono" id="waitErr"></div>
+        <button type="submit" class="btn-signal wait-submit">Join the waitlist</button>
+      </form>
+      <p class="wait-fine mono">Stored securely. Never shared. Unsubscribe anytime.</p>
+    </div>
+    <div class="wait-done" id="waitDone">
+      <div class="wait-check">✓</div>
+      <h3 class="wait-title">You're on the list.</h3>
+      <p class="wait-sub">We'll reach out the moment O&#8209;AI opens up. Welcome aboard.</p>
+    </div>
+  </div>
+</div>
 
-<script type="importmap">
-{ "imports": {
-    "three": "https://unpkg.com/three@0.180.0/build/three.module.js",
-    "three/addons/": "https://unpkg.com/three@0.180.0/examples/jsm/"
-}}
-</script>
-<script type="module" src="script.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/lenis@1.1.14/dist/lenis.min.js"></script>
+<script src="script.js?v=flyin1"></script>
+<script type="module" src="machine.js?v=flyin1"></script>
+<script type="module" src="waitlist.js"></script>
 </body>
 </html>
