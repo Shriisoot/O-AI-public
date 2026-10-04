@@ -798,7 +798,7 @@ html,body,.auth-inp,.auth-tab,.auth-submit,.ob-inp,.ob-btn,.finput,.tbtn,button,
     <div id="topbar">
       <div id="page-title">Home</div>
       <div class="tb-flex"></div>
-      <div class="cmd-wrap" id="cmd-trigger"><svg width="13" height="13" viewBox="0 0 13 13" fill="none"><circle cx="5.6" cy="5.6" r="4.2" stroke="currentColor" stroke-width="1.3"/><path d="m8.8 8.8 2.7 2.7" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg><span class="cmd-txt">Search or ask…</span><kbd>Ctrl K</kbd></div>
+      <div class="cmd-wrap" id="cmd-trigger"><svg width="13" height="13" viewBox="0 0 13 13" fill="none"><circle cx="5.6" cy="5.6" r="4.2" stroke="currentColor" stroke-width="1.3"/><path d="m8.8 8.8 2.7 2.7" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg><span class="cmd-txt">Search or ask…</span><kbd title="Ctrl+Shift+Space opens O-AI from anywhere">Ctrl K</kbd></div>
       <button class="tbtn icon-btn" id="rem-btn" title="Reminders"><svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M8 2.2a4 4 0 0 0-4 4v2.4L2.8 11h10.4L12 8.6V6.2a4 4 0 0 0-4-4Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M6.4 13.2a1.7 1.7 0 0 0 3.2 0" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg><span class="rem-count" id="rem-count"></span></button>
       <button class="tbtn" id="top-backup"><svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M6 1v6M4 4l2 3 2-3" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M1 9h10" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>Backup</button>
       <button class="tbtn pri" id="top-new-proj"><svg width="10" height="10" viewBox="0 0 10 10" fill="none"><line x1="5" y1="1.5" x2="5" y2="8.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><line x1="1.5" y1="5" x2="8.5" y2="5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>New chat</button>
@@ -1310,6 +1310,12 @@ html,body,.auth-inp,.auth-tab,.auth-submit,.ob-inp,.ob-btn,.finput,.tbtn,button,
           <div class="srow"><div class="sinfo"><div class="sname">Show the agent's pointer</div><div class="sdesc">See where the agent is clicking and typing while it works.</div></div><div class="tog" id="tog-agentcursor"></div></div>
         </div>
         <div class="sgroup">
+          <div class="sgroup-title">Shortcuts</div>
+          <div class="srow"><div class="sinfo"><div class="sname">Summon O-AI from anywhere</div><div class="sdesc">Brings O-AI forward with the message box ready — even from another app.</div></div><span style="display:flex;gap:4px;"><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>Space</kbd></span></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Search &amp; commands</div><div class="sdesc">Jump anywhere, start a chat, set a reminder.</div></div><span style="display:flex;gap:4px;"><kbd>Ctrl</kbd><kbd>K</kbd></span></div>
+          <div class="srow"><div class="sinfo"><div class="sname">In chat</div><div class="sdesc">Type <code>/remind</code>, <code>/call</code> or <code>/reminders</code> — or just say “remind me at 6 to…”.</div></div></div>
+        </div>
+        <div class="sgroup">
           <div class="sgroup-title">Software</div>
           <div class="srow"><div class="sinfo"><div class="sname">Version</div><div class="sdesc">O&#8209;AI v2.0.0</div></div><button class="tbtn" id="check-upd">Check for updates</button></div>
           <div class="srow"><div class="sinfo"><div class="sname">Update automatically</div></div><div class="tog on" id="tog-upd"></div></div>
@@ -1743,7 +1749,8 @@ function navTo(id){
   if(id==='v-vm')vmInit();
   if(id==='v-studio')studioInit();
   if(id==='v-agent')renderAgentSelectors();
-  if(id==='v-chat'&&!curProjId&&DATA&&DATA.projects!==undefined){ if((DATA.projects||[]).length){ openProj(DATA.projects[0].id); return; } quickNewChat(); return; }
+  if(id==='v-chat'&&!curProjId&&window.__oaiSettingsInit){ // store is loaded → the chat view always has a chat to write into
+     if((DATA.projects||[]).length){ openProj(DATA.projects[0].id); return; } quickNewChat(); return; }
   if(id==='v-chat'&&typeof updateActiveAiHeader==='function')updateActiveAiHeader();
   if(id==='v-memory'){try{renderMem();}catch(_){}try{renderLearned();}catch(_){}}
   if(id==='v-selftest'&&typeof selfTestInit==='function')selfTestInit();
@@ -2955,6 +2962,8 @@ async function sendMsg(){
   if(sending)return;
   const inp=$('msg-inp');if(!inp)return;
   const txt=inp.value.trim();if(!txt&&!attachedFiles.length)return;
+  // No chat open (first run, or a voice turn from Home)? Start one so the turn is shown and saved.
+  if(!curProjId&&window.__oaiSettingsInit){ try{ quickNewChat(); }catch(_){} }
   try{ noteUserActivity(); }catch(_){} // reset the companion idle timer on any message
   // Every exit from this turn goes through here, so the cursor and the companion can never be
   // left stuck on "thinking" (several early returns used to skip the reset).
@@ -7433,6 +7442,7 @@ async function runAgentTask(){
   var inp=document.getElementById('agent-task-inp');
   var task=inp?inp.value.trim():'';
   if(!task){agentLog('Enter a task first','warn');return;}
+  window.__agentT0=Date.now(); // for "tell me when it's done" on long tasks
   // A task that is ONLY a placeholder ("something", "do it") can't be planned. Ask up front
   // rather than letting the planner invent an action around a meaningless word.
   if(isVagueValue(task)){
@@ -8882,6 +8892,14 @@ async function runAgentTask(){
       // Speak the real outcome — speak() self-gates on voiceOutputOn (auto-speak)
       if(typeof speak==='function'){ try{ speak(_verdict.speak); }catch(_){} }
       if(window.setPetMood){ try{ setPetMood(_verdict.level==='err'?'sad':(_verdict.level==='warn'?'thinking':'happy'), 3500); }catch(_){} }
+      // "Tell me when it's done": a long task that finishes while you're away from the PC gets a
+      // quiet Instagram DM (only if Reach me is on; main enforces owner-only, rate limits, quiet hours).
+      try{
+        if(window.__agentT0 && Date.now()-window.__agentT0>90000 && OAI && OAI.reachEscalate){
+          var _done=(_verdict.level==='err'?'Your task hit a problem: ':'Your task is done: ')+String((plan&&plan.plan_summary)||task||'').slice(0,140);
+          OAI.reachEscalate({message:_done, prefer:'dm', reason:'agent task finished'}).catch(function(){});
+        }
+      }catch(_){}
       // Post-task learning: only record SUCCESSES as durable facts
       try{
         if(_verdict.level!=='err'){

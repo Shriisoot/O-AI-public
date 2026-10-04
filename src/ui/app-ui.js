@@ -415,6 +415,11 @@
     safe(wirePaletteKeys);
     safe(wireComposer);
     if (OAI && OAI.onBrainChanged) OAI.onBrainChanged(paintBrain);
+    // Ctrl+Shift+Space from anywhere → window comes forward with the composer focused.
+    if (OAI && OAI.onQuickAsk) OAI.onQuickAsk(function () {
+      var a = App(); if (a && a.focusComposer) a.focusComposer();
+      var c = window.OAICompanion && OAICompanion.current; if (c) { c.setState('listening'); setTimeout(function () { if (c.getState() === 'listening') c.setState('idle'); }, 2400); }
+    });
     refreshBrain();
     wake();
     // Markdown code-block "Copy" buttons anywhere in the transcript.

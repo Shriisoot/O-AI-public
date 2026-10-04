@@ -1,6 +1,6 @@
 // main.js — O-AI v5.0 Full Agent Edition
 'use strict';
-const { app, BrowserWindow, Tray, Menu, ipcMain, shell, dialog, Notification, screen, safeStorage, powerSaveBlocker, powerMonitor } = require('electron');
+const { app, BrowserWindow, Tray, Menu, ipcMain, shell, dialog, Notification, screen, safeStorage, powerSaveBlocker, powerMonitor, globalShortcut } = require('electron');
 const path = require('path');
 const os   = require('os');
 const fs   = require('fs');
@@ -1287,11 +1287,31 @@ ipcMain.handle('reach-set', async (_, d) => {
 ipcMain.handle('reach-link', async () => { try { return await igCaller().openLogin(); } catch (e) { return { ok: false, error: e.message }; } });
 ipcMain.handle('reach-unlink', async () => { try { return await igCaller().unlink(); } catch (e) { return { ok: false, error: e.message }; } });
 ipcMain.handle('reach-test', () => _reachCall('Hi, it\'s O-AI. This is a test call — if you can hear this, calling works.', { urgent: true, reason: 'test call' }));
+const _dmHistory = [];
+// A quiet Instagram DM to the owner (e.g. "your task finished") — same owner-only target and
+// frontier-brain gate as calls, its own rate limit (4/hour, 5 min apart), and never in quiet hours.
+async function _reachNotify(message, reason) {
+  const c = reachConfig();
+  if (!c.enabled) return { ok: false, method: 'none', detail: 'Reach me is off' };
+  if (!IGCall.isValidHandle(c.ownerHandle)) return { ok: false, method: 'none', detail: 'no Instagram username set for you' };
+  const brain = await _activeBrain();
+  if (!brain.highEnd) return { ok: false, method: 'none', detail: 'messaging you needs a frontier model active' };
+  if (IGCall.inQuietHours(new Date(), c.quietStart, c.quietEnd)) return { ok: false, method: 'none', detail: 'quiet hours' };
+  const gate = IGCall.canCall(_dmHistory, Date.now(), { maxPerHour: 4, minGapMs: 5 * 60000 });
+  if (!gate.ok) return { ok: false, method: 'none', detail: 'messaged you recently' };
+  _dmHistory.push(Date.now());
+  const r = await igCaller().dm({ to: c.ownerHandle, message });
+  log('[reach] ' + (reason || 'notify') + ' → dm: ' + (r && r.detail));
+  return Object.assign({ method: r && r.ok ? 'dm' : 'none' }, r || {});
+}
 ipcMain.handle('reach-escalate', async (_, d) => {
   const c = reachConfig(), p = _presence();
   if (!c.awayCall) return { ok: false, method: 'none', detail: 'away calls are off' };
   if (!p.away) return { ok: false, method: 'none', detail: 'you are at the PC' };
-  return _reachCall(String((d && d.message) || 'Something on your PC needs you.').slice(0, 400), { urgent: !!(d && d.urgent), reason: 'escalation: ' + String((d && d.reason) || '').slice(0, 60) });
+  const msg = String((d && d.message) || 'Something on your PC needs you.').slice(0, 400);
+  const why = 'escalation: ' + String((d && d.reason) || '').slice(0, 60);
+  if (d && d.prefer === 'dm' && !d.urgent) return _reachNotify(msg, why);
+  return _reachCall(msg, { urgent: !!(d && d.urgent), reason: why });
 });
 ipcMain.handle('presence-status', () => Object.assign({ ok: true }, _presence()));
 
@@ -3131,6 +3151,17 @@ app.whenReady().then(() => {
   createCursorWindow();
   createTray();
   try { startScheduler(); } catch (e) { log('[scheduler] start failed: ' + e.message); }
+  // Summon O-AI from anywhere: Ctrl+Shift+Space brings the window forward with the composer focused.
+  try {
+    globalShortcut.register('CommandOrControl+Shift+Space', () => {
+      try {
+        if (!mainWindow || mainWindow.isDestroyed()) return;
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.show(); mainWindow.focus();
+        mainWindow.webContents.send('quick-ask', {});
+      } catch (_) {}
+    });
+  } catch (e) { log('[shortcut] ' + e.message); }
   getEngine().catch(console.error);
   startOaiBridge(); // expose local model to the O-AI Chrome extension
   try { if (_fbCfg().phoneLink && _fbCfg().refreshTokenEnc) _startFirebaseRelay(); } catch (_) {} // resume phone link if it was on
@@ -6837,7 +6868,7 @@ function _sendInput(line) {
 // key name → Windows virtual-key code (games read these, unlike SendKeys)
 const VK = { w:0x57, a:0x41, s:0x53, d:0x44, e:0x45, q:0x51, r:0x52, f:0x46, g:0x47, c:0x43, v:0x56, x:0x58, z:0x5A, space:0x20, ' ':0x20, shift:0x10, ctrl:0x11, alt:0x12, enter:0x0D, esc:0x1B, escape:0x1B, tab:0x09, up:0x26, down:0x28, left:0x25, right:0x27, '1':0x31, '2':0x32, '3':0x33, '4':0x34, '5':0x35 };
 function _vk(key) { if (typeof key === 'number') return key; const k = String(key).toLowerCase(); if (VK[k] != null) return VK[k]; if (k.length === 1) return k.toUpperCase().charCodeAt(0); return 0; }
-app.on('will-quit', () => { try { if (_inputDaemon) { _inputDaemon.stdin && _inputDaemon.stdin.end(); _inputDaemon.kill(); } } catch (_) {} try { _stopFirebaseRelay(); } catch (_) {} });
+app.on('will-quit', () => { try { globalShortcut.unregisterAll(); } catch (_) {} try { if (_inputDaemon) { _inputDaemon.stdin && _inputDaemon.stdin.end(); _inputDaemon.kill(); } } catch (_) {} try { _stopFirebaseRelay(); } catch (_) {} });
 
 ipcMain.handle('desktop-move', async (_, { x, y }) => {
   if (!_pcControlAllowed()) return { ok:false, error: PC_CONSENT_ERR, needConsent:true };
