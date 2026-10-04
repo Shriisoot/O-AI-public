@@ -101,7 +101,17 @@
     cursorStatus: function () { return resolve({ ok: true, enabled: true, running: true }); },
     pcControlStatus: function () { return resolve({ ok: true, allowed: false }); },
     networkStatus: function () { return resolve({ ok: true, allowed: true }); },
-    bridgeStatus: function () { return resolve({ ok: true, running: true, port: 7421, lastReqMsAgo: 4000 }); }
+    bridgeStatus: function () { return resolve({ ok: true, running: true, port: 7421, lastReqMsAgo: 4000 }); },
+    // brain / reminders / reach — shapes mirror main.js
+    brainStatus: function () { return resolve({ kind: 'cloud', provider: 'nvidia', providerLabel: 'NVIDIA NIM', model: 'nvidia/nemotron-3-ultra-550b-a55b', label: 'Nemotron 3 Ultra 550B', tier: 'frontier', highEnd: true, network: true }); },
+    scheduleList: function () { return resolve({ ok: true, jobs: [
+      { id: 'j1', kind: 'remind', text: 'Stand-up with the team', at: now + 25 * 60000, whenLabel: 'in 25 min', repeat: '' },
+      { id: 'j2', kind: 'call', text: 'Leave for the airport', at: now + 5 * 3600000, whenLabel: 'today 6:30 PM', repeat: '' },
+      { id: 'j3', kind: 'remind', text: 'Water the plants', at: now + 20 * 3600000, whenLabel: 'tomorrow 9:00 AM', repeat: 'every day' }
+    ] }); },
+    scheduleAdd: function (o) { return resolve({ ok: true, job: { id: 'j' + Date.now(), kind: o.kind, text: o.text, at: o.at, whenLabel: new Date(o.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }), repeat: '' } }); },
+    reachGet: function () { return resolve({ ok: true, enabled: false, ownerHandle: '', quietStart: '23:00', quietEnd: '07:00', awayCall: true, awayMinutes: 10, linked: false, eligible: true, brainLabel: 'Nemotron 3 Ultra 550B', lastCall: null }); },
+    onChatReasoning: function (cb) { return function () {}; }
   };
 
   var calls = [];

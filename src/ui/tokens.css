@@ -1,0 +1,118 @@
+/* ═══════════════════════════════════════════════════════════════════════
+   O-AI — "Console" design system · TOKENS
+   O-AI is an instrument on your desk: calm warm-black surfaces, paper text,
+   one signal-orange light used sparingly, no blue/violet anywhere.
+   Structure (type ratios, 4px spacing, radius scale, flat hairline cards with
+   shadow reserved for floating layers) follows the structural rules in
+   DESIGN.md; the skin is O-AI's own.
+   Load order: this file loads AFTER the app's inline <style>, so the LEGACY
+   ALIASES below re-point every old token (--bg, --text2, --accent, --gold…) at
+   the new palette — that is what re-themes the 400+ inline style="" attributes
+   and every JS-built HTML string without touching them.
+   ═══════════════════════════════════════════════════════════════════════ */
+
+/* Bundled locally — O-AI is local-first, so the UI must look right offline.
+   Both faces are variable (Bricolage: opsz + wght; JetBrains Mono: wght). OFL-licensed. */
+@font-face{font-family:'Bricolage Grotesque';src:url('../fonts/bricolage-grotesque-latin.woff2') format('woff2');font-weight:300 800;font-style:normal;font-display:swap;}
+@font-face{font-family:'JetBrains Mono';src:url('../fonts/jetbrains-mono-latin.woff2') format('woff2');font-weight:400 700;font-style:normal;font-display:swap;}
+/* The pre-redesign UI hard-codes 'DM Sans' and 'Cormorant Garamond' in ~100 places (CSS, inline
+   styles, JS-built HTML). Aliasing those family names to the brand face re-fonts all of them with
+   no edits — the old Google Fonts link is gone, so nothing else answers to these names. */
+@font-face{font-family:'DM Sans';src:url('../fonts/bricolage-grotesque-latin.woff2') format('woff2');font-weight:300 800;font-style:normal;font-display:swap;}
+@font-face{font-family:'Cormorant Garamond';src:url('../fonts/bricolage-grotesque-latin.woff2') format('woff2');font-weight:300 800;font-style:normal;font-display:swap;}
+
+:root{
+  color-scheme:dark;
+
+  /* ── Surfaces: warm black lifted in small steps ── */
+  --ink-0:#0b0b0a;   /* window */
+  --ink-1:#111110;   /* sidebar, panels */
+  --ink-2:#171715;   /* cards, inputs */
+  --ink-3:#1e1e1b;   /* hover */
+  --ink-4:#272724;   /* pressed / selected */
+  --ink-5:#31312d;   /* strongest fill (scroll thumbs, knobs) */
+  --hair:rgba(246,244,238,.075);
+  --hair-2:rgba(246,244,238,.13);
+  --hair-3:rgba(246,244,238,.22);
+
+  /* ── Text ── */
+  --paper:#f6f4ee;
+  --paper-1:#e9e7e0;                 /* body copy: a hair softer than headings */
+  --paper-2:rgba(246,244,238,.64);
+  --paper-3:rgba(246,244,238,.42);
+  --paper-4:rgba(246,244,238,.26);
+
+  /* ── Signals (used sparingly — this is an instrument, not a dashboard) ── */
+  --signal:#ff5a1f;                  /* the ONE accent: live / active / primary signal */
+  --signal-2:#ff7a47;
+  --signal-soft:rgba(255,90,31,.13);
+  --signal-line:rgba(255,90,31,.40);
+  --led:#3fae5c;                     /* local / online / private status only */
+  --led-soft:rgba(63,174,92,.14);
+  --warn:#e8a33d;
+  --warn-soft:rgba(232,163,61,.13);
+  --danger:#e5484d;
+  --danger-soft:rgba(229,72,77,.13);
+
+  /* ── Type ── */
+  --f-ui:'Bricolage Grotesque','Segoe UI Variable Text','Segoe UI','Nirmala UI',system-ui,sans-serif;
+  --f-mono:'JetBrains Mono',ui-monospace,'Cascadia Mono',Consolas,'Nirmala UI',monospace;
+  --t-10:10px; --t-11:11px; --t-12:12px; --t-13:13px; --t-14:14px; --t-15:15px;
+  --t-17:17px; --t-20:20px; --t-24:24px; --t-32:32px; --t-44:44px;
+
+  /* ── Space: 4px base, 8px rhythm ── */
+  --sp-1:4px; --sp-2:8px; --sp-3:12px; --sp-4:16px; --sp-5:20px; --sp-6:24px;
+  --sp-8:32px; --sp-10:40px; --sp-12:48px; --sp-16:64px;
+
+  /* ── Shape ── */
+  --r-1:4px; --r-2:6px; --r-3:8px; --r-4:12px; --r-5:16px; --r-6:20px; --r-pill:999px;
+
+  /* ── Depth: flat + hairline by default; shadows only for things that float ── */
+  --e-0:0 0 0 1px var(--hair);
+  --e-lift:0 1px 0 rgba(255,255,255,.03) inset,0 10px 30px -14px rgba(0,0,0,.6);
+  --e-pop:0 0 0 1px var(--hair-2),0 28px 70px -14px rgba(0,0,0,.72),0 10px 24px -10px rgba(0,0,0,.45);
+  --mat:rgba(17,17,16,.80);           /* floating material (menus, palette, toasts) */
+  --mat-blur:blur(28px) saturate(150%);
+
+  /* ── Motion: decelerate like a real object — expo-out for arrivals, quint-out for snappy
+     controls, never linear, never overshoot (bounce reads dated). ── */
+  --ease-out:cubic-bezier(.16,1,.3,1);
+  --ease-snap:cubic-bezier(.22,1,.36,1);
+  --ease-io:cubic-bezier(.65,0,.35,1);
+  --d-1:120ms; --d-2:200ms; --d-3:320ms; --d-4:480ms;
+
+  /* ── Layout ── */
+  --titlebar-h:38px;
+  --sidebar-w:236px;
+  --read-w:760px;                    /* chat reading column */
+
+  /* ═══ LEGACY ALIASES — keep every pre-redesign token working ═══ */
+  --bg:var(--ink-0);
+  --s1:var(--ink-1);
+  --s2:var(--ink-2);
+  --s3:var(--ink-3);
+  --dim:var(--ink-4);
+  --border:var(--hair);
+  --border2:var(--hair-2);
+  --text:var(--paper-1);
+  --bright:var(--paper);
+  --text2:var(--paper-2);
+  --text3:var(--paper-3);
+  --accent:var(--signal);
+  --glow:var(--signal-soft);
+  --green:var(--led);
+  --green-bg:var(--led-soft);
+  --green-border:rgba(63,174,92,.32);
+  --red-c:var(--danger);
+  --red-bg:var(--danger-soft);
+  --red-border:rgba(229,72,77,.34);
+  --gold:var(--warn);
+  --gold-bg:var(--warn-soft);
+  --gold-border:rgba(232,163,61,.32);
+}
+
+/* Everything that moves respects the OS setting and the in-app Reduce Motion toggle. */
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.01ms !important;animation-iteration-count:1 !important;transition-duration:.01ms !important;scroll-behavior:auto !important;}
+}
+body.reduced-motion *,body.reduced-motion *::before,body.reduced-motion *::after{animation-duration:.01ms !important;animation-iteration-count:1 !important;transition-duration:.01ms !important;}

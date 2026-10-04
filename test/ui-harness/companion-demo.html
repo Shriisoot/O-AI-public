@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Companion demo</title>
+<link rel="stylesheet" href="/src/ui/tokens.css">
+<style>
+  body{margin:0;min-height:100vh;background:var(--ink-0);color:var(--paper);font-family:var(--f-ui);display:grid;place-items:center;}
+  .stage{width:640px;}
+  .composer{display:flex;align-items:flex-end;gap:10px;padding:12px 12px 12px 14px;border-radius:16px;background:var(--ink-2);border:1px solid var(--hair-2);margin-top:120px;}
+  .composer .field{flex:1;color:var(--paper-3);font-size:15px;padding:6px 0 7px;}
+  .btns{display:flex;flex-wrap:wrap;gap:6px;margin-top:22px;}
+  button{font:500 12px var(--f-mono);letter-spacing:.04em;color:var(--paper-2);background:var(--ink-2);border:1px solid var(--hair-2);border-radius:8px;padding:7px 10px;cursor:pointer;}
+  button:hover{color:var(--paper);border-color:var(--hair-3);}
+  h4{font:500 11px var(--f-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--paper-3);margin:18px 0 0;}
+</style></head>
+<body><div class="stage">
+  <div class="composer"><div id="slot"></div><div class="field">Ask O-AI anything…</div></div>
+  <h4>States</h4><div class="btns" id="states"></div>
+  <h4>Moods</h4><div class="btns" id="moods"></div>
+  <h4>Speech</h4><div class="btns"><button id="say">say()</button><button id="say2">long say()</button></div>
+</div>
+<script src="/src/ui/companion.js"></script>
+<script>
+  const bit = OAICompanion.mount(document.getElementById('slot'), { name: 'Bit', onClick: () => bit.say('Hi — I\'m Bit. I live here.') });
+  ['idle','listening','thinking','speaking','sleeping','offline'].forEach(s => { const b = document.createElement('button'); b.textContent = s; b.onclick = () => bit.setState(s); document.getElementById('states').appendChild(b); });
+  ['happy','excited','sad','error','success','thinking','idle'].forEach(m => { const b = document.createElement('button'); b.textContent = m; b.onclick = () => bit.setMood(m, 3000); document.getElementById('moods').appendChild(b); });
+  document.getElementById('say').onclick = () => bit.say('Reminder set for 5:30 PM.');
+  document.getElementById('say2').onclick = () => bit.say('I finished the build — 1709 tests passed. Want me to open the report?', 5000);
+  window.bit = bit;
+</script>
+</body></html>

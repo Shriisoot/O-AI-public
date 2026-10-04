@@ -2,9 +2,9 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8"/>
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' data: blob:; connect-src 'self'; frame-src 'self' file: data:; object-src 'none'; base-uri 'self'; form-action 'self';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' data: blob:; connect-src 'self'; frame-src 'self' file: data:; object-src 'none'; base-uri 'self'; form-action 'self';">
 <title>O-AI</title>
-<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;0,600;1,300&family=DM+Sans:opsz,wght@9..40,300;9..40,400;9..40,500&family=JetBrains+Mono:wght@300;400&display=swap" rel="stylesheet"/>
+<!-- Fonts are bundled (src/fonts) — O-AI is local-first and must look right offline. -->
 <style>
 /* ── ROOT ── */
 :root{--bg:#080808;--s1:#0D0D0D;--s2:#121212;--s3:#181818;--border:#1E1E1E;--border2:#282828;--text:#D4D4D4;--text2:#787878;--text3:#404040;--accent:#A8A8A8;--bright:#E2E2E2;--dim:#242424;--glow:rgba(168,168,168,.045);--green:#5a9a5a;--green-bg:#0d1a0d;--green-border:#2a3a2a;--red-c:#9a5a5a;--red-bg:#1a0d0d;--red-border:#3a2020;--gold:#c9a227;--gold-bg:#1a1508;--gold-border:#3a2e10;}
@@ -556,6 +556,8 @@ html,body,.auth-inp,.auth-tab,.auth-submit,.ob-inp,.ob-btn,.finput,.tbtn,button,
 /* frosted top surfaces */
 #logo-area,#topbar,.modal-hd{backdrop-filter:saturate(180%) blur(20px);-webkit-backdrop-filter:saturate(180%) blur(20px);}
 </style>
+<link rel="stylesheet" href="/src/ui/tokens.css">
+<link rel="stylesheet" href="/src/ui/app.css">
 </head>
 <body>
 
@@ -732,15 +734,17 @@ html,body,.auth-inp,.auth-tab,.auth-submit,.ob-inp,.ob-btn,.finput,.tbtn,button,
 <!-- ════════════════════════════════════ TITLEBAR ═══ -->
 <div id="titlebar">
   <div class="tb-btns">
-    <button class="tb-dot cl" id="tb-close"></button>
-    <button class="tb-dot mn" id="tb-min"></button>
-    <button class="tb-dot mx" id="tb-max"></button>
+    <button class="tb-dot cl" id="tb-close" aria-label="Close"></button>
+    <button class="tb-dot mn" id="tb-min" aria-label="Minimize"></button>
+    <button class="tb-dot mx" id="tb-max" aria-label="Maximize"></button>
   </div>
-  <div class="tb-title">O&#8209;AI Intelligence System</div>
+  <div class="tb-title">O&#8209;AI</div>
+  <div class="tb-spacer"></div>
+  <button id="brain-badge" class="brain-badge" title="The brain answering right now — click to change"><span class="bb-dot"></span><span id="brain-label">Starting…</span><span id="brain-tier" class="bb-tier"></span></button>
   <div id="eng-badge">Engine: loading…</div>
-  <div id="net-toggle" style="-webkit-app-region:no-drag;display:flex;align-items:center;gap:6px;padding:3px 10px;border-radius:20px;cursor:pointer;border:1px solid var(--border);background:var(--s1);transition:all .2s;user-select:none;flex-shrink:0;" title="Toggle internet features"><div id="net-dot" style="width:7px;height:7px;border-radius:50%;background:#666;transition:all .3s;flex-shrink:0;"></div><span id="net-label" style="font-size:10.5px;font-weight:500;color:var(--text3);white-space:nowrap">Network OFF</span></div>
+  <div id="net-toggle" title="Internet access for O-AI — click to switch"><div id="net-dot"></div><span id="net-label">Network OFF</span></div>
   <div id="tok-disp"><div class="tok-dot"></div><span id="tok-count">5000 tokens</span></div>
-  <button id="user-btn"></button>
+  <button id="user-btn" aria-label="Account and settings"></button>
 </div>
 
 <!-- ══════════════════════════════════════════ APP ═══ -->
@@ -749,72 +753,34 @@ html,body,.auth-inp,.auth-tab,.auth-submit,.ob-inp,.ob-btn,.finput,.tbtn,button,
   <!-- SIDEBAR -->
   <div id="sidebar">
     <div id="logo-area">
-      <!-- O-AI Logo: emerald neural orb (matches website + extension + main O-ai logo) -->
-      <svg width="34" height="34" viewBox="0 0 34 34" fill="none" xmlns="http://www.w3.org/2000/svg">
-        <defs>
-          <radialGradient id="lg1" cx="38%" cy="35%" r="65%">
-            <stop offset="0%" stop-color="#eafff5"/>
-            <stop offset="46%" stop-color="#34d399"/>
-            <stop offset="100%" stop-color="#0b6b47"/>
-          </radialGradient>
-          <radialGradient id="lg2" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stop-color="#34d399" stop-opacity=".45"/>
-            <stop offset="100%" stop-color="#0b6b47" stop-opacity="0"/>
-          </radialGradient>
-        </defs>
-        <circle cx="17" cy="17" r="16" fill="url(#lg2)"/>
-        <circle cx="17" cy="17" r="13" fill="url(#lg1)"/>
-        <circle cx="17" cy="17" r="8.5" fill="#000" opacity=".55"/>
-        <line x1="17" y1="3.5" x2="17" y2="8.5" stroke="#6ee7b7" stroke-width="1.2" stroke-linecap="round"/>
-        <line x1="17" y1="25.5" x2="17" y2="30.5" stroke="#6ee7b7" stroke-width="1.2" stroke-linecap="round"/>
-        <line x1="3.5" y1="17" x2="8.5" y2="17" stroke="#6ee7b7" stroke-width="1.2" stroke-linecap="round"/>
-        <line x1="25.5" y1="17" x2="30.5" y2="17" stroke="#6ee7b7" stroke-width="1.2" stroke-linecap="round"/>
-        <line x1="6.8" y1="6.8" x2="10.2" y2="10.2" stroke="#4be0a0" stroke-width=".8" stroke-linecap="round" opacity=".7"/>
-        <line x1="23.8" y1="23.8" x2="27.2" y2="27.2" stroke="#4be0a0" stroke-width=".8" stroke-linecap="round" opacity=".7"/>
-        <circle cx="17" cy="17" r="5.5" stroke="#6ee7b7" stroke-width="1.5" fill="none" stroke-dasharray="2.5 5.5" stroke-linecap="round"/>
-        <circle cx="17" cy="17" r="2" fill="#eafff5"/>
-        <circle cx="17" cy="4" r="1.4" fill="#34d399"/>
-        <circle cx="17" cy="30" r="1.4" fill="#34d399"/>
-        <circle cx="4" cy="17" r="1.4" fill="#34d399"/>
-        <circle cx="30" cy="17" r="1.4" fill="#34d399"/>
-      </svg>
-      <div><div class="lt1">O&#8209;AI</div><div class="lt2">Intelligence</div></div>
+      <div class="lt-wrap"><div class="lt1">O&#8209;AI</div><div class="lt2">Local · Private</div></div>
     </div>
     <button id="wake-pill"><div class="wake-dot" id="wake-dot"></div><div id="wake-lbl">Wake: O-AI</div></button>
     <nav>
-      <div class="nav-sec">
-        <div class="nav-lbl">Core</div>
-        <button class="ni act" data-view="v-dash"><svg class="ni-ico" viewBox="0 0 15 15" fill="none"><rect x="1" y="1" width="5" height="5" rx="1" stroke="currentColor" stroke-width="1.2"/><rect x="9" y="1" width="5" height="5" rx="1" stroke="currentColor" stroke-width="1.2"/><rect x="1" y="9" width="5" height="5" rx="1" stroke="currentColor" stroke-width="1.2"/><rect x="9" y="9" width="5" height="5" rx="1" stroke="currentColor" stroke-width="1.2"/></svg>Dashboard</button>
-        <button class="ni" data-view="v-chat"><svg class="ni-ico" viewBox="0 0 15 15" fill="none"><path d="M2 2h11v9H8l-3 2v-2H2V2z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>Chat</button>
-        <button class="ni" data-view="v-memory"><svg class="ni-ico" viewBox="0 0 15 15" fill="none"><circle cx="7.5" cy="7.5" r="6" stroke="currentColor" stroke-width="1.2"/><path d="M7.5 4v4l2 2" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>Memory</button>
+      <div class="nav-sec nav-primary">
+        <button class="ni act" data-view="v-dash"><svg class="ni-ico" viewBox="0 0 16 16" fill="none"><path d="M2.5 7.2 8 2.5l5.5 4.7V13a.5.5 0 0 1-.5.5H10V9.8H6v3.7H3a.5.5 0 0 1-.5-.5V7.2Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>Home</button>
+        <button class="ni" data-view="v-chat"><svg class="ni-ico" viewBox="0 0 16 16" fill="none"><path d="M2.5 3.5h11v7.5H8.4L5 13.5V11H2.5V3.5Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>Chat</button>
+        <button class="ni" data-view="v-agent" title="Desktop Agent"><svg class="ni-ico" viewBox="0 0 16 16" fill="none"><rect x="2" y="2.5" width="12" height="8.5" rx="1.6" stroke="currentColor" stroke-width="1.3"/><path d="M6 13.5h4M8 11v2.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="m6.2 6.8 1.4 1.3 2.4-2.6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="ni-lbl">Agent</span><span id="agent-dot"></span></button>
+        <button class="ni" data-view="v-studio"><svg class="ni-ico" viewBox="0 0 16 16" fill="none"><path d="M8 1.8 9.6 6l4.2 1.6L9.6 9.2 8 13.4 6.4 9.2 2.2 7.6 6.4 6 8 1.8Z" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/></svg>Studio</button>
+        <button class="ni" data-view="v-ocode"><svg class="ni-ico" viewBox="0 0 16 16" fill="none"><path d="M5.5 4.5 2.5 8l3 3.5M10.5 4.5l3 3.5-3 3.5M9 2.8 7 13.2" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>O&#8209;Code</button>
       </div>
-      <div class="nav-sec">
-        <div class="nav-lbl">Projects</div>
+      <div class="nav-sec nav-projects">
+        <div class="nav-lbl">Chats</div>
         <div id="proj-list"></div>
-        <button class="add-proj" id="sidebar-new-proj"><div class="pi-dot" style="border:1px dashed var(--text3);background:transparent;"></div>New project</button>
+        <button class="add-proj" id="sidebar-new-proj"><span class="add-proj-ico">+</span>New chat</button>
       </div>
-      <div class="nav-sec">
-        <div class="nav-lbl">System</div>
-        <button class="ni" data-view="v-modules"><svg class="ni-ico" viewBox="0 0 15 15" fill="none"><rect x="1" y="1" width="6" height="6" rx="1" stroke="currentColor" stroke-width="1.2"/><rect x="8" y="1" width="6" height="6" rx="1" stroke="currentColor" stroke-width="1.2"/><rect x="1" y="8" width="6" height="6" rx="1" stroke="currentColor" stroke-width="1.2"/><path d="M11 8v6M8 11h6" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>Modules</button>
-        <button class="ni" data-view="v-models"><svg class="ni-ico" viewBox="0 0 15 15" fill="none"><rect x="1" y="3" width="13" height="3" rx="1" stroke="currentColor" stroke-width="1.2"/><rect x="1" y="9" width="13" height="3" rx="1" stroke="currentColor" stroke-width="1.2"/></svg>Model Manager</button>
-        <button class="ni" data-view="v-tools"><svg class="ni-ico" viewBox="0 0 15 15" fill="none"><path d="M9.5 1.5a3 3 0 00-1.2 5.7L2 13.5l1 1 6.3-6.3A3 3 0 109.5 1.5z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>Tools</button>
-        <button class="ni" data-view="v-cowork"><svg class="ni-ico" viewBox="0 0 15 15" fill="none"><path d="M2 4.5h11M2 7.5h11M2 10.5h7" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/><circle cx="12" cy="10.5" r="1.6" stroke="currentColor" stroke-width="1.1"/></svg>Co-Work</button>
-        <button class="ni" data-view="v-vm"><svg class="ni-ico" viewBox="0 0 15 15" fill="none"><rect x="1.5" y="2.5" width="12" height="8" rx="1" stroke="currentColor" stroke-width="1.2"/><path d="M5.5 13h4M7.5 10.5V13" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/><rect x="4" y="4.5" width="7" height="4" rx="0.5" stroke="currentColor" stroke-width="1"/></svg>Virtual Machines</button>
-        <button class="ni" data-view="v-scan"><svg class="ni-ico" viewBox="0 0 15 15" fill="none"><circle cx="7.5" cy="7.5" r="6" stroke="currentColor" stroke-width="1.2"/><path d="M4 7.5h7M7.5 4v7" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>PC Scanner</button>
-        <button class="ni" data-view="v-agent" title="Desktop Agent" style="position:relative;">
-          <svg class="ni-ico" viewBox="0 0 15 15" fill="none">
-            <rect x="1" y="1" width="13" height="10" rx="1.5" stroke="currentColor" stroke-width="1.2"/>
-            <path d="M5 14h5M7.5 11v3" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
-            <circle cx="7.5" cy="6" r="2" stroke="currentColor" stroke-width="1.1"/>
-            <path d="M4 6h.5M10.5 6H11" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/>
-          </svg>
-          <span class="ni-lbl">Agent</span>
-          <div id="agent-dot" style="width:6px;height:6px;border-radius:50%;background:#666;position:absolute;top:5px;right:5px;transition:background .3s"></div>
-        </button>
-        <button class="ni gold" data-view="v-studio"><svg class="ni-ico" viewBox="0 0 15 15" fill="none"><path d="M7.5 1l1.8 3.6L13 5.6l-2.8 2.7.7 3.8L7.5 10l-3.4 2.1.7-3.8L2 5.6l3.7-.5z" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/></svg>AI Studio</button>
-        <button class="ni" data-view="v-ocode"><svg class="ni-ico" viewBox="0 0 15 15" fill="none"><path d="M5 4L2 7.5 5 11M10 4l3 3.5L10 11M8.5 2.5l-2 10" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>O-Code</button>
-        <button class="ni" data-view="v-settings"><svg class="ni-ico" viewBox="0 0 15 15" fill="none"><circle cx="7.5" cy="7.5" r="2" stroke="currentColor" stroke-width="1.2"/><path d="M7.5 1v2M7.5 12v2M1 7.5h2M12 7.5h2M3.2 3.2l1.4 1.4M10.4 10.4l1.4 1.4M3.2 11.8l1.4-1.4M10.4 4.6l1.4-1.4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>Settings</button>
-        <button class="ni" id="nav-selftest" data-view="v-selftest" style="display:none;color:var(--gold);"><svg class="ni-ico" viewBox="0 0 15 15" fill="none"><path d="M7.5 1.5l1.5 3 3.3.5-2.4 2.3.6 3.3-3-1.6-3 1.6.6-3.3L2.2 5l3.3-.5z" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/></svg>Test All ★</button>
+      <div class="nav-sec nav-more" id="nav-more">
+        <button class="nav-lbl nav-more-toggle" id="nav-more-toggle" aria-expanded="false">Library<svg class="nm-chev" viewBox="0 0 10 10" fill="none"><path d="m3.5 2 3 3-3 3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <div class="nav-more-items">
+          <button class="ni" data-view="v-memory"><svg class="ni-ico" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="5.6" stroke="currentColor" stroke-width="1.3"/><path d="M8 5v3.3l2 1.6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>Memory</button>
+          <button class="ni" data-view="v-models"><svg class="ni-ico" viewBox="0 0 16 16" fill="none"><rect x="2.2" y="3" width="11.6" height="3.6" rx="1.2" stroke="currentColor" stroke-width="1.3"/><rect x="2.2" y="9.4" width="11.6" height="3.6" rx="1.2" stroke="currentColor" stroke-width="1.3"/></svg>Models</button>
+          <button class="ni" data-view="v-modules"><svg class="ni-ico" viewBox="0 0 16 16" fill="none"><rect x="2.2" y="2.2" width="4.8" height="4.8" rx="1.2" stroke="currentColor" stroke-width="1.3"/><rect x="9" y="2.2" width="4.8" height="4.8" rx="1.2" stroke="currentColor" stroke-width="1.3"/><rect x="2.2" y="9" width="4.8" height="4.8" rx="1.2" stroke="currentColor" stroke-width="1.3"/><path d="M11.4 9v4.8M9 11.4h4.8" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>Modules</button>
+          <button class="ni" data-view="v-tools"><svg class="ni-ico" viewBox="0 0 16 16" fill="none"><path d="M10 2.3a3 3 0 0 0-1.2 5.8L2.6 14.3l1.1 1.1L9.9 9.2A3 3 0 1 0 10 2.3Z" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/></svg>Tools</button>
+          <button class="ni" data-view="v-cowork"><svg class="ni-ico" viewBox="0 0 16 16" fill="none"><path d="M2.5 4.8h11M2.5 8h11M2.5 11.2h7" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="12.4" cy="11.2" r="1.6" stroke="currentColor" stroke-width="1.2"/></svg>Co&#8209;Work</button>
+          <button class="ni" data-view="v-vm"><svg class="ni-ico" viewBox="0 0 16 16" fill="none"><rect x="2" y="2.8" width="12" height="8.4" rx="1.4" stroke="currentColor" stroke-width="1.3"/><path d="M6 13.6h4M8 11.2v2.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>Virtual Machines</button>
+          <button class="ni" data-view="v-scan"><svg class="ni-ico" viewBox="0 0 16 16" fill="none"><circle cx="7.2" cy="7.2" r="4.6" stroke="currentColor" stroke-width="1.3"/><path d="m10.6 10.6 3 3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>PC Scanner</button>
+          <button class="ni" id="nav-selftest" data-view="v-selftest" style="display:none;"><svg class="ni-ico" viewBox="0 0 16 16" fill="none"><path d="m3 8.5 3 3 7-7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>Test All</button>
+        </div>
       </div>
     </nav>
     <div id="sys-bar">
@@ -822,15 +788,24 @@ html,body,.auth-inp,.auth-tab,.auth-submit,.ob-inp,.ob-btn,.finput,.tbtn,button,
       <div class="res-row"><div class="res-lbl">RAM</div><div class="res-bg"><div class="res-fill" id="ram-fill"></div></div><div class="res-val" id="ram-val">—</div></div>
       <div class="res-row"><div class="res-lbl">GPU</div><div class="res-bg"><div class="res-fill" id="gpu-fill"></div></div><div class="res-val" id="gpu-val">—</div></div>
     </div>
+    <div class="sb-foot">
+      <button class="ni" data-view="v-settings"><svg class="ni-ico" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="2.1" stroke="currentColor" stroke-width="1.3"/><path d="M8 1.8v1.8M8 12.4v1.8M1.8 8h1.8M12.4 8h1.8M3.6 3.6l1.3 1.3M11.1 11.1l1.3 1.3M3.6 12.4l1.3-1.3M11.1 4.9l1.3-1.3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>Settings</button>
+    </div>
   </div>
 
   <!-- MAIN -->
   <div id="main">
     <div id="topbar">
-      <div id="page-title">Dashboard</div>
-      <div class="cmd-wrap" id="cmd-trigger"><svg width="12" height="12" viewBox="0 0 12 12" fill="none"><circle cx="5" cy="5" r="4" stroke="#404040" stroke-width="1.2"/><line x1="8.5" y1="8.5" x2="11" y2="11" stroke="#404040" stroke-width="1.2" stroke-linecap="round"/></svg><span class="cmd-txt">Search or command…</span><kbd style="font-size:10px;color:var(--text3);font-family:'JetBrains Mono',monospace;background:var(--dim);padding:1px 5px;border-radius:3px;">⌘K</kbd></div>
+      <div id="page-title">Home</div>
+      <div class="tb-flex"></div>
+      <div class="cmd-wrap" id="cmd-trigger"><svg width="13" height="13" viewBox="0 0 13 13" fill="none"><circle cx="5.6" cy="5.6" r="4.2" stroke="currentColor" stroke-width="1.3"/><path d="m8.8 8.8 2.7 2.7" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg><span class="cmd-txt">Search or ask…</span><kbd>Ctrl K</kbd></div>
+      <button class="tbtn icon-btn" id="rem-btn" title="Reminders"><svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M8 2.2a4 4 0 0 0-4 4v2.4L2.8 11h10.4L12 8.6V6.2a4 4 0 0 0-4-4Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M6.4 13.2a1.7 1.7 0 0 0 3.2 0" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg><span class="rem-count" id="rem-count"></span></button>
       <button class="tbtn" id="top-backup"><svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M6 1v6M4 4l2 3 2-3" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M1 9h10" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>Backup</button>
-      <button class="tbtn pri" id="top-new-proj"><svg width="10" height="10" viewBox="0 0 10 10" fill="none"><line x1="5" y1="1" x2="5" y2="9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><line x1="1" y1="5" x2="9" y2="5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>New Project</button>
+      <button class="tbtn pri" id="top-new-proj"><svg width="10" height="10" viewBox="0 0 10 10" fill="none"><line x1="5" y1="1.5" x2="5" y2="8.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><line x1="1.5" y1="5" x2="8.5" y2="5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>New chat</button>
+    </div>
+    <div id="rem-pop" class="rem-pop" role="dialog" aria-label="Reminders">
+      <div class="rem-hd"><span>Reminders</span><span class="rem-hint">Say “remind me at 5pm to…”</span></div>
+      <div class="rem-list" id="rem-list"></div>
     </div>
 
     <!-- DASHBOARD -->
@@ -840,22 +815,22 @@ html,body,.auth-inp,.auth-tab,.auth-submit,.ob-inp,.ob-btn,.finput,.tbtn,button,
         <div class="greet-sub" id="status-line">O&#8209;AI is initialising…</div>
       </div>
       <div style="padding:18px 24px 0"><div class="stats-grid">
-        <div class="stat-card"><div class="stat-lbl">Projects</div><div class="stat-val" id="stat-projects">0</div><div class="stat-sub">Local, private</div></div>
+        <div class="stat-card"><div class="stat-lbl">Chats</div><div class="stat-val" id="stat-projects">0</div><div class="stat-sub">Local, private</div></div>
         <div class="stat-card"><div class="stat-lbl">Tokens</div><div class="stat-val" id="stat-tokens" style="font-size:18px;margin-top:9px">—</div><div class="stat-sub" id="stat-tokens-sub">Your balance</div></div>
         <div class="stat-card"><div class="stat-lbl">Modules</div><div class="stat-val" id="stat-modules">0</div><div class="stat-sub">Installed</div></div>
         <div class="stat-card"><div class="stat-lbl">Model</div><div class="stat-val" id="stat-model" style="font-size:15px;margin-top:9px">—</div><div class="stat-sub" id="stat-model-sub">Not loaded</div></div>
       </div></div>
       <div style="padding:18px 24px 0">
-        <div class="sec-hd"><div class="sec-title">Recent Projects</div><div class="sec-cnt" id="proj-count">0 projects</div></div>
+        <div class="sec-hd"><div class="sec-title">Recent chats</div><div class="sec-cnt" id="proj-count">0 chats</div></div>
         <div class="proj-grid" id="dash-projs"></div>
       </div>
       <div style="padding:18px 24px 24px">
-        <div class="sec-hd"><div class="sec-title">Quick Actions</div></div>
+        <div class="sec-hd"><div class="sec-title">Start</div></div>
         <div class="quick-grid">
-          <div class="qcard" id="qa-chat"><div class="qi"><svg width="13" height="13" viewBox="0 0 13 13" fill="none"><path d="M2 2h9v7H7l-2 2v-2H2V2z" stroke="#A8A8A8" stroke-width="1.2" stroke-linejoin="round"/></svg></div><div><div class="qt">New Chat</div><div class="qs">Start a conversation</div></div></div>
-          <div class="qcard" id="qa-train"><div class="qi"><svg width="13" height="13" viewBox="0 0 13 13" fill="none"><path d="M6.5 1l1.5 3L11 4.7l-2.3 2.2.6 3.3-2.8-1.7-2.8 1.7.6-3.3L2 4.7 4.5 4z" stroke="#c9a227" stroke-width="1.1" stroke-linejoin="round"/></svg></div><div><div class="qt" style="color:var(--gold)">Train LLM</div><div class="qs">Customise your AI</div></div></div>
-          <div class="qcard" id="qa-voice"><div class="qi"><svg width="13" height="13" viewBox="0 0 13 13" fill="none"><rect x="4" y="1" width="5" height="7" rx="2.5" stroke="#A8A8A8" stroke-width="1.2"/><path d="M1.5 6S1.5 10 6.5 10s5-4 5-4" stroke="#A8A8A8" stroke-width="1.2" stroke-linecap="round"/></svg></div><div><div class="qt">Voice Mode</div><div class="qs">Talk to O&#8209;AI</div></div></div>
-          <div class="qcard" id="qa-settings"><div class="qi"><svg width="13" height="13" viewBox="0 0 13 13" fill="none"><circle cx="6.5" cy="6.5" r="2" stroke="#A8A8A8" stroke-width="1.2"/><path d="M6.5 1v2M6.5 10v2M1 6.5h2M10 6.5h2" stroke="#A8A8A8" stroke-width="1.2" stroke-linecap="round"/></svg></div><div><div class="qt">Settings</div><div class="qs">Tune performance</div></div></div>
+          <div class="qcard" id="qa-chat"><div class="qi"><svg width="13" height="13" viewBox="0 0 13 13" fill="none"><path d="M2 2h9v7H7l-2 2v-2H2V2z" stroke="#A8A8A8" stroke-width="1.2" stroke-linejoin="round"/></svg></div><div><div class="qt">New chat</div><div class="qs">Ask or hand over a task</div></div></div>
+          <div class="qcard" id="qa-train"><div class="qi"><svg width="13" height="13" viewBox="0 0 13 13" fill="none"><path d="M6.5 1l1.5 3L11 4.7l-2.3 2.2.6 3.3-2.8-1.7-2.8 1.7.6-3.3L2 4.7 4.5 4z" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/></svg></div><div><div class="qt">Build an AI</div><div class="qs">Make your own in Studio</div></div></div>
+          <div class="qcard" id="qa-voice"><div class="qi"><svg width="13" height="13" viewBox="0 0 13 13" fill="none"><rect x="4" y="1" width="5" height="7" rx="2.5" stroke="#A8A8A8" stroke-width="1.2"/><path d="M1.5 6S1.5 10 6.5 10s5-4 5-4" stroke="#A8A8A8" stroke-width="1.2" stroke-linecap="round"/></svg></div><div><div class="qt">Talk</div><div class="qs">Hands-free voice chat</div></div></div>
+          <div class="qcard" id="qa-settings"><div class="qi"><svg width="13" height="13" viewBox="0 0 13 13" fill="none"><circle cx="6.5" cy="6.5" r="2" stroke="#A8A8A8" stroke-width="1.2"/><path d="M6.5 1v2M6.5 10v2M1 6.5h2M10 6.5h2" stroke="#A8A8A8" stroke-width="1.2" stroke-linecap="round"/></svg></div><div><div class="qt">Settings</div><div class="qs">Brain, voice, privacy</div></div></div>
         </div>
       </div>
     </div>
@@ -873,13 +848,13 @@ html,body,.auth-inp,.auth-tab,.auth-submit,.ob-inp,.ob-btn,.finput,.tbtn,button,
       <div id="messages"></div>
       <div id="inp-area">
         <div id="inp-wrap">
-          <textarea id="msg-inp" rows="1" placeholder="Ask O&#8209;AI anything, or try 'Open Chrome'…"></textarea>
+          <textarea id="msg-inp" rows="1" placeholder="Ask O&#8209;AI anything…"></textarea>
           <button class="ibtn" id="attach-btn"><svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M10 5L5.5 9.5a3 3 0 01-4.5-4L5.5 1a1.8 1.8 0 012.5 2.5L3.5 8a.5.5 0 01-1-1L7 3" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg></button>
           <button class="ibtn" id="voice-btn" title="Voice chat — click, then just talk. O-AI listens and talks back (hands-free)."><svg width="12" height="12" viewBox="0 0 12 12" fill="none"><rect x="3.5" y="1" width="5" height="6.5" rx="2.5" stroke="currentColor" stroke-width="1.2"/><path d="M1.5 5.5S1.5 10 6.5 10s5-4.5 5-4.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/><line x1="6.5" y1="10" x2="6.5" y2="11.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg></button>
           <button class="ibtn send" id="send-btn"><svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M1 11L11 6 1 1v4l7 2-7 2V11z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg></button>
         </div>
         <div id="attach-preview" class="attach-preview"></div>
-        <div id="inp-hint"><span id="model-hint">Model: —</span><span>·</span><span>Ctrl+Enter to send</span><span id="tok-cost"></span></div>
+        <div id="inp-hint"><span id="model-hint">—</span><span id="tok-cost"></span></div>
       </div>
     </div>
 
@@ -989,54 +964,51 @@ html,body,.auth-inp,.auth-tab,.auth-submit,.ob-inp,.ob-btn,.finput,.tbtn,button,
 
     <!-- DESKTOP AGENT VIEW -->
     <div class="view" id="v-agent" style="padding:0;flex-direction:column;gap:0;overflow:hidden;">
-      <div id="agent-mode-banner" style="padding:10px 20px;display:flex;align-items:center;gap:10px;background:var(--s1);border-bottom:2px solid var(--border);flex-shrink:0;">
-        <div id="agent-mode-dot" style="width:9px;height:9px;border-radius:50%;background:#666;flex-shrink:0;transition:all .3s"></div>
-        <span id="agent-mode-label" style="font-size:12px;font-weight:700;color:var(--text2)">CHAT MODE</span>
+      <div id="agent-mode-banner">
+        <div id="agent-mode-dot"></div>
+        <span id="agent-mode-label">Agent is idle</span>
         <div style="flex:1"></div>
-        <button id="agent-toggle-btn" style="padding:6px 16px;border-radius:8px;border:1px solid var(--border2);background:var(--s2);color:var(--text);font-size:12px;font-weight:600;cursor:pointer">Activate Agent</button>
+        <button id="agent-toggle-btn" class="tbtn">Activate Agent</button>
       </div>
       <div style="display:flex;flex:1;overflow:hidden;min-height:0;">
-        <div id="agent-sidebar" style="width:310px;min-width:180px;max-width:520px;flex-shrink:0;border-right:1px solid var(--border);padding:16px;height:100%;box-sizing:border-box;">
+        <div id="agent-sidebar">
           <div style="display:flex;flex-direction:column;gap:4px;">
-            <div style="font-size:11px;font-weight:600;color:var(--text2)">Agent Model</div>
+            <div class="flbl">Model</div>
             <select class="sselect" id="agent-model-sel" style="width:100%;"><option value="">Use whatever's currently loaded</option></select>
           </div>
           <div style="display:flex;flex-direction:column;gap:4px;">
-            <div style="font-size:11px;font-weight:600;color:var(--text2)">Agent Persona / Trained Knowledge</div>
+            <div class="flbl">Persona</div>
             <select class="sselect" id="agent-module-sel" style="width:100%;"><option value="">Default (General Assistant)</option></select>
           </div>
-          <div style="font-size:13px;font-weight:700;color:var(--bright);display:flex;justify-content:space-between;align-items:center;">
-            <span>Task</span>
-            <button id="agent-mic-btn" title="Dictate the task — press once to start, again to stop" style="padding:4px 10px;border-radius:16px;border:1px solid var(--border2);background:var(--s2);color:var(--text2);font-size:11px;cursor:pointer;display:inline-flex;align-items:center;gap:5px;transition:all .15s;">
+          <div class="ag-task-hd">
+            <span class="flbl" style="margin:0">Task</span>
+            <button id="agent-mic-btn" class="tbtn" title="Dictate the task — press once to start, again to stop">
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
               <span id="agent-mic-lbl">Speak</span>
             </button>
           </div>
-          <textarea id="agent-task-inp" placeholder="Ask anything or give a task:&#10;• What's on my screen?&#10;• Send an email to john@example.com&#10;• Create a folder called Projects&#10;• What is the best Python framework?" style="height:90px;resize:none;padding:10px;border-radius:8px;border:1px solid var(--border2);background:var(--bg);color:var(--text);font-size:12px;line-height:1.6;font-family:inherit;pointer-events:auto;"></textarea>
-          <button id="agent-start-btn" disabled style="padding:9px;border-radius:8px;border:none;background:var(--bright);color:#000;font-size:12px;font-weight:700;cursor:not-allowed;opacity:.4">Start Task</button>
+          <textarea id="agent-task-inp" placeholder="What should I do? e.g. “Create a folder called Projects on my Desktop”, “What's on my screen?”"></textarea>
+          <button id="agent-start-btn" class="tbtn pri" disabled style="cursor:not-allowed;opacity:.4">Start task</button>
           <div style="display:flex;gap:6px;">
-            <button id="agent-pause-btn" disabled style="flex:1;padding:7px;border-radius:7px;border:1px solid var(--border2);background:var(--s2);color:var(--text2);font-size:11px;font-weight:600;cursor:not-allowed;opacity:.4">Pause</button>
-            <button id="agent-stop-btn" disabled style="flex:1;padding:7px;border-radius:7px;border:none;background:rgba(220,50,50,.15);color:#f87171;font-size:11px;font-weight:600;cursor:not-allowed;opacity:.4">Stop</button>
+            <button id="agent-pause-btn" class="tbtn" disabled style="flex:1;cursor:not-allowed;opacity:.4">Pause</button>
+            <button id="agent-stop-btn" class="tbtn ag-danger" disabled style="flex:1;cursor:not-allowed;opacity:.4">Stop</button>
           </div>
-          <button id="agent-cancel-btn" disabled style="padding:6px;border-radius:7px;border:1px solid rgba(220,50,50,.3);background:transparent;color:#f87171;font-size:11px;cursor:not-allowed;opacity:.4">Return to Chat</button>
+          <button id="agent-cancel-btn" class="tbtn" disabled style="cursor:not-allowed;opacity:.4">Back to chat</button>
           <!-- Take Over PC -->
-          <div style="border:1px solid rgba(251,191,36,.25);border-radius:8px;overflow:hidden;">
-            <div style="padding:7px 10px;background:rgba(251,191,36,.06);display:flex;align-items:center;justify-content:space-between;">
-              <span style="font-size:11px;font-weight:600;color:#fbbf24">🖥 Take Over PC</span>
-              <div id="takeover-status-dot" style="width:7px;height:7px;border-radius:50%;background:#555;"></div>
-            </div>
-            <div style="padding:8px 10px;display:flex;flex-direction:column;gap:6px;">
-              <textarea id="takeover-goal-inp" placeholder="Goal: e.g. open youtube and play a song" style="height:56px;resize:none;padding:7px;border-radius:6px;border:1px solid var(--border2);background:var(--bg);color:var(--text);font-size:11px;font-family:inherit;"></textarea>
-              <div style="display:flex;gap:5px;">
-                <button id="takeover-start-btn" style="flex:1;padding:6px;border-radius:6px;border:none;background:#fbbf24;color:#000;font-size:11px;font-weight:700;cursor:pointer;">▶ Start</button>
-                <button id="takeover-stop-btn" style="flex:1;padding:6px;border-radius:6px;border:1px solid rgba(251,191,36,.4);background:transparent;color:#fbbf24;font-size:11px;cursor:pointer;">■ Stop</button>
+          <div class="ag-card">
+            <div class="ag-card-hd"><span>Take over my PC</span><div id="takeover-status-dot"></div></div>
+            <div class="ag-card-bd">
+              <textarea id="takeover-goal-inp" placeholder="Goal — e.g. open YouTube and play a song"></textarea>
+              <div style="display:flex;gap:6px;">
+                <button id="takeover-start-btn" class="tbtn pri" style="flex:1;">Start</button>
+                <button id="takeover-stop-btn" class="tbtn" style="flex:1;">Stop</button>
               </div>
             </div>
           </div>
           <!-- Screen Watch Panel -->
-          <div style="border:1px solid var(--border2);border-radius:8px;overflow:hidden;">
-            <div style="display:flex;align-items:center;justify-content:space-between;padding:7px 10px;background:var(--s2);">
-              <span style="font-size:11px;font-weight:600;color:var(--text2)">👁 Screen</span>
+          <div class="ag-card">
+            <div class="ag-card-hd">
+              <span>Screen</span>
               <div style="display:flex;gap:6px;align-items:center;">
                 <span id="screen-watch-label" style="font-size:10px;color:var(--text3)">Off</span>
                 <div id="screen-watch-tog" style="width:32px;height:16px;border-radius:8px;background:var(--dim,#1a1f2e);cursor:pointer;position:relative;transition:background .2s;flex-shrink:0;"><div style="position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:50%;background:#555;transition:left .2s;"></div></div>
@@ -1050,9 +1022,9 @@ html,body,.auth-inp,.auth-tab,.auth-submit,.ob-inp,.ob-btn,.finput,.tbtn,button,
             <div id="screen-ctx-label" style="font-size:10px;color:var(--text3);padding:4px 8px;display:none;border-top:1px solid var(--border2);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;"></div>
           </div>
           <!-- Silent Learn Mode -->
-          <div style="border:1px solid rgba(99,102,241,.25);border-radius:8px;overflow:hidden;">
-            <div style="display:flex;align-items:center;justify-content:space-between;padding:7px 10px;background:rgba(99,102,241,.06);">
-              <span style="font-size:11px;font-weight:600;color:#818cf8">🧠 Silent Learn</span>
+          <div class="ag-card">
+            <div class="ag-card-hd">
+              <span>Silent learn</span>
               <div style="display:flex;gap:6px;align-items:center;">
                 <span id="silent-learn-status" style="font-size:10px;color:var(--text3)">Off</span>
                 <div id="silent-learn-tog" style="width:32px;height:16px;border-radius:8px;background:var(--dim,#1a1f2e);cursor:pointer;position:relative;transition:background .2s;flex-shrink:0;"><div style="position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:50%;background:#555;transition:left .2s;"></div></div>
@@ -1304,247 +1276,271 @@ html,body,.auth-inp,.auth-tab,.auth-submit,.ob-inp,.ob-btn,.finput,.tbtn,button,
     </div>
 
     <!-- SETTINGS -->
-    <div class="view" id="v-settings" style="padding:24px;gap:0;">
-      <div class="sec-title" style="margin-bottom:14px;">Settings</div>
+    <div class="view" id="v-settings">
+      <div class="sec-title">Settings</div>
       <div class="stabs">
-        <button class="stab act" data-pane="st-res">Resources</button>
-        <button class="stab" data-pane="st-voice">Voice &amp; Wake</button>
+        <button class="stab act" data-pane="st-general">General</button>
+        <button class="stab" data-pane="st-brain">Brain</button>
+        <button class="stab" data-pane="st-reach">Reach me</button>
+        <button class="stab" data-pane="st-voice">Voice</button>
+        <button class="stab" data-pane="st-res">Performance</button>
         <button class="stab" data-pane="st-privacy">Privacy</button>
+        <button class="stab" data-pane="st-connect">Connections</button>
         <button class="stab" data-pane="st-appear">Appearance</button>
-        <button class="stab" data-pane="st-backup">Backup</button>
-        <button class="stab" data-pane="st-email">Email</button>
-        <button class="stab" data-pane="st-account">Account</button>
+        <button class="stab" data-pane="st-backup">Data</button>
       </div>
-      <div class="spane act" id="st-res">
+
+      <!-- ── GENERAL ── -->
+      <div class="spane act" id="st-general">
+        <div class="sgroup">
+          <div class="sgroup-title">Account</div>
+          <div class="srow"><div class="sinfo"><div class="sname">Signed in as</div><div class="sdesc" id="acct-email">—</div></div><button class="tbtn" id="signout-btn">Sign out</button></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Token balance</div><div class="sdesc" id="acct-tokens">—</div></div></div>
+        </div>
+        <div class="sgroup">
+          <div class="sgroup-title">Companion</div>
+          <div class="srow"><div class="sinfo"><div class="sname">Show the companion</div><div class="sdesc">A small buddy that lives in the message box — it listens, thinks and reacts with you. Click it for your next reminder and which brain is answering.</div></div><div class="tog on" id="tog-companion"></div></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Name</div><div class="sdesc">What the companion calls itself.</div></div><input type="text" class="sinput" id="companion-name" placeholder="Bit" maxlength="16" autocomplete="off" style="width:160px;"/></div>
+          <div class="srow"><div class="sinfo"><div class="sname">O-AI Cursor</div><div class="sdesc">A tiny O-AI that follows your pointer across the desktop and speaks up beside it. Click-through — it never blocks your clicks.</div></div><div class="tog" id="tog-cursor"></div></div>
+        </div>
+        <div class="sgroup">
+          <div class="sgroup-title">Agent</div>
+          <div class="srow"><div class="sinfo"><div class="sname">Hand tasks to the agent automatically</div><div class="sdesc">"Open X", "send Y", "do it for me" go to the agent. Questions ("what is…", "explain…") still answer in chat.</div></div><div class="tog on" id="tog-auto-agent"></div></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Speak agent progress</div><div class="sdesc">The agent narrates each step and the final summary in O-AI's voice.</div></div><div class="tog" id="tog-agent-voice"></div></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Show the agent's pointer</div><div class="sdesc">See where the agent is clicking and typing while it works.</div></div><div class="tog" id="tog-agentcursor"></div></div>
+        </div>
+        <div class="sgroup">
+          <div class="sgroup-title">Software</div>
+          <div class="srow"><div class="sinfo"><div class="sname">Version</div><div class="sdesc">O&#8209;AI v2.0.0</div></div><button class="tbtn" id="check-upd">Check for updates</button></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Update automatically</div></div><div class="tog on" id="tog-upd"></div></div>
+        </div>
+      </div>
+
+      <!-- ── BRAIN ── -->
+      <div class="spane" id="st-brain">
+        <div class="sgroup">
+          <div class="sgroup-title">Active brain</div>
+          <div class="srow"><div class="sinfo"><div class="sname">Who answers</div><div class="sdesc">The local model runs on this PC. Cloud brains use your own API key and need <b>Online</b> on. If a cloud call fails, O-AI falls back to the local model.</div></div><select class="sselect" id="prov-active"><option value="local">Local model (offline)</option></select></div>
+        </div>
+        <div class="sgroup">
+          <div class="sgroup-title">Add a cloud brain</div>
+          <div class="srow"><div class="sinfo"><div class="sname">Provider</div><div class="sdesc">NVIDIA NIM gives free access to frontier open models — Nemotron 3 Ultra 550B, Kimi K3, GLM 5.3.</div></div><select class="sselect" id="prov-sel"></select></div>
+          <div class="srow"><div class="sinfo"><div class="sname">API key</div><div class="sdesc" id="prov-keyhint">Encrypted with your OS keystore — never stored in plain text. <a id="prov-keylink" href="#">Get a key</a></div></div><input type="password" class="sinput" id="prov-key" placeholder="paste key (blank keeps current)" autocomplete="off" style="width:240px;"></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Model</div><div class="sdesc" id="prov-modelhint">The API model <b>id</b> — leave blank for the provider's default. ↻ loads the models your key can use.</div></div><div style="display:flex;gap:6px;align-items:center;"><input type="text" class="sinput" id="prov-model" placeholder="default model" autocomplete="off" list="prov-model-list" style="width:240px;"><datalist id="prov-model-list"></datalist><button class="tbtn icon-btn" id="prov-fetch-models" title="Load the models your key can actually use">↻</button></div></div>
+          <div id="prov-chips" class="model-chips" style="display:none;"></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Status</div><div class="sdesc" id="prov-status">Using the local model.</div></div><div style="display:flex;gap:8px;"><button class="tbtn" id="prov-test">Test</button><button class="tbtn pri" id="prov-save">Save</button></div></div>
+        </div>
+        <div class="sgroup">
+          <div class="sgroup-title">Remote compute</div>
+          <div class="srow"><div class="sinfo"><div class="sname">Use another machine for heavy work</div><div class="sdesc">Run O-AI on a spare PC or server and send chat and co-work there. Falls back to this PC if it's offline.</div></div><div class="tog" id="tog-remote"></div></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Worker URL</div><div class="sdesc">The O-AI bridge on the other machine, e.g. http://192.168.1.50:7421</div></div><input type="text" class="sinput" id="remote-url" placeholder="http://host:7421" autocomplete="off" style="width:240px;"/></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Auth token</div><div class="sdesc">Optional. Sent as a Bearer token, stored encrypted.</div></div><input type="password" class="sinput" id="remote-token" placeholder="blank keeps current" autocomplete="off" style="width:240px;"/></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Connection</div><div class="sdesc" id="remote-status">Not tested.</div></div><div style="display:flex;gap:8px;"><button class="tbtn" id="remote-test-btn">Test</button><button class="tbtn" id="remote-save-btn">Save</button></div></div>
+        </div>
+      </div>
+
+      <!-- ── REACH ME ── -->
+      <div class="spane" id="st-reach">
+        <div class="sgroup" id="reach-gate">
+          <div class="locked-card"><div class="lk-ico"><svg width="15" height="15" viewBox="0 0 16 16" fill="none"><rect x="3" y="7" width="10" height="7" rx="1.6" stroke="currentColor" stroke-width="1.3"/><path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7" stroke="currentColor" stroke-width="1.3"/></svg></div>
+            <div><div class="lk-t">Reach me unlocks with a frontier brain</div><div class="lk-d" id="reach-gate-desc">Calling you is a big responsibility, so it only turns on when a very capable model is answering — NVIDIA Nemotron 3 Ultra 550B, Kimi K3, Claude Sonnet or Opus, GPT-5. Pick one in <a href="#" id="reach-goto-brain">Brain</a>.</div></div></div>
+        </div>
+        <div class="sgroup">
+          <div class="sgroup-title">Calls from O-AI</div>
+          <div class="srow"><div class="sinfo"><div class="sname">Let O-AI call me</div><div class="sdesc">For reminders you ask to be called about ("call me at 6 to leave"), and — if you allow it below — when a reminder fires while you're away from the PC.</div></div><div class="tog" id="tog-reach"></div></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Your Instagram username</div><div class="sdesc">The only account O-AI will ever call or message. The model can't change it.</div></div><input type="text" class="sinput" id="reach-handle" placeholder="@yourname" autocomplete="off" spellcheck="false" style="width:200px;"/></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Spare Instagram account</div><div class="sdesc" id="reach-link-status">Not linked. O-AI calls from a spare account you sign into yourself — O-AI never sees its password.</div></div><div style="display:flex;gap:8px;"><button class="tbtn" id="reach-link-btn">Sign in…</button><button class="tbtn" id="reach-unlink-btn" style="display:none;">Unlink</button></div></div>
+        </div>
+        <div class="sgroup">
+          <div class="sgroup-title">When you're away</div>
+          <div class="srow"><div class="sinfo"><div class="sname">Call me if a reminder fires while I'm away</div><div class="sdesc">"Away" means your PC has been idle or locked.</div></div><div class="tog on" id="tog-reach-away"></div></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Away after</div><div class="sdesc">Minutes of no keyboard or mouse.</div></div><input type="number" class="sinput" id="reach-away-min" min="2" max="240" value="10" style="width:90px;"/></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Quiet hours</div><div class="sdesc">No calls in this window unless it's marked urgent — O-AI sends a message instead.</div></div><div style="display:flex;gap:6px;align-items:center;"><input type="time" class="sinput" id="reach-quiet-start" value="23:00" style="width:110px;"/><span class="status-line">to</span><input type="time" class="sinput" id="reach-quiet-end" value="07:00" style="width:110px;"/></div></div>
+        </div>
+        <div class="sgroup">
+          <div class="sgroup-title">Check it works</div>
+          <div class="srow"><div class="sinfo"><div class="sname">Test call</div><div class="sdesc" id="reach-status">Places a short call to you now, speaking in O-AI's voice.</div></div><div style="display:flex;gap:8px;"><button class="tbtn" id="reach-save-btn">Save</button><button class="tbtn pri" id="reach-test-btn">Call me now</button></div></div>
+        </div>
+      </div>
+
+      <!-- ── VOICE ── -->
+      <div class="spane" id="st-voice">
+        <div class="sgroup">
+          <div class="sgroup-title">Microphone</div>
+          <div class="srow"><div class="sinfo"><div class="sname">Input device</div><div class="sdesc">Used for the wake word and voice chat.</div></div><select class="sselect" id="mic-sel"><option value="">System default</option></select></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Permission</div><div class="sdesc" id="mic-status-desc">Allow microphone access to talk to O-AI.</div></div><button class="tbtn" id="mic-perm-btn">Request access</button></div>
+        </div>
+        <div class="sgroup">
+          <div class="sgroup-title">Wake word</div>
+          <div class="srow"><div class="sinfo"><div class="sname">Wake phrase</div><div class="sdesc">Say it to start talking from anywhere — "O-AI" is heard as "oh ay".</div></div><input type="text" class="sinput" id="wake-inp" value="O-AI" autocomplete="off"/></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Listen for the wake word</div><div class="sdesc" id="wake-status-desc">Off.</div></div><div class="tog" id="tog-wake"></div></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Test</div><div class="sdesc">Say your wake phrase and watch the result.</div></div><button class="tbtn" id="wake-test-btn">Test now</button></div>
+          <div id="wake-test-result" style="display:none;margin:0 16px 12px;padding:10px 14px;border-radius:8px;font-size:12px;font-family:var(--f-mono);background:var(--ink-0);border:1px solid var(--hair);color:var(--paper-2);max-height:80px;overflow-y:auto;line-height:1.8"></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Double-clap to wake</div><div class="sdesc">Clap twice and O-AI greets you, then briefs you if you stay quiet. Needs wake listening on.</div></div><div style="display:flex;gap:8px;align-items:center;"><button class="tbtn" id="clap-test-btn">Try it</button><div class="tog" id="tog-clap"></div></div></div>
+        </div>
+        <div class="sgroup">
+          <div class="sgroup-title">O-AI's voice</div>
+          <div class="srow"><div class="sinfo"><div class="sname">Speak replies</div><div class="sdesc">O-AI reads its answers aloud in voice chat.</div></div><div class="tog on" id="tog-speak"></div></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Neural voice</div><div class="sdesc">Kokoro — natural, fully offline. Downloads once (~90 MB) on first use.</div></div><div class="tog on" id="tog-kokoro"></div></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Voice</div><div class="sdesc" id="kokoro-status-line"></div></div><select class="sselect" id="kokoro-voice-sel"><option value="af_heart">Heart · US female</option><option value="af_bella">Bella · US female</option><option value="am_michael">Michael · US male</option><option value="am_adam">Adam · US male</option><option value="bf_emma">Emma · UK female</option><option value="bm_george">George · UK male</option><option value="bm_lewis">Lewis · UK male</option></select></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Speaking speed</div></div><div class="slider-wrap"><input type="range" id="sl-spd" min="70" max="140" value="100"/><div class="sval" id="sv-spd">100</div></div></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Expressiveness</div><div class="sdesc">How much O-AI's mood colours its tone — neutral to warm. Facts are never affected.</div></div><div class="slider-wrap"><input type="range" id="sl-express" min="0" max="100" value="30"/><div class="sval" id="sv-express">30</div></div></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Language</div><div class="sdesc">O-AI speaks and understands this language.</div></div><select class="sselect" id="lang-sel"><option value="">Auto-detect</option><option value="english">English</option><option value="hindi">Hindi (हिंदी)</option><option value="marathi">Marathi (मराठी)</option><option value="hinglish">Hinglish</option></select></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Butler persona</div><div class="sdesc">A measured British voice that calls you "sir" — the JARVIS treatment.</div></div><div class="tog" id="tog-jarvis"></div></div>
+        </div>
+      </div>
+
+      <!-- ── PERFORMANCE ── -->
+      <div class="spane" id="st-res">
         <div class="sgroup" id="as-profile-group" style="display:none;">
-          <div class="sgroup-title">🍎 Apple Silicon</div>
-          <div class="srow"><div class="sinfo"><div class="sname" id="as-chip-name">—</div><div class="sdesc" id="as-chip-desc">Unified memory lets your Mac hold a much bigger context window than a fixed-VRAM GPU could — O-AI now detects this and raises your context size automatically instead of using the same flat default on every machine.</div></div></div>
+          <div class="sgroup-title">Apple Silicon</div>
+          <div class="srow"><div class="sinfo"><div class="sname" id="as-chip-name">—</div><div class="sdesc" id="as-chip-desc">Unified memory lets your Mac hold a much bigger context window — O-AI detects this and raises the context size automatically.</div></div></div>
         </div>
         <div class="sgroup">
-          <div class="sgroup-title">Performance Preset</div>
-          <div class="srow"><div class="sinfo"><div class="sname">Mode</div><div class="sdesc">Quick preset or configure manually below</div></div><div class="preset-row"><button class="prbtn" data-preset="eco">Eco</button><button class="prbtn act" data-preset="balanced">Balanced</button><button class="prbtn" data-preset="perf">Performance</button><button class="prbtn" data-preset="max">Max</button><button class="prbtn" data-preset="turbo">⚡ Turbo (GPU+CPU)</button></div></div>
+          <div class="sgroup-title">Preset</div>
+          <div class="srow"><div class="sinfo"><div class="sname">Mode</div><div class="sdesc">Turbo uses every CPU core plus full GPU offload. Reload the model to apply.</div></div><div class="preset-row"><button class="prbtn" data-preset="eco">Eco</button><button class="prbtn act" data-preset="balanced">Balanced</button><button class="prbtn" data-preset="perf">Fast</button><button class="prbtn" data-preset="max">Max</button><button class="prbtn" data-preset="turbo">Turbo</button></div></div>
         </div>
         <div class="sgroup">
-          <div class="sgroup-title">⚡ Shadow Run <span style="color:var(--text3);font-size:10px;font-weight:400;letter-spacing:.06em;">— speculative-decoding cascade</span></div>
-          <div class="srow"><div class="sinfo"><div class="sname">Enable Shadow Run</div><div class="sdesc">Loads a small fast <b>draft model</b> alongside your main model. The draft proposes tokens ahead, the main model verifies — you see faster responses on typical chat, with no quality loss vs the main model alone. Falls back silently if no draft is loaded.</div></div><div class="tog" id="tog-shadow"></div></div>
-          <div class="srow"><div class="sinfo"><div class="sname">Draft model</div><div class="sdesc" id="shadow-draft-desc">Pick a small local <code>.gguf</code> (1–3 GB is ideal — Qwen2.5-1.5B, Llama-3.2-1B, etc.).</div></div><div style="display:flex;gap:8px;align-items:center;"><input type="text" class="sinput" id="shadow-draft-path" placeholder="No draft loaded" autocomplete="off" readonly style="width:260px;"/><button class="sbtn" id="shadow-draft-pick">Choose…</button></div></div>
+          <div class="sgroup-title">Shadow run</div>
+          <div class="srow"><div class="sinfo"><div class="sname">Speculative decoding</div><div class="sdesc">A small <b>draft model</b> proposes tokens ahead and your main model verifies them — faster replies with no quality loss.</div></div><div class="tog" id="tog-shadow"></div></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Draft model</div><div class="sdesc" id="shadow-draft-desc">A small local <code>.gguf</code> — 1–3 GB is ideal.</div></div><div style="display:flex;gap:8px;align-items:center;"><input type="text" class="sinput" id="shadow-draft-path" placeholder="No draft loaded" autocomplete="off" readonly style="width:220px;"/><button class="tbtn" id="shadow-draft-pick">Choose…</button></div></div>
           <div class="srow"><div class="sinfo"><div class="sname">Status</div><div class="sdesc" id="shadow-status-line">Draft model: not loaded.</div></div></div>
         </div>
         <div class="sgroup">
-          <div class="sgroup-title">🤖 Agent</div>
-          <div class="srow"><div class="sinfo"><div class="sname">Auto Agent Mode</div><div class="sdesc">Detect action prompts in chat ("open X", "send Y", "click Z", "do it for me") and hand them off to the agent automatically. Info questions ("what is…", "explain…") still answer in chat.</div></div><div class="tog on" id="tog-auto-agent"></div></div>
-          <div class="srow"><div class="sinfo"><div class="sname">Speak agent progress aloud</div><div class="sdesc">The agent narrates each step + the final summary using the same Kokoro voice used for chat replies.</div></div><div class="tog" id="tog-agent-voice"></div></div>
-        </div>
-        <div class="sgroup">
-          <div class="sgroup-title">Manual Control</div>
-          <div class="srow"><div class="sinfo"><div class="sname">CPU Threads</div></div><div class="slider-wrap"><input type="range" id="sl-cpu" min="1" max="32" value="8"/><div class="sval" id="sv-cpu">8</div></div></div>
-          <div class="srow"><div class="sinfo"><div class="sname">RAM Limit (GB)</div></div><div class="slider-wrap"><input type="range" id="sl-ram" min="2" max="64" value="16"/><div class="sval" id="sv-ram">16</div></div></div>
-          <div class="srow"><div class="sinfo"><div class="sname">GPU Acceleration</div><div class="sdesc">CUDA / Metal</div></div><div class="tog on" id="tog-gpu"></div></div>
-          <div class="srow"><div class="sinfo"><div class="sname">Background Mode</div><div class="sdesc">Stay in tray when window is closed</div></div><div class="tog on" id="tog-bg"></div></div>
-        </div>
-        <div class="sgroup">
-          <div class="sgroup-title">🖥️ Remote Compute</div>
-          <div class="srow"><div class="sinfo"><div class="sname">Use another machine for heavy work</div><div class="sdesc">Run O-AI on a spare PC / VPS and offload chat &amp; co-work there. Falls back to this machine automatically if it's offline. Off by default.</div></div><div class="tog" id="tog-remote"></div></div>
-          <div class="srow"><div class="sinfo"><div class="sname">Worker URL</div><div class="sdesc">The O-AI bridge on your other machine, e.g. http://192.168.1.50:7421</div></div><input type="text" class="sinput" id="remote-url" placeholder="http://host:7421" autocomplete="off" style="width:230px;"/></div>
-          <div class="srow"><div class="sinfo"><div class="sname">Auth token (optional)</div><div class="sdesc">Sent as a Bearer token. Stored encrypted with your OS keystore — never in plain text.</div></div><input type="password" class="sinput" id="remote-token" placeholder="leave blank to keep current" autocomplete="off" style="width:230px;"/></div>
-          <div class="srow"><div class="sinfo"><div class="sname">Connection</div><div class="sdesc" id="remote-status">Not tested.</div></div><div style="display:flex;gap:8px;"><button class="sbtn" id="remote-test-btn">Test connection</button><button class="sbtn" id="remote-save-btn">Save</button></div></div>
+          <div class="sgroup-title">Manual</div>
+          <div class="srow"><div class="sinfo"><div class="sname">CPU threads</div></div><div class="slider-wrap"><input type="range" id="sl-cpu" min="1" max="32" value="8"/><div class="sval" id="sv-cpu">8</div></div></div>
+          <div class="srow"><div class="sinfo"><div class="sname">RAM limit (GB)</div></div><div class="slider-wrap"><input type="range" id="sl-ram" min="2" max="64" value="16"/><div class="sval" id="sv-ram">16</div></div></div>
+          <div class="srow"><div class="sinfo"><div class="sname">GPU acceleration</div><div class="sdesc">CUDA / Metal</div></div><div class="tog on" id="tog-gpu"></div></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Keep running in the tray</div><div class="sdesc">Reminders and calls keep working when the window is closed.</div></div><div class="tog on" id="tog-bg"></div></div>
         </div>
       </div>
-      <div class="spane" id="st-voice">
-        <!-- Microphone -->
-        <div class="sgroup">
-          <div class="sgroup-title">🎤 Microphone</div>
-          <div class="srow"><div class="sinfo"><div class="sname">Input device</div><div class="sdesc">Used for wake word and voice chat</div></div><select class="sselect" id="mic-sel"><option value="">System Default</option></select></div>
-          <div class="srow"><div class="sinfo"><div class="sname">Permission status</div><div class="sdesc" id="mic-status-desc">Click "Request Access" to enable microphone</div></div><button class="sbtn" id="mic-perm-btn">Request Access</button></div>
-        </div>
-        <!-- Wake Word -->
-        <div class="sgroup">
-          <div class="sgroup-title">⚡ Wake Word</div>
-          <div class="srow"><div class="sinfo"><div class="sname">Wake phrase</div><div class="sdesc">Say this to activate O-AI from anywhere. Dash is ignored — "O-AI" = "oh ay"</div></div><input type="text" class="sinput" id="wake-inp" value="O-AI" autocomplete="off"/></div>
-          <div class="srow"><div class="sinfo"><div class="sname">Wake listening</div><div class="sdesc" id="wake-status-desc">Enable to listen in background</div></div><div class="tog" id="tog-wake"></div></div>
-          <div class="srow"><div class="sinfo"><div class="sname">Test wake word</div><div class="sdesc">Say your wake word, then check the indicator</div></div><button class="sbtn" id="wake-test-btn">🎤 Test Now</button></div>
-          <div id="wake-test-result" style="display:none;margin:0 18px 12px;padding:10px 14px;border-radius:8px;font-size:12px;font-family:monospace;background:var(--bg);border:1px solid var(--border);color:var(--text2);max-height:80px;overflow-y:auto;line-height:1.8"></div>
-        </div>
-        <!-- O-AI Voice -->
-        <div class="sgroup">
-          <div class="sgroup-title">🔊 O-AI Voice</div>
-          <div class="srow"><div class="sinfo"><div class="sname">Voice</div><div class="sdesc">Choose the voice O-AI speaks with</div></div><select class="sselect" id="voice-sel"></select></div>
-          <div class="srow"><div class="sinfo"><div class="sname">Auto-speak responses</div><div class="sdesc">O-AI speaks every reply aloud</div></div><div class="tog on" id="tog-speak"></div></div>
-          <div class="srow"><div class="sinfo"><div class="sname">Neural voice (Kokoro)</div><div class="sdesc">Natural offline TTS. Loads on first use (~90 MB, one-time); uses the system voice while it loads. Needs: npm install kokoro-js</div></div><div class="tog on" id="tog-kokoro"></div></div>
-          <div class="srow"><div class="sinfo"><div class="sname">Kokoro voice</div><div class="sdesc">Which neural voice O-AI speaks with</div></div><select id="kokoro-voice-sel" style="background:var(--s2);border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:12px;padding:6px 10px;"><option value="af_heart">Heart · US female</option><option value="af_bella">Bella · US female</option><option value="am_michael">Michael · US male</option><option value="am_adam">Adam · US male</option><option value="bf_emma">Emma · UK female</option><option value="bm_george">George · UK male</option><option value="bm_lewis">Lewis · UK male</option></select></div>
-          <div id="kokoro-status-line" style="padding:2px 0 6px;font-size:11px;color:var(--text3);"></div>
-          <div class="srow"><div class="sinfo"><div class="sname">Speech rate</div></div><div class="slider-wrap"><input type="range" id="sl-spd" min="50" max="200" value="100"/><div class="sval" id="sv-spd">100</div></div></div>
-          <div class="srow"><div class="sinfo"><div class="sname">Expressiveness</div><div class="sdesc">How much O-AI's mood colors its tone &amp; voice — from neutral/professional to warm/expressive. Facts are never affected. Mild by default.</div></div><div class="slider-wrap"><input type="range" id="sl-express" min="0" max="100" value="30"/><div class="sval" id="sv-express">30</div></div></div>
-          <div class="srow"><div class="sinfo"><div class="sname">O-AI Cursor</div><div class="sdesc">A small O-AI orb that follows your mouse everywhere. Speaks up when it can help (bubble tips beside the pointer), guides you through apps, and can act on your PC when you ask. Click-through — it never blocks your clicks. On by default.</div></div><div class="tog" id="tog-cursor"></div></div>
-          <div class="srow"><div class="sinfo"><div class="sname">Language</div><div class="sdesc">O-AI will speak &amp; understand this language</div></div><select class="sselect" id="lang-sel"><option value="">Auto-detect</option><option value="english">English</option><option value="hindi">Hindi (हिंदी)</option><option value="marathi">Marathi (मराठी)</option><option value="hinglish">Hinglish (Hindi + English)</option></select></div>
-        </div>
-        <div class="sgroup">
-          <div class="sgroup-title">🤖 JARVIS Mode</div>
-          <div class="srow"><div class="sinfo"><div class="sname">Enable JARVIS mode</div><div class="sdesc">Arc-reactor HUD, British voice &amp; the JARVIS persona ("sir")</div></div><div class="tog" id="tog-jarvis"></div></div>
-          <div class="srow"><div class="sinfo"><div class="sname">Double-clap activation</div><div class="sdesc">Clap twice to wake O-AI — it greets you &amp; briefs you if you stay quiet (needs mic listening on)</div></div><div class="tog" id="tog-clap"></div></div>
-          <div class="srow"><div class="sinfo"><div class="sname">Agent cursor</div><div class="sdesc">Show a glowing cursor the Agent controls, so you can see where it's clicking and typing on screen</div></div><div class="tog" id="tog-agentcursor"></div></div>
-          <div class="srow"><button class="sbtn" id="jarvis-test-btn" style="font-size:11px;padding:4px 12px;border-radius:6px;border:1px solid var(--border2);background:var(--dim);color:var(--text2);cursor:pointer;">▶ Run boot sequence</button><button class="sbtn" id="clap-test-btn" style="font-size:11px;padding:4px 12px;border-radius:6px;border:1px solid var(--border2);background:var(--dim);color:var(--text2);cursor:pointer;margin-left:8px;">👏 Test clap response</button></div>
-        </div>
-        <div class="sgroup">
-          <div class="sgroup-title">🧠 Memory</div>
-          <div class="srow"><div class="sinfo"><div class="sname">Facts remembered</div><div class="sdesc" id="mem-count-desc">Things O-AI has learned about you</div></div><span id="mem-count-badge" style="font-size:11px;background:var(--dim);border-radius:6px;padding:3px 10px;color:var(--bright);">0</span></div>
-          <div class="srow" style="flex-direction:column;align-items:flex-start;gap:6px;">
-            <div id="mem-list-learned" style="width:100%;max-height:140px;overflow-y:auto;font-size:11px;color:var(--text2);line-height:1.8;"></div>
-          </div>
-          <div class="srow"><button class="sbtn" id="mem-clear-btn" style="font-size:11px;padding:4px 12px;border-radius:6px;border:1px solid var(--border2);background:var(--dim);color:var(--text2);cursor:pointer;">🗑 Clear Memory</button><button class="sbtn" id="mem-refresh-btn" style="font-size:11px;padding:4px 12px;border-radius:6px;border:1px solid var(--border2);background:var(--dim);color:var(--text2);cursor:pointer;margin-left:8px;">↺ Refresh</button></div>
-        </div>
-      </div>
+
+      <!-- ── PRIVACY ── -->
       <div class="spane" id="st-privacy">
         <div class="sgroup">
-          <div class="sgroup-title">Privacy Report</div>
-          <div class="srow" style="flex-direction:column;align-items:flex-start;gap:10px;">
+          <div class="sgroup-title">Network</div>
+          <div class="srow"><div class="sinfo"><div class="sname">Allow internet access</div><div class="sdesc">The master switch for everything online — web search, reading sites, cloud brains, Search Console, phone link. Off means fully offline; your local model still works.</div></div><div class="tog" id="tog-network"></div></div>
+        </div>
+        <div class="sgroup">
+          <div class="sgroup-title">Where your data lives</div>
+          <div class="srow" style="flex-direction:column;align-items:stretch;gap:10px;">
             <div class="priv-grid">
-              <div class="priv-tile"><div class="pt-lbl">Data Storage</div><div class="pt-val" id="priv-path">~/.config/O-AI/</div></div>
-              <div class="priv-tile"><div class="pt-lbl">External Calls</div><div class="pt-val" style="color:var(--green)">None — 100% local</div></div>
-              <div class="priv-tile"><div class="pt-lbl">Telemetry</div><div class="pt-val" style="color:var(--red-c)">Disabled</div></div>
-              <div class="priv-tile"><div class="pt-lbl">Model Storage</div><div class="pt-val">~/.config/O-AI/oai-models/</div></div>
+              <div class="priv-tile"><div class="pt-lbl">Data</div><div class="pt-val" id="priv-path">~/.config/O-AI/</div></div>
+              <div class="priv-tile"><div class="pt-lbl">Outside calls</div><div class="pt-val">Only when Online is on</div></div>
+              <div class="priv-tile"><div class="pt-lbl">Telemetry</div><div class="pt-val">None</div></div>
+              <div class="priv-tile"><div class="pt-lbl">Models</div><div class="pt-val">~/.config/O-AI/oai-models/</div></div>
             </div>
           </div>
         </div>
         <div class="sgroup">
-          <div class="sgroup-title">Continual Learning</div>
-          <div class="srow"><div class="sinfo"><div class="sname">Learn from my usage</div><div class="sdesc">As you chat, O-AI distills your durable preferences, facts and corrections and uses them to improve replies over time. 100% on-device — nothing leaves your PC. On by default.</div></div><div class="tog on" id="tog-learn"></div></div>
-          <div class="srow"><div class="sinfo"><div class="sname">What O-AI has learned</div><div class="sdesc" id="learn-count">—</div></div><button class="tbtn" id="learn-view-btn">View / clear</button></div>
+          <div class="sgroup-title">Learning</div>
+          <div class="srow"><div class="sinfo"><div class="sname">Learn from my usage</div><div class="sdesc">O-AI keeps your durable preferences, facts and corrections to improve replies. On this PC only.</div></div><div class="tog on" id="tog-learn"></div></div>
+          <div class="srow"><div class="sinfo"><div class="sname">What O-AI has learned</div><div class="sdesc" id="learn-count">—</div></div><button class="tbtn" id="learn-view-btn">View</button></div>
         </div>
         <div class="sgroup">
-          <div class="sgroup-title">Data Management</div>
-          <div class="srow"><div class="sinfo"><div class="sname">Clear all memories</div></div><button class="tbtn" id="clear-mem-btn">Clear</button></div>
-          <div class="srow"><div class="sinfo"><div class="sname">Encrypt local data</div><div class="sdesc">AES-256 (requires restart)</div></div><div class="tog" id="tog-enc"></div></div>
+          <div class="sgroup-title">Listening &amp; history · off by default</div>
+          <div class="srow"><div class="sinfo"><div class="sname">Transcribe my mic during voice chat</div><div class="sdesc">Remembers what you say in voice sessions, for context.</div></div><div class="tog" id="tog-consent-mic"></div></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Notice a second voice nearby</div><div class="sdesc">Best-effort, not real speaker ID. Anyone nearby should know it's on.</div></div><div class="tog" id="tog-consent-secondvoice"></div></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Read local browser history</div><div class="sdesc">This PC's Chrome/Edge history file only.</div></div><div class="tog" id="tog-consent-history"></div></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Keep listening when minimized</div><div class="sdesc">Only if the mic features above are on.</div></div><div class="tog" id="tog-consent-background"></div></div>
         </div>
         <div class="sgroup">
-          <div class="sgroup-title">Listening &amp; History (off by default)</div>
-          <div class="srow"><div class="sinfo"><div class="sname">Transcribe my mic during voice chat</div><div class="sdesc">Remembers what you say during active voice sessions for context</div></div><div class="tog" id="tog-consent-mic"></div></div>
-          <div class="srow"><div class="sinfo"><div class="sname">Notice a second voice nearby</div><div class="sdesc">Best-effort, approximate — not real speaker ID. Anyone nearby should know this is on.</div></div><div class="tog" id="tog-consent-secondvoice"></div></div>
-          <div class="srow"><div class="sinfo"><div class="sname">Read local browser history</div><div class="sdesc">This PC's Chrome/Edge history file only — not other accounts/devices</div></div><div class="tog" id="tog-consent-history"></div></div>
-          <div class="srow"><div class="sinfo"><div class="sname">Keep listening when minimized</div><div class="sdesc">Only applies if mic/wake-word features above are also on</div></div><div class="tog" id="tog-consent-background"></div></div>
+          <div class="sgroup-title">Computer control · off by default</div>
+          <div class="srow"><div class="sinfo"><div class="sname">Let O-AI use my mouse &amp; keyboard</div><div class="sdesc">O-AI can move the cursor, click and type to do tasks for you. Turn off anytime to revoke instantly.</div></div><div class="tog" id="tog-consent-pccontrol"></div></div>
         </div>
         <div class="sgroup">
-          <div class="sgroup-title">Computer Control (off by default)</div>
-          <div class="srow"><div class="sinfo"><div class="sname">Allow O-AI to control my mouse &amp; keyboard</div><div class="sdesc">Lets O-AI actually move the cursor, click, type and press keys to do tasks on your PC (not just run commands). Only works while this is on — turn it off anytime to instantly revoke.</div></div><div class="tog" id="tog-consent-pccontrol"></div></div>
-        </div>
-        <div class="sgroup">
-          <div class="sgroup-title">Network</div>
-          <div class="srow"><div class="sinfo"><div class="sname">Allow O-AI to access the internet</div><div class="sdesc">Master switch for ALL of O-AI's web access — research, reading websites, competitor analysis, Search Console, and cloud AI keys. Turn it off for a fully offline, private session (your local model still works).</div></div><div class="tog" id="tog-network"></div></div>
-        </div>
-        <div class="sgroup">
-          <div class="sgroup-title">Google Search Console (optional)</div>
-          <div class="sdesc" style="margin-bottom:8px">Connect your Search Console so O-AI can report your site's real clicks, impressions and top queries. Read-only — O-AI can never change your account.
-            <a href="#" id="gsc-help-toggle" style="color:var(--accent)">Setup steps ▾</a></div>
-          <div id="gsc-help" style="display:none;font-size:12px;color:var(--muted);background:var(--s2);border:1px solid var(--border);border-radius:6px;padding:10px;margin-bottom:8px;line-height:1.5">
-            1. <b>console.cloud.google.com</b> → create/select a project.<br>
-            2. APIs &amp; Services → Library → enable <b>Google Search Console API</b>.<br>
-            3. OAuth consent screen → External → add your own Google email as a <b>Test user</b>.<br>
-            4. Credentials → Create credentials → <b>OAuth client ID</b> → type <b>Desktop app</b>.<br>
-            5. Copy the <b>Client ID</b> and <b>Client secret</b> below, Save, then Connect.
-          </div>
-          <div class="srow"><div class="sinfo"><div class="sname">Client ID</div></div><input type="text" id="gsc-client-id" placeholder="xxxxx.apps.googleusercontent.com" style="flex:1;min-width:0;background:var(--s2);border:1px solid var(--border);border-radius:5px;color:var(--fg);padding:6px 8px;font-size:12px"/></div>
-          <div class="srow"><div class="sinfo"><div class="sname">Client secret</div></div><input type="password" id="gsc-client-secret" placeholder="paste secret (stored encrypted)" style="flex:1;min-width:0;background:var(--s2);border:1px solid var(--border);border-radius:5px;color:var(--fg);padding:6px 8px;font-size:12px"/></div>
-          <div class="srow" style="gap:8px">
-            <button class="btn" id="gsc-save">Save credentials</button>
-            <button class="btn" id="gsc-connect">Connect Google account</button>
-            <span id="gsc-status" style="font-size:12px;color:var(--muted);align-self:center"></span>
-          </div>
-          <div class="srow" id="gsc-site-row" style="display:none"><div class="sinfo"><div class="sname">Your property</div></div><select class="sselect" id="gsc-site"></select></div>
-          <div id="gsc-report" style="display:none;font-size:12px;background:var(--s2);border:1px solid var(--border);border-radius:6px;padding:10px;margin-top:6px;white-space:pre-wrap;line-height:1.5"></div>
-        </div>
-        <div class="sgroup">
-          <div class="sgroup-title">O-AI Phone (connect your iPhone)</div>
-          <div class="sdesc" style="margin-bottom:8px">Sign in with one O-AI account on this PC and on the O-AI mobile app, and your phone can chat with this PC's O-AI from anywhere. Requires <b>internet access</b> (above) to be ON. Your password is never stored — only a refresh token, encrypted on this machine.
-            <a href="#" id="fb-help-toggle" style="color:var(--accent)">Setup steps ▾</a></div>
-          <div id="fb-help" style="display:none;font-size:12px;color:var(--muted);background:var(--s2);border:1px solid var(--border);border-radius:6px;padding:10px;margin-bottom:8px;line-height:1.5">
-            1. <b>console.firebase.google.com</b> → Add project.<br>
-            2. Build → <b>Authentication</b> → Get started → enable <b>Email/Password</b>.<br>
-            3. Build → <b>Firestore Database</b> → Create database (production mode).<br>
-            4. Firestore → <b>Rules</b> tab → paste the rules below → Publish.<br>
-            5. Project settings (gear) → <b>Your apps</b> → add a Web app → copy the <b>apiKey</b> and <b>projectId</b> into the fields below → Save.<br>
-            6. Sign in below with an email + password (use "Create account" the first time) — use the SAME account on the phone app.
-            <div style="margin-top:6px"><button class="btn" id="fb-copy-rules" style="font-size:11px">Copy security rules</button></div>
-          </div>
-          <div class="srow"><div class="sinfo"><div class="sname">Web API Key</div></div><input type="text" id="fb-api-key" placeholder="AIza..." style="flex:1;min-width:0;background:var(--s2);border:1px solid var(--border);border-radius:5px;color:var(--fg);padding:6px 8px;font-size:12px"/></div>
-          <div class="srow"><div class="sinfo"><div class="sname">Project ID</div></div><input type="text" id="fb-project-id" placeholder="my-oai-project" style="flex:1;min-width:0;background:var(--s2);border:1px solid var(--border);border-radius:5px;color:var(--fg);padding:6px 8px;font-size:12px"/></div>
-          <div class="srow"><button class="btn" id="fb-config-save">Save project config</button></div>
-          <div class="srow"><div class="sinfo"><div class="sname">Account email</div></div><input type="email" id="fb-email" placeholder="you@email.com" style="flex:1;min-width:0;background:var(--s2);border:1px solid var(--border);border-radius:5px;color:var(--fg);padding:6px 8px;font-size:12px"/></div>
-          <div class="srow"><div class="sinfo"><div class="sname">Password</div></div><input type="password" id="fb-password" placeholder="your password" style="flex:1;min-width:0;background:var(--s2);border:1px solid var(--border);border-radius:5px;color:var(--fg);padding:6px 8px;font-size:12px"/></div>
-          <div class="srow" style="gap:8px">
-            <button class="btn" id="fb-signin">Sign in</button>
-            <button class="btn" id="fb-signup">Create account</button>
-            <button class="btn" id="fb-signout" style="display:none">Sign out</button>
-            <span id="fb-status" style="font-size:12px;color:var(--muted);align-self:center"></span>
-          </div>
-          <div class="srow" id="fb-link-row" style="display:none"><div class="sinfo"><div class="sname">Allow my phone to reach this PC's O-AI</div><div class="sdesc">When on, the O-AI app on your phone can send messages that this PC answers with its loaded model.</div></div><div class="tog" id="tog-fb-link"></div></div>
-          <div id="fb-devices" style="display:none;font-size:12px;background:var(--s2);border:1px solid var(--border);border-radius:6px;padding:8px 10px;margin-top:6px;line-height:1.6"></div>
+          <div class="sgroup-title">Data</div>
+          <div class="srow"><div class="sinfo"><div class="sname">Encrypt local data</div><div class="sdesc">AES-256. Takes effect after a restart.</div></div><div class="tog" id="tog-enc"></div></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Clear all memories</div><div class="sdesc">Removes every fact O-AI has saved about you.</div></div><button class="tbtn" id="clear-mem-btn">Clear</button></div>
         </div>
       </div>
-      <div class="spane" id="st-appear">
+
+      <!-- ── CONNECTIONS ── -->
+      <div class="spane" id="st-connect">
         <div class="sgroup">
-          <div class="sgroup-title">Appearance</div>
-          <div class="srow"><div class="sinfo"><div class="sname">Accent colour</div></div><input type="color" id="accent-col" value="#A8A8A8" style="width:34px;height:26px;border:1px solid var(--border);border-radius:5px;background:var(--s2);cursor:pointer;padding:2px;"/></div>
-          <div class="srow"><div class="sinfo"><div class="sname">Font size</div></div><div class="slider-wrap"><input type="range" id="sl-fs" min="11" max="16" value="13"/><div class="sval" id="sv-fs">13</div></div></div>
-          <div class="srow"><div class="sinfo"><div class="sname">UI density &amp; zoom</div><div class="sdesc">Compact fits more on screen; comfortable is roomier and larger</div></div><select class="sselect" id="ui-density"><option value="compact">Compact</option><option value="normal" selected>Normal</option><option value="comfortable">Comfortable</option></select></div>
-        </div>
-        <div class="sgroup">
-          <div class="sgroup-title">Performance</div>
-          <div class="srow"><div class="sinfo"><div class="sname">Reduce animations (low-spec mode)</div><div class="sdesc">Turns off the spinning JARVIS rings and other continuous animations so the app stays smooth on weaker machines. Also auto-on if your system requests reduced motion.</div></div><div class="tog" id="tog-reduce-motion"></div></div>
-        </div>
-      </div>
-      <div class="spane" id="st-backup">
-        <div class="sgroup">
-          <div class="sgroup-title">Storage Location</div>
-          <div class="srow"><div class="sinfo"><div class="sname">Data directory</div><div class="sdesc" id="data-dir-label">Loading...</div></div><button class="sbtn" id="open-data-dir-btn">Open Folder</button></div>
-          <div class="srow"><div class="sinfo"><div class="sname">Models directory</div><div class="sdesc" id="models-dir-label">Same as data dir</div></div><button class="sbtn" id="open-models-dir-btn">Open Folder</button></div>
-        </div>
-        <div class="sgroup">
-          <div class="sgroup-title">Backup &amp; Restore</div>
-          <div class="srow"><div class="sinfo"><div class="sname">Export full backup</div><div class="sdesc">All projects, memories, modules as .oai file</div></div><button class="tbtn pri" id="do-backup">Export</button></div>
-          <div class="srow"><div class="sinfo"><div class="sname">Restore from backup</div></div><button class="tbtn" id="do-restore">Import</button></div>
-        </div>
-        <div class="sgroup">
-          <div class="sgroup-title">Export Chat</div>
-          <div class="srow"><div class="sinfo"><div class="sname">Format</div></div><select class="sselect" id="export-fmt"><option value="txt">Plain text</option><option value="md">Markdown</option></select></div>
-          <div class="srow"><div class="sinfo"><div class="sname">Export current project chat</div></div><button class="tbtn" id="do-export-chat">Export</button></div>
-        </div>
-        <div class="sgroup">
-          <div class="sgroup-title">Modules</div>
-          <div class="srow"><div class="sinfo"><div class="sname">Import module</div></div><button class="tbtn" id="do-import-mod">Import</button></div>
-        </div>
-      </div>
-      <div class="spane" id="st-email">
-        <div class="sgroup">
-          <div class="sgroup-title">📧 Outgoing Email (SMTP)</div>
-          <div style="font-size:11px;color:var(--text3);padding:0 18px 8px;line-height:1.6;">Lets the Agent send emails for you (e.g. "email mom and tell her I'll be late"). For Gmail, use an <strong>App Password</strong>, not your normal password — smtp.gmail.com, port 587.</div>
-          <div class="srow"><div class="sinfo"><div class="sname">SMTP Host</div></div><input type="text" class="sinput" id="smtp-host" placeholder="smtp.gmail.com" autocomplete="off"/></div>
+          <div class="sgroup-title">Email (SMTP)</div>
+          <div class="srow"><div class="sinfo"><div class="sdesc">Lets the agent send email for you. For Gmail use an <b>App Password</b> — smtp.gmail.com, port 587.</div></div></div>
+          <div class="srow"><div class="sinfo"><div class="sname">SMTP host</div></div><input type="text" class="sinput" id="smtp-host" placeholder="smtp.gmail.com" autocomplete="off"/></div>
           <div class="srow"><div class="sinfo"><div class="sname">Port</div></div><input type="number" class="sinput" id="smtp-port" placeholder="587" style="max-width:100px;"/></div>
           <div class="srow"><div class="sinfo"><div class="sname">Use SSL (port 465)</div></div><div class="tog" id="tog-smtp-secure"></div></div>
           <div class="srow"><div class="sinfo"><div class="sname">Email address</div></div><input type="text" class="sinput" id="smtp-user" placeholder="you@example.com" autocomplete="off"/></div>
-          <div class="srow"><div class="sinfo"><div class="sname">Password / App Password</div></div><input type="password" class="sinput" id="smtp-pass" placeholder="••••••••" autocomplete="off"/></div>
+          <div class="srow"><div class="sinfo"><div class="sname">App password</div></div><input type="password" class="sinput" id="smtp-pass" placeholder="••••••••" autocomplete="off"/></div>
           <div class="srow"><div class="sinfo"><div class="sname">Display name</div></div><input type="text" class="sinput" id="smtp-fromname" placeholder="O-AI" autocomplete="off"/></div>
-          <div class="srow"><div class="sinfo"><div class="sname">Save &amp; Test</div><div class="sdesc" id="smtp-status-desc">Not configured</div></div><button class="sbtn" id="smtp-save-btn">Save &amp; Test</button></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Save &amp; test</div><div class="sdesc" id="smtp-status-desc">Not configured</div></div><button class="tbtn" id="smtp-save-btn">Save &amp; test</button></div>
+        </div>
+        <div class="sgroup">
+          <div class="sgroup-title">Google Search Console</div>
+          <div class="srow"><div class="sinfo"><div class="sdesc">Connect so O-AI can report your site's real clicks, impressions and top queries. Read-only. <a href="#" id="gsc-help-toggle">Setup steps</a></div>
+            <div id="gsc-help" style="display:none;font-size:12px;color:var(--paper-2);background:var(--ink-0);border:1px solid var(--hair);border-radius:8px;padding:10px 12px;margin-top:8px;line-height:1.6">
+              1. <b>console.cloud.google.com</b> → create or select a project.<br>
+              2. APIs &amp; Services → Library → enable <b>Google Search Console API</b>.<br>
+              3. OAuth consent screen → External → add your Google email as a <b>Test user</b>.<br>
+              4. Credentials → Create credentials → <b>OAuth client ID</b> → <b>Desktop app</b>.<br>
+              5. Paste the Client ID and secret below, Save, then Connect.
+            </div></div></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Client ID</div></div><input type="text" class="sinput" id="gsc-client-id" placeholder="xxxxx.apps.googleusercontent.com" style="width:280px;"/></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Client secret</div></div><input type="password" class="sinput" id="gsc-client-secret" placeholder="stored encrypted" style="width:280px;"/></div>
+          <div class="srow"><div class="sinfo"><div class="sdesc" id="gsc-status"></div></div><div style="display:flex;gap:8px;"><button class="tbtn" id="gsc-save">Save</button><button class="tbtn pri" id="gsc-connect">Connect</button></div></div>
+          <div class="srow" id="gsc-site-row" style="display:none"><div class="sinfo"><div class="sname">Your property</div></div><select class="sselect" id="gsc-site"></select></div>
+          <div id="gsc-report" style="display:none;font-size:12px;background:var(--ink-0);border-top:1px solid var(--hair);padding:12px 16px;white-space:pre-wrap;line-height:1.6;color:var(--paper-2)"></div>
+        </div>
+        <div class="sgroup">
+          <div class="sgroup-title">O-AI Phone</div>
+          <div class="srow"><div class="sinfo"><div class="sdesc">Use one O-AI account here and in the mobile app, and your phone can chat with this PC's O-AI from anywhere. Needs Online. Only a refresh token is kept, encrypted. <a href="#" id="fb-help-toggle">Setup steps</a></div>
+            <div id="fb-help" style="display:none;font-size:12px;color:var(--paper-2);background:var(--ink-0);border:1px solid var(--hair);border-radius:8px;padding:10px 12px;margin-top:8px;line-height:1.6">
+              1. <b>console.firebase.google.com</b> → Add project.<br>
+              2. Build → <b>Authentication</b> → enable <b>Email/Password</b>.<br>
+              3. Build → <b>Firestore Database</b> → Create database (production mode).<br>
+              4. Firestore → <b>Rules</b> → paste the rules below → Publish.<br>
+              5. Project settings → <b>Your apps</b> → add a Web app → copy <b>apiKey</b> and <b>projectId</b> here → Save.<br>
+              6. Sign in below (Create account the first time) — use the same account on the phone.
+              <div style="margin-top:8px"><button class="tbtn" id="fb-copy-rules">Copy security rules</button></div>
+            </div></div></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Web API key</div></div><input type="text" class="sinput" id="fb-api-key" placeholder="AIza..." style="width:280px;"/></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Project ID</div></div><div style="display:flex;gap:8px;"><input type="text" class="sinput" id="fb-project-id" placeholder="my-oai-project" style="width:190px;"/><button class="tbtn" id="fb-config-save">Save</button></div></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Account email</div></div><input type="email" class="sinput" id="fb-email" placeholder="you@email.com" style="width:280px;"/></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Password</div></div><input type="password" class="sinput" id="fb-password" placeholder="your password" style="width:280px;"/></div>
+          <div class="srow"><div class="sinfo"><div class="sdesc" id="fb-status"></div></div><div style="display:flex;gap:8px;"><button class="tbtn pri" id="fb-signin">Sign in</button><button class="tbtn" id="fb-signup">Create account</button><button class="tbtn" id="fb-signout" style="display:none">Sign out</button></div></div>
+          <div class="srow" id="fb-link-row" style="display:none"><div class="sinfo"><div class="sname">Let my phone reach this PC</div><div class="sdesc">Messages from the O-AI app are answered here with this PC's brain.</div></div><div class="tog" id="tog-fb-link"></div></div>
+          <div id="fb-devices" style="display:none;font-size:12px;border-top:1px solid var(--hair);padding:10px 16px;line-height:1.6;color:var(--paper-2)"></div>
         </div>
       </div>
-      <div class="spane" id="st-account">
+
+      <!-- ── APPEARANCE ── -->
+      <div class="spane" id="st-appear">
         <div class="sgroup">
-          <div class="sgroup-title">🔌 AI Model &amp; API Keys</div>
-          <div class="srow"><div class="sinfo"><div class="sname">Active brain</div><div class="sdesc">Which model answers your chats. "Local model" uses the GGUF you loaded; the others run on your own API key. Falls back to local if a cloud call fails.</div></div><select class="sselect" id="prov-active"><option value="local">Local model (offline)</option></select></div>
-          <div class="srow"><div class="sinfo"><div class="sname">Add / update a provider key</div><div class="sdesc">Choose a provider, paste its key, pick a model.</div></div><select class="sselect" id="prov-sel"></select></div>
-          <div class="srow"><div class="sinfo"><div class="sname">API key</div><div class="sdesc" id="prov-keyhint">Stored encrypted with your OS keystore — never in plain text. <a id="prov-keylink" href="#" style="color:var(--bright);">get a key</a></div></div><input type="password" class="sinput" id="prov-key" placeholder="paste key (blank keeps current)" autocomplete="off" style="width:230px;"></div>
-          <div class="srow"><div class="sinfo"><div class="sname">Model</div><div class="sdesc" id="prov-modelhint">Use the API model <b>id</b>, not its marketing name — e.g. <code>gemini-2.0-flash</code>, not "Gemini 3.6 Flash". Leave blank for the default.</div></div><div style="display:flex;gap:6px;align-items:center;"><input type="text" class="sinput" id="prov-model" placeholder="default model" autocomplete="off" list="prov-model-list" style="width:230px;"><datalist id="prov-model-list"></datalist><button class="sbtn" id="prov-fetch-models" title="Load the models your key can actually use">↻</button></div></div>
-          <div class="srow"><div class="sinfo"><div class="sname">Status</div><div class="sdesc" id="prov-status">Using the local model.</div></div><div style="display:flex;gap:8px;"><button class="sbtn" id="prov-test">Test</button><button class="sbtn" id="prov-save">Save</button></div></div>
+          <div class="sgroup-title">Display</div>
+          <div class="srow"><div class="sinfo"><div class="sname">Text size</div></div><div class="slider-wrap"><input type="range" id="sl-fs" min="12" max="16" value="14"/><div class="sval" id="sv-fs">14</div></div></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Density</div><div class="sdesc">Compact fits more; comfortable is roomier.</div></div><select class="sselect" id="ui-density"><option value="compact">Compact</option><option value="normal" selected>Normal</option><option value="comfortable">Comfortable</option></select></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Reduce motion</div><div class="sdesc">Turns off animation for weaker machines. Also follows your system setting.</div></div><div class="tog" id="tog-reduce-motion"></div></div>
+        </div>
+      </div>
+
+      <!-- ── DATA ── -->
+      <div class="spane" id="st-backup">
+        <div class="sgroup">
+          <div class="sgroup-title">Memory</div>
+          <div class="srow"><div class="sinfo"><div class="sname">Facts remembered</div><div class="sdesc" id="mem-count-desc">Things O-AI has learned about you</div></div><span id="mem-count-badge" class="tag">0</span></div>
+          <div class="srow" style="flex-direction:column;align-items:stretch;gap:6px;">
+            <div id="mem-list-learned" style="width:100%;max-height:160px;overflow-y:auto;font-size:12px;color:var(--paper-2);line-height:1.8;"></div>
+          </div>
+          <div class="srow" style="gap:8px;justify-content:flex-end;"><button class="tbtn" id="mem-refresh-btn">Refresh</button><button class="tbtn" id="mem-clear-btn">Clear memory</button></div>
         </div>
         <div class="sgroup">
-          <div class="sgroup-title">Account</div>
-          <div class="srow"><div class="sinfo"><div class="sname">Logged in as</div><div class="sdesc" id="acct-email">—</div></div></div>
-          <div class="srow"><div class="sinfo"><div class="sname">Token Balance</div><div class="sdesc" id="acct-tokens">—</div></div></div>
-          <div class="srow"><div class="sinfo"><div class="sname">Sign Out</div></div><button class="tbtn" id="signout-btn">Sign Out</button></div>
+          <div class="sgroup-title">Storage</div>
+          <div class="srow"><div class="sinfo"><div class="sname">Data folder</div><div class="sdesc" id="data-dir-label">Loading…</div></div><button class="tbtn" id="open-data-dir-btn">Open</button></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Models folder</div><div class="sdesc" id="models-dir-label">Same as data folder</div></div><button class="tbtn" id="open-models-dir-btn">Open</button></div>
         </div>
         <div class="sgroup">
-          <div class="sgroup-title">Software</div>
-          <div class="srow"><div class="sinfo"><div class="sname">Version</div><div class="sdesc">O&#8209;AI v2.0.0</div></div><button class="tbtn" id="check-upd">Check Updates</button></div>
-          <div class="srow"><div class="sinfo"><div class="sname">Auto-update</div></div><div class="tog on" id="tog-upd"></div></div>
+          <div class="sgroup-title">Backup</div>
+          <div class="srow"><div class="sinfo"><div class="sname">Export a full backup</div><div class="sdesc">Chats, memories and modules in one .oai file.</div></div><button class="tbtn pri" id="do-backup">Export</button></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Restore from a backup</div></div><button class="tbtn" id="do-restore">Import</button></div>
+        </div>
+        <div class="sgroup">
+          <div class="sgroup-title">Export chat</div>
+          <div class="srow"><div class="sinfo"><div class="sname">Format</div></div><select class="sselect" id="export-fmt"><option value="txt">Plain text</option><option value="md">Markdown</option></select></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Export the open chat</div></div><button class="tbtn" id="do-export-chat">Export</button></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Import a module</div></div><button class="tbtn" id="do-import-mod">Import</button></div>
         </div>
       </div>
     </div>
@@ -1728,12 +1724,14 @@ function notify(msg,color){
   clearTimeout(nTimer);
   const el=$('notif'),tx=$('notif-txt');if(!el||!tx)return;
   tx.textContent=msg;el.classList.add('show');
-  el.querySelector('.notif-dot').style.background=color||'var(--accent)';
+  el.querySelector('.notif-dot').style.background=color||'var(--paper-3)';
+  // A red toast is a failure — the companion winces with you.
+  if(color&&/red|danger/i.test(String(color))&&window.setPetMood){ try{ setPetMood('error',2200); }catch(_){} }
   nTimer=setTimeout(()=>el.classList.remove('show'),4500);
 }
 
 // ── Nav ────────────────────────────────────────────────────────────
-const VT={'v-dash':'Dashboard','v-chat':'Chat','v-memory':'Memory','v-modules':'Modules','v-models':'Model Manager','v-tools':'Tools','v-cowork':'Co-Work','v-vm':'Virtual Machines','v-studio':'O-AI Studio','v-train':'Train LLM','v-settings':'Settings','v-scan':'PC Scanner','v-ocode':'O-Code','v-selftest':'Test All'};
+const VT={'v-dash':'Home','v-chat':'Chat','v-agent':'Agent','v-memory':'Memory','v-modules':'Modules','v-models':'Models','v-tools':'Tools','v-cowork':'Co-Work','v-vm':'Virtual Machines','v-studio':'O-AI Studio','v-train':'Train LLM','v-settings':'Settings','v-scan':'PC Scanner','v-ocode':'O-Code','v-selftest':'Test All'};
 function navTo(id){
   if(typeof _activity!=='undefined')_activity.activeView=id;
   document.querySelectorAll('.view').forEach(v=>v.classList.remove('act'));
@@ -1745,6 +1743,7 @@ function navTo(id){
   if(id==='v-vm')vmInit();
   if(id==='v-studio')studioInit();
   if(id==='v-agent')renderAgentSelectors();
+  if(id==='v-chat'&&!curProjId&&DATA&&DATA.projects!==undefined){ if((DATA.projects||[]).length){ openProj(DATA.projects[0].id); return; } quickNewChat(); return; }
   if(id==='v-chat'&&typeof updateActiveAiHeader==='function')updateActiveAiHeader();
   if(id==='v-memory'){try{renderMem();}catch(_){}try{renderLearned();}catch(_){}}
   if(id==='v-selftest'&&typeof selfTestInit==='function')selfTestInit();
@@ -2249,11 +2248,12 @@ function updateModelStat(){
   const cat=MODELS.find(m=>m.fn===fn);
   if(modelLoaded&&fn){
     if(sv){sv.textContent=(cat?cat.brand:fn.substring(0,12));sv.style.fontSize='13px';sv.style.marginTop='10px';}
-    if(ss)ss.textContent='Running locally';if(mh)mh.textContent='Model: '+(cat?cat.brand:'loaded')+' (local)';
+    if(ss)ss.textContent='Running locally';if(mh)mh.textContent=(cat?cat.brand:'Local model')+' \u00b7 on this PC';
   } else {
     if(sv){sv.textContent='None';sv.style.fontSize='17px';sv.style.marginTop='8px';}
-    if(ss)ss.textContent='Load a model';if(mh)mh.textContent='No model \u2014 go to Model Manager';
+    if(ss)ss.textContent='Load a model';if(mh)mh.textContent='No model \u2014 go to Models';
   }
+  try{ if(window.OAIUI&&OAIUI.paintBrainHint) OAIUI.paintBrainHint(); }catch(_){}
 }
 
 // ── Auto-learn from chats ──────────────────────────────────────────
@@ -2309,6 +2309,8 @@ async function loadApp(){
   else launchUI();
 }
 function launchUI(){
+  if(!window.__oaiSettingsInit){ window.__oaiSettingsInit=true; try{ initSettings(); }catch(_e){ console.warn('[O-AI] initSettings error:', _e.message||_e); } }
+  setTimeout(function(){ try{ window.dispatchEvent(new CustomEvent('oai:ready')); }catch(_){} },0);
   // Will init scanner and imggen after DOM render
   setTimeout(()=>{ initScanner(); initImgGen(); },100);
   const ob=$('ob-screen');if(ob)ob.style.display='none';
@@ -2403,7 +2405,7 @@ function launchUI(){
         if(!goal){agentLog('Enter a goal for Take Over mode first.','warn');return;}
         startTakeover(goal);
       });
-      if(_toStop)_toStop.addEventListener('click',function(){ window._takeoverActive=false; agentLog('Take Over stopped.','warn'); document.getElementById('takeover-status-dot').style.background='#555'; });
+      if(_toStop)_toStop.addEventListener('click',function(){ window._takeoverActive=false; agentLog('Take Over stopped.','warn'); document.getElementById('takeover-status-dot').style.background=''; });
     })();
     // ── Silent Learn Mode toggle ─────────────────────────────────────
     (function(){
@@ -2482,7 +2484,10 @@ function launchUI(){
     // Check if mic already permitted
     navigator.mediaDevices.enumerateDevices().then(function(d){ if(d.some(function(x){return x.kind==='audioinput'&&x.label;})){populateMicList();var ds=document.getElementById('mic-status-desc');if(ds)ds.textContent='Microphone access already granted';} }).catch(function(){});
   updateStats();updateModelStat();refreshWakeLabel();
-  if(DATA.accentColor)document.documentElement.style.setProperty('--accent',DATA.accentColor);
+  if(DATA.accentColor){ delete DATA.accentColor; } // retired: the accent is the brand signal, not a user colour
+  // An old "AI teaching" panel saved its API key here in PLAIN TEXT. The panel is gone and keys now
+  // live encrypted in Settings → Brain, so scrub any leftover copy from the store.
+  if(DATA.aitKey){ delete DATA.aitKey; if(OAI)try{OAI.writeStore(DATA);}catch(_){} }
   if(DATA.wakeActive){setWakeUI(true);startWakeListen();}
   // Proactive STT warm-up (Hazel §2: "warm-up must happen in the background before the user's
   // first utterance — a lazy load turns the first sentence into a multi-second stall that reads
@@ -2536,7 +2541,7 @@ function launchUI(){
     // Cloud brain failed and we silently answered with a weaker fallback. The user MUST see this,
     // otherwise "my API key is set" + "the agent is dumb" look unrelated when they're the same bug.
     try{OAI.onBrainDegraded&&OAI.onBrainDegraded(function(d){
-      var msg='Your cloud brain didn\'t answer — '+((d&&d.reason)||'unknown error')+'. I used the local model instead, so answers will be weaker until it\'s fixed. Check Settings → Providers → Test.';
+      var msg='Your cloud brain didn\'t answer — '+((d&&d.reason)||'unknown error')+'. I used the local model instead, so answers will be weaker until it\'s fixed. Check Settings → Brain → Test.';
       try{ notify(msg,'var(--gold)'); }catch(_){}
       try{ agentLog(msg,'warn'); }catch(_){}
     });}catch{}
@@ -2740,35 +2745,48 @@ function setGreeting(){
 function updateStats(){
   const sp=$('stat-projects');if(sp)sp.textContent=(DATA.projects||[]).length;
   const sm=$('stat-modules');if(sm)sm.textContent=(DATA.modules||[]).length;
-  const pc=$('proj-count');if(pc)pc.textContent=(DATA.projects||[]).length+' projects';
+  const pc=$('proj-count');if(pc){const n=(DATA.projects||[]).length;pc.textContent=n+(n===1?' chat':' chats');}
 }
 
 // ── Projects ───────────────────────────────────────────────────────
 function renderDashProjs(){
   const grid=$('dash-projs');if(!grid)return;
   const ps=DATA.projects||[];
-  let h=ps.slice(0,5).map(p=>`<div class="proj-card" data-pid="${esc(p.id)}"><div class="pc-name">${esc(p.name)}</div><div class="pc-mod">${esc(p.module)} Module</div><div class="pc-meta">${p.internet?`<div class="tag net">🌐 ${esc(p.whitelist||'Internet')}</div>`:'<div class="tag">Offline</div>'}<div class="tag">${(p.messages||[]).length} msgs</div></div></div>`).join('');
-  if(ps.length<3)h+='<div class="proj-card proj-card-add" id="dash-add"><svg width="14" height="14" viewBox="0 0 14 14" fill="none"><line x1="7" y1="2" x2="7" y2="12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><line x1="2" y1="7" x2="12" y2="7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>New project</div>';
+  // Card = name + the last thing said (what you actually remember a chat by) + a quiet count.
+  const _last=p=>{const m=(p.messages||[]).slice(-1)[0];return m?String(m.content||'').replace(/\s+/g,' ').trim().slice(0,90):'No messages yet';};
+  let h=ps.slice(0,5).map(p=>`<div class="proj-card" data-pid="${esc(p.id)}"><div class="pc-name">${esc(p.name)}</div><div class="pc-mod">${esc(_last(p))}</div><div class="pc-meta">${p.module?`<div class="tag">${esc(p.module)}</div>`:''}${p.internet?`<div class="tag net">${esc(p.whitelist||'Web')}</div>`:''}<div class="tag">${(p.messages||[]).length} msgs</div></div></div>`).join('');
+  if(ps.length<3)h+='<div class="proj-card proj-card-add" id="dash-add"><svg width="14" height="14" viewBox="0 0 14 14" fill="none"><line x1="7" y1="2" x2="7" y2="12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><line x1="2" y1="7" x2="12" y2="7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>New chat</div>';
   grid.innerHTML=h;
   grid.querySelectorAll('.proj-card[data-pid]').forEach(c=>c.addEventListener('click',()=>openProj(c.dataset.pid)));
-  $('dash-add')?.addEventListener('click',openProjModal);
+  $('dash-add')?.addEventListener('click',quickNewChat);
 }
 function renderSidebarProjs(){
   const el=$('proj-list');if(!el)return;
-  el.innerHTML=(DATA.projects||[]).map(p=>`<div class="pi-wrap" style="display:flex;align-items:center;gap:2px;"><button class="pi" data-pid="${esc(p.id)}" style="flex:1;min-width:0"><div class="pi-dot"${p.internet?' style="background:var(--green)"':''}></div><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(p.name)}</span></button><button class="pi-del" data-pid="${esc(p.id)}" title="Delete project" style="flex-shrink:0;background:none;border:none;color:var(--text3);cursor:pointer;padding:4px 5px;border-radius:4px;font-size:11px;line-height:1;opacity:0;transition:opacity .15s">&times;</button></div>`).join('');
+  el.innerHTML=(DATA.projects||[]).map(p=>`<div class="pi-wrap" style="display:flex;align-items:center;gap:2px;"><button class="pi${p.id===curProjId?' cur':''}" data-pid="${esc(p.id)}" style="flex:1;min-width:0"><div class="pi-dot"${p.internet?' style="background:var(--green)"':''}></div><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(p.name)}</span></button><button class="pi-del" data-pid="${esc(p.id)}" title="Delete chat" style="flex-shrink:0;background:none;border:none;color:var(--text3);cursor:pointer;padding:4px 5px;border-radius:4px;font-size:11px;line-height:1;opacity:0;transition:opacity .15s">&times;</button></div>`).join('');
   el.querySelectorAll('.pi-wrap').forEach(w=>{w.addEventListener('mouseenter',()=>{const d=w.querySelector('.pi-del');if(d)d.style.opacity='1';});w.addEventListener('mouseleave',()=>{const d=w.querySelector('.pi-del');if(d)d.style.opacity='0';});});
-  el.querySelectorAll('.pi-del[data-pid]').forEach(b=>b.addEventListener('click',e=>{e.stopPropagation();if(!confirm('Delete project "'+((DATA.projects||[]).find(p=>p.id===b.dataset.pid)||{}).name+'"?'))return;DATA.projects=(DATA.projects||[]).filter(p=>p.id!==b.dataset.pid);if(OAI)OAI.writeStore(DATA).catch(()=>{});renderSidebarProjs();renderDashProjs();notify('Project deleted');}));
+  el.querySelectorAll('.pi-del[data-pid]').forEach(b=>b.addEventListener('click',e=>{e.stopPropagation();if(!confirm('Delete project "'+((DATA.projects||[]).find(p=>p.id===b.dataset.pid)||{}).name+'"?'))return;DATA.projects=(DATA.projects||[]).filter(p=>p.id!==b.dataset.pid);if(OAI)OAI.writeStore(DATA).catch(()=>{});if(b.dataset.pid===curProjId){curProjId=null;if($('v-chat')?.classList.contains('act'))navTo('v-chat');}renderSidebarProjs();renderDashProjs();notify('Chat deleted');}));
   el.querySelectorAll('.pi[data-pid]').forEach(b=>b.addEventListener('click',()=>openProj(b.dataset.pid)));
 }
 function openProj(id){
   const p=(DATA.projects||[]).find(p=>p.id===id);if(!p)return;
-  curProjId=id;updateChatHdr(p);renderMsgs(p);navTo('v-chat');
+  curProjId=id;updateChatHdr(p);renderMsgs(p);renderSidebarProjs();navTo('v-chat');
+  setTimeout(function(){ const i=$('msg-inp'); if(i) try{ i.focus(); }catch(_){} },80);
+}
+// One click, no dialog: a fresh chat that names itself after the first message.
+// (Projects with a module / allowed sites still come from the full dialog — palette → New project.)
+function quickNewChat(){
+  const cur=(DATA.projects||[]).find(p=>p.id===curProjId);
+  if(cur&&cur.autoName&&!(cur.messages||[]).length){ openProj(cur.id); return; } // already on an empty one
+  const p={id:uid(),name:'New chat',module:'',internet:false,whitelist:'',notes:'',messages:[],createdAt:Date.now(),autoName:true};
+  DATA.projects=DATA.projects||[];DATA.projects.unshift(p);
+  if(OAI)try{OAI.writeStore(DATA);}catch{}
+  renderDashProjs();updateStats();openProj(p.id);
 }
 function updateChatHdr(p){
   if(!p)p=(DATA.projects||[]).find(p=>p.id===curProjId);if(!p)return;
   const cat=MODELS.find(m=>m.fn===(DATA.loadedModelPath||'').split(/[/\\]/).pop());
   const cn=$('chat-proj-name');if(cn)cn.textContent=p.name;
-  const cm=$('chat-proj-mod');if(cm)cm.textContent=(p.module||'\u2014')+' Module \u00b7 '+(cat?cat.brand:modelLoaded?'Model':'No model');
+  const cm=$('chat-proj-mod');if(cm)cm.textContent=(p.module?p.module+' \u00b7 ':'')+(window.__oaiBrainLabel||(cat?cat.brand:modelLoaded?'Local model':'No model'));
   const nb=$('chat-net'),nt=$('chat-net-txt');
   if(nb){if(p.internet&&p.whitelist){nb.style.display='flex';if(nt)nt.textContent=p.whitelist;}else nb.style.display='none';}
 }
@@ -2776,13 +2794,33 @@ function updateChatHdr(p){
 // ── Messages ───────────────────────────────────────────────────────
 function renderMsgs(p){
   const el=$('messages');if(!el)return;el.innerHTML='';
-  if(!p.messages||!p.messages.length){addMsg('ai','Hey! I\'m O\u2011AI \u2014 running entirely on your machine, nothing leaves your device.\n\nI can:\n\u2022 <strong>Chat</strong> with real AI when a model is loaded\n\u2022 <strong>Browse websites</strong> and use that info in our conversation\n\u2022 <strong>Open apps</strong>: "Open Spotify", "Open Chrome"\n\u2022 <strong>Attach files</strong> \u2014 images, code, documents (use the paperclip)\n\u2022 <strong>Run system tasks</strong>: take screenshots, set volume\n\n<em style="color:var(--text3)">Load a model in Model Manager for full AI.</em>');return;}
+  if(!p.messages||!p.messages.length){renderChatEmpty(el);return;}
   // SECURITY: stored message content is always PLAIN TEXT (every .push({role:...,content:...})
   // site strips tags or stores raw user/model text — never trusted HTML). Escape before handing
   // to addMsg's innerHTML sink, or a model reply that was prompt-injected via a web page it read
   // (read_website/web_search/deep_research) could carry live HTML (e.g. <img onerror=...>) that
   // executes with full access to window.oai.* — the privileged IPC bridge — on every reload.
-  p.messages.forEach(m=>addMsg(m.role==='user'?'usr':'ai',esc(m.content).replace(/\n/g,'<br>'),m.attachments));
+  // O-AI replies go through OAIMarkdown.render, which escapes FIRST and only then adds its own
+  // tags — the stored text can never become live HTML (same guarantee as esc()).
+  p.messages.forEach(m=>{ if(m.role==='user') addMsg('usr',esc(m.content).replace(/\n/g,'<br>'),m.attachments); else addMsg('ai',renderAiHtml(m.content),m.attachments); });
+}
+// Model text → safe HTML. Markdown when the renderer module is present, plain escaped text otherwise.
+function renderAiHtml(text){
+  const t=String(text==null?'':text);
+  if(window.OAIMarkdown){ try{ return OAIMarkdown.render(OAIMarkdown.splitReasoning(t).answer); }catch(_){} }
+  return esc(t).replace(/\n/g,'<br>');
+}
+// A calm first screen for an empty chat: what O-AI can do, as one-tap starters.
+function renderChatEmpty(el){
+  const nm=esc(DATA.userName||SESSION?.email?.split('@')[0]||'');
+  const S=[
+    ['Plan my day','Look at what I\'m working on and suggest an order','Help me plan the rest of my day.'],
+    ['Remind me later','"Remind me at 6 to call mom"','Remind me in 30 minutes to take a break'],
+    ['Do something on my PC','Open apps, files and websites for you','Open Notepad and write a to-do list for today'],
+    ['Explain anything','Clear answers, with code when it helps','Explain how compound interest works, with an example.'],
+  ];
+  el.innerHTML='<div class="chat-empty"><h2>'+(nm?'What\u2019s next, '+nm+'?':'What\u2019s next?')+'</h2><p>Ask anything, or hand O-AI a task. Everything stays on this PC unless you turn Online on.</p><div class="suggest">'+S.map(function(x){return '<button type="button" data-q="'+esc(x[2])+'">'+esc(x[0])+'<span>'+esc(x[1])+'</span></button>';}).join('')+'</div></div>';
+  el.querySelectorAll('.suggest button').forEach(function(b){ b.addEventListener('click',function(){ const i=$('msg-inp'); if(!i)return; i.value=b.dataset.q; try{resizeInp(i);}catch(_){} i.focus(); }); });
 }
 
 function addMsg(role,html,attachments){
@@ -2803,7 +2841,65 @@ function addMsg(role,html,attachments){
     attachHtml+='</div>';
   }
   d.innerHTML='<div class="av">'+init+'</div><div>'+attachHtml+'<div class="bubble">'+html+'</div><div class="msg-time">'+nowT()+'</div></div>';
-  el.appendChild(d);el.scrollTop=el.scrollHeight;
+  const empty=el.querySelector('.chat-empty'); if(empty) empty.remove();
+  el.appendChild(d);
+  if(!isU) addMsgActions(d);
+  el.scrollTop=el.scrollHeight;
+  return d;
+}
+// Copy / Read aloud under every O-AI reply (shown on hover, keyboard-reachable).
+function addMsgActions(d){
+  if(!d||d.querySelector('.msg-acts'))return;
+  const host=d.lastElementChild; if(!host)return;
+  const bar=document.createElement('div'); bar.className='msg-acts';
+  bar.innerHTML='<button class="msg-act" type="button" data-act="copy" title="Copy"><svg viewBox="0 0 16 16" fill="none"><rect x="5" y="5" width="8.5" height="8.5" rx="1.6" stroke="currentColor" stroke-width="1.3"/><path d="M3 10.5V3.6C3 3.3 3.3 3 3.6 3h6.9" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>Copy</button>'
+    +'<button class="msg-act" type="button" data-act="speak" title="Read aloud"><svg viewBox="0 0 16 16" fill="none"><path d="M3 6.2h2.2L8.5 3.5v9L5.2 9.8H3V6.2Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M11 5.8a3 3 0 0 1 0 4.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>Read aloud</button>';
+  bar.addEventListener('click',function(e){
+    const b=e.target.closest('.msg-act'); if(!b)return;
+    const txt=(d.querySelector('.bubble')||{}).innerText||'';
+    if(b.dataset.act==='copy'){ try{ navigator.clipboard.writeText(txt.trim()); b.lastChild.textContent='Copied'; setTimeout(function(){ b.lastChild.textContent='Copy'; },1400); }catch(_){} }
+    else if(b.dataset.act==='speak'){ try{ speak(txt); }catch(_){} }
+  });
+  host.appendChild(bar);
+}
+// The live O-AI reply: created on the first streamed token, repainted at most once per frame,
+// markdown-rendered as it grows, with any reasoning folded into a "Thinking" disclosure.
+function createLiveReply(){
+  const el=$('messages'); if(!el)return null;
+  const d=document.createElement('div'); d.className='msg streaming';
+  d.innerHTML='<div class="av">O</div><div><details class="think" hidden><summary>Thinking</summary><div class="think-body"></div></details><div class="bubble"></div><div class="msg-time">'+nowT()+'</div></div>';
+  const empty=el.querySelector('.chat-empty'); if(empty) empty.remove();
+  el.appendChild(d);
+  const bubble=d.querySelector('.bubble'), think=d.querySelector('.think'), tb=d.querySelector('.think-body');
+  let text='', reason='', raf=0; const t0=Date.now();
+  function paint(){
+    raf=0;
+    const stick=(el.scrollHeight-el.scrollTop-el.clientHeight)<140;
+    let parts={thinking:'',answer:text,open:false};
+    try{ if(window.OAIMarkdown) parts=OAIMarkdown.splitReasoning(text); }catch(_){}
+    // Action tags are instructions for O-AI, not prose — hide them (and a half-streamed one).
+    const ans=parts.answer.replace(/\[\[ACTION:[^\]]*\]\]/g,'').replace(/\[\[[^\]]*$/,'');
+    bubble.innerHTML=renderAiHtml(ans);
+    const th=(reason+(parts.thinking?'\n'+parts.thinking:'')).trim();
+    if(th){ think.hidden=false; tb.textContent=th; think.classList.toggle('live', !ans.trim()||parts.open); }
+    if(stick) el.scrollTop=el.scrollHeight;
+  }
+  function sched(){ if(!raf) raf=requestAnimationFrame(paint); }
+  return {
+    el:d,
+    push(dl){ text+=String(dl||''); sched(); },
+    pushThink(dl){ reason+=String(dl||''); sched(); },
+    get started(){ return !!(text||reason); },
+    finish(finalHtml, extraReasoning){
+      if(raf){ cancelAnimationFrame(raf); raf=0; }
+      if(extraReasoning && !reason) reason=String(extraReasoning);
+      if(reason.trim()){ think.hidden=false; if(!tb.textContent) tb.textContent=reason.trim(); }
+      think.classList.remove('live');
+      if(!think.hidden){ const s=Math.max(1,Math.round((Date.now()-t0)/1000)); think.querySelector('summary').textContent='Thought for '+s+'s'; }
+      bubble.innerHTML=finalHtml; d.classList.remove('streaming'); addMsgActions(d);
+      const stick=(el.scrollHeight-el.scrollTop-el.clientHeight)<200; if(stick) el.scrollTop=el.scrollHeight;
+    },
+  };
 }
 function showTyping(){
   const el=$('messages');if(!el)return null;
@@ -2860,6 +2956,12 @@ async function sendMsg(){
   const inp=$('msg-inp');if(!inp)return;
   const txt=inp.value.trim();if(!txt&&!attachedFiles.length)return;
   try{ noteUserActivity(); }catch(_){} // reset the companion idle timer on any message
+  // Every exit from this turn goes through here, so the cursor and the companion can never be
+  // left stuck on "thinking" (several early returns used to skip the reset).
+  const _endTurn=function(ok){
+    try{ cursorState('idle'); }catch(_){}
+    if(window.setPetMood){ if(ok===true) setPetMood('happy',2600); else if(ok===false) setPetMood('sad',3200); else setPetMood('idle',0); }
+  };
   if(window.setPetMood){
     var _rudeRx=/\b(stupid|dumb|useless|idiot|hate you|terrible|awful|worst|shut up|trash|garbage|pathetic)\b/i;
     if(_rudeRx.test(txt)) setPetMood('sad',5000);
@@ -2888,18 +2990,37 @@ async function sendMsg(){
   }catch(_){}
 
   const p=(DATA.projects||[]).find(p=>p.id===curProjId);
-  if(p){p.messages=p.messages||[];p.messages.push({role:'user',content:txt,attachments:currentAttachments.map(a=>({name:a.name,mime:a.mime,base64:a.base64}))});if(OAI)try{OAI.writeStore(DATA);}catch{}}
+  if(p){p.messages=p.messages||[];p.messages.push({role:'user',content:txt,attachments:currentAttachments.map(a=>({name:a.name,mime:a.mime,base64:a.base64}))});
+    // A quick "New chat" names itself after its first message, like any good chat app.
+    if(p.autoName&&txt){ p.name=txt.replace(/\s+/g,' ').trim().slice(0,44)+(txt.length>44?'\u2026':''); delete p.autoName; try{renderSidebarProjs();updateChatHdr(p);}catch(_){} }
+    if(OAI)try{OAI.writeStore(DATA);}catch{}}
   if(OAI)try{OAI.setTrayStatus('processing');}catch{}
+
+  // ── Reminders & calls ("remind me at 6 to…", "call me in 20 minutes", "wake me at 7").
+  // Parsed on-device — no model needed — and handed to the main-process scheduler, which fires
+  // even when this window is hidden. Handled before anything else so a reminder is never sent
+  // to the agent or answered as a question.
+  try{
+    if(window.OAIUI&&OAIUI.handleScheduleIntent){
+      const sh=await OAIUI.handleScheduleIntent(txt);
+      if(sh&&sh.handled){
+        addMsg('ai',sh.html);
+        if(p){p.messages.push({role:'assistant',content:sh.text});if(OAI)try{OAI.writeStore(DATA);}catch{}}
+        sending=false;if(OAI)try{OAI.setTrayStatus('idle');}catch{}
+        _endTurn(sh.ok!==false); return;
+      }
+    }
+  }catch(_){}
 
   // Smart command check
   let webContextData=null;
   const cmdRes=await handleCommand(txt);
   if(cmdRes&&cmdRes.handled){
     if(cmdRes.webContent)webContextData={text:cmdRes.webContent,url:cmdRes.webUrl};
-    if(!modelLoaded||!cmdRes.webContent){
+    if(!aiReady()||!cmdRes.webContent){
       addMsg('ai',cmdRes.msg);
       if(p){p.messages.push({role:'assistant',content:cmdRes.msg.replace(/<[^>]+>/g,'')});if(OAI)try{OAI.writeStore(DATA);}catch{}}
-      sending=false;if(OAI)try{OAI.setTrayStatus('idle');}catch{};return;
+      sending=false;if(OAI)try{OAI.setTrayStatus('idle');}catch{};_endTurn(true);return;
     }
     // If we have web content AND a model, continue to AI with context
     addMsg('ai',cmdRes.msg);
@@ -2907,7 +3028,7 @@ async function sendMsg(){
 
   // ── Tool-use fast-path: actually RUN a tool the user names (not just explain) ──
   if(!cmdRes||!cmdRes.handled){
-    try{ const toolHit=await thChatToolIntent(txt); if(toolHit){ await thChatRunTool(toolHit,txt,p); if(OAI)try{OAI.setTrayStatus('idle');}catch{} sending=false; return; } }catch(_){}
+    try{ const toolHit=await thChatToolIntent(txt); if(toolHit){ await thChatRunTool(toolHit,txt,p); if(OAI)try{OAI.setTrayStatus('idle');}catch{} sending=false; _endTurn(true); return; } }catch(_){}
   }
 
   // ── AUTO AGENT MODE — hand off to the agent when the prompt is clearly agentic ──
@@ -2935,7 +3056,7 @@ async function sendMsg(){
           || /^(please )?(help me )?(open|send|find|book|create|write) .+\b(on my|to my|for my|in my)\b/.test(s);
         if(isAction && !isChat && !agentActive){
           try{ setAgentMode(true); }catch(_){}
-          addMsg('ai','<em style="color:var(--accent);">↪ Auto-agent: this looks like a task, switching to Agent Mode.</em>');
+          addMsg('ai','<em>This looks like a task — handing it to the agent.</em>');
           // Route the same prompt to the agent input + kick it off. (id is agent-task-inp
           // — was 'agent-input' in the original write, which silently no-op'd — the runAgentTask
           // then had to fall back to its own read of the empty box and asked the user to type
@@ -2948,7 +3069,7 @@ async function sendMsg(){
           }catch(_){}
           setTimeout(function(){ try{ runAgentTask(); }catch(_){} }, 200);
           sending=false; if(OAI)try{OAI.setTrayStatus('idle');}catch{};
-          return;
+          _endTurn(null); return;
         }
       }
     }catch(_){}
@@ -2975,7 +3096,7 @@ async function sendMsg(){
     }
   }
 
-  const te=showTyping();
+  let te=showTyping(), _live=null, _reasoning='', _replyOk=true;
   let reply='';
 
   if(aiReady()&&OAI){
@@ -3188,24 +3309,31 @@ ${actCtx}
     var _useVoiceStream = (typeof voiceOn!=='undefined'&&voiceOn) && DATA.autoSpeak!==false
       && (typeof voiceOutputOn==='undefined'||voiceOutputOn) && DATA.ttsKokoro!==false  // respect "neural voice off" (Kokoro is the only voice)
       && window.OAI && OAI.chatStream && OAI.onChatToken;
-    var _streamId='s'+Date.now()+'-'+Math.floor(Math.random()*1e6), _tokUnsub=null;
-    if(_useVoiceStream){
-      try{ speakStreamStart(); }catch(_){}
-      try{ _tokUnsub=OAI.onChatToken(function(d){ if(d&&d.streamId===_streamId){ try{ speakStreamPush(d.delta); }catch(_){} } }); }catch(_){}
+    var _streamId='s'+Date.now()+'-'+Math.floor(Math.random()*1e6), _tokUnsub=null, _thinkUnsub=null;
+    // Every brain streams into the live bubble (text appears as it's written); voice additionally
+    // speaks it sentence-by-sentence. Reasoning arrives on its own channel and is never spoken.
+    var _canStream=!!(OAI.chatStream&&OAI.onChatToken);
+    if(_useVoiceStream){ try{ speakStreamStart(); }catch(_){} }
+    if(_canStream){
+      const _first=function(){ if(!_live){ if(te){ te.remove(); te=null; } _live=createLiveReply(); } return _live; };
+      try{ _tokUnsub=OAI.onChatToken(function(d){ if(!d||d.streamId!==_streamId)return; const L=_first(); if(L)L.push(d.delta); if(_useVoiceStream){ try{ speakStreamPush(d.delta); }catch(_){} } }); }catch(_){}
+      try{ if(OAI.onChatReasoning) _thinkUnsub=OAI.onChatReasoning(function(d){ if(!d||d.streamId!==_streamId)return; _reasoning+=String(d.delta||''); const L=_first(); if(L)L.pushThink(d.delta); }); }catch(_){}
     }
     try{
       var _chatArgs=_lenReq?{messages:hist,maxTokens:_lenReq}:{messages:hist};
-      if(_useVoiceStream) _chatArgs.streamId=_streamId;
-      const r=await (_useVoiceStream?OAI.chatStream(_chatArgs):OAI.chat(_chatArgs));
-      reply=(r?.ok)?r.content:('Sorry, error: '+(r?.error||'unknown'));
+      if(_canStream) _chatArgs.streamId=_streamId;
+      const r=await (_canStream?OAI.chatStream(_chatArgs):OAI.chat(_chatArgs));
+      _replyOk=!!(r&&r.ok);
+      if(r&&r.reasoning&&!_reasoning) _reasoning=String(r.reasoning);
+      reply=(r?.ok)?r.content:('I couldn\u2019t get an answer: '+(r?.error||'unknown error')+'.');
     // If the model emitted an [[ACTION:]] tag it WANTS to act — run it, whether or not the
     // Agent toggle is on. (Previously actions only ran in agent mode, so "mail someone" from
     // normal chat just printed the email as text and never sent it.) executeAgentActions
     // itself confirms genuinely destructive ops (delete/shell) when agent mode is off.
     if(r?.ok&&reply&&reply.includes('[[ACTION:'))
       try{reply=await executeAgentActions(reply,p);}catch(_ae){}}
-    catch(e){reply='Error: '+e.message;}
-    finally{ if(_tokUnsub){ try{_tokUnsub();}catch(_){} } }
+    catch(e){reply='Something went wrong: '+e.message; _replyOk=false;}
+    finally{ if(_tokUnsub){ try{_tokUnsub();}catch(_){} } if(_thinkUnsub){ try{_thinkUnsub();}catch(_){} } }
 
     // Auto-learn from conversation
     if(p?.module&&txt)try{await autoLearnFromChat(txt,reply,p.module);}catch{}
@@ -3219,14 +3347,15 @@ ${actCtx}
   }
 
   reply=enforceIdentity(reply);
-  if(te)te.remove();
+  if(te){ te.remove(); te=null; }
   // SECURITY: reply is the model's own generated text — it can be influenced by content the
   // agent read from the web (read_website/web_search/deep_research put page text directly into
   // the model's context). A page could prompt-inject the model into echoing raw HTML/event
   // handlers; escape before the innerHTML sink so that can never execute with access to
   // window.oai.* (file write, shell exec, email — the full IPC bridge).
-  addMsg('ai',esc(reply).replace(/\n/g,'<br>'));
-  if(window.setPetMood) setPetMood('happy',3500);
+  // renderAiHtml escapes before formatting — prompt-injected HTML in a reply stays inert text.
+  if(_live) _live.finish(renderAiHtml(reply), _reasoning); else addMsg('ai',renderAiHtml(reply));
+  if(window.setPetMood) setPetMood(_replyOk?'happy':'sad',_replyOk?3000:3500);
   if(p){p.messages.push({role:'assistant',content:reply});if(OAI)try{OAI.writeStore(DATA);}catch{}}
   if(SESSION&&!SESSION.isAdmin&&SESSION.tokens!==-1)await spendTokens(cost);
   if(voiceOn&&DATA.autoSpeak!==false){
@@ -3258,8 +3387,8 @@ ${actCtx}
       var _step = _firstGuideStep(_plainReply);
       var _bubble = _step || _plainReply.split(/\s+/).slice(0,26).join(' ') + (_plainReply.length>140?'…':'');
       cursorSay(_bubble, 6500);
-      cursorState('success');
-      setTimeout(function(){ cursorState('idle'); }, 1800);
+      cursorState(_replyOk?'success':'idle');
+      if(_replyOk) setTimeout(function(){ cursorState('idle'); }, 1800);
     } else {
       cursorState('idle');
     }
@@ -3348,7 +3477,7 @@ async function _kokoroSpeak(txt){
   try{ jarvisSetState('speaking'); }catch(_){}
   try{
     var voice=DATA.kokoroVoice||(DATA.jarvisMode?'bm_george':'af_heart');
-    var speed=_kokoroEmotionSpeed(); // emotion colours the delivery speed
+    var speed=_kokoroEmotionSpeed()*(typeof speechRate==='number'&&speechRate>0?speechRate:1); // emotion colours the delivery; the user's speed setting scales it
     var r=await OAI.kokoroSpeak(clean,voice,speed);
     if(r&&r.ok&&r.wav){
       // A successful generate means Kokoro IS working right now — repaint the status
@@ -4215,7 +4344,7 @@ function _stBrainName(){ return (__cloudActive&&__provState)?((__provState.provi
 function _stChatTests(){
   return [
     { id:'brain', name:'A brain is available to answer', group:'Chatbot', run:async function(){
-      if(!aiReady()) return {ok:false, detail:'No local model loaded and no cloud/remote brain set. Load a model (Model Manager) or add an API key (Settings → Account).'};
+      if(!aiReady()) return {ok:false, detail:'No local model loaded and no cloud/remote brain set. Load a model (Models) or add an API key (Settings → Brain).'};
       return {ok:true, detail:'Active brain: '+_stBrainName()};
     }},
     { id:'math', name:'Answers basic math (17 + 25)', group:'Chatbot', timeoutMs:60000, run:async function(){
@@ -4431,7 +4560,9 @@ function initSettings(){
   try{initProviders();}catch(_){}
   [['sl-cpu','sv-cpu'],['sl-ram','sv-ram'],['sl-spd','sv-spd'],['sl-fs','sv-fs']].forEach(([s,v])=>{const sl=$(s),sv=$(v);if(sl&&sv)sl.addEventListener('input',()=>sv.textContent=sl.value);});
   $('sl-fs')?.addEventListener('input',()=>document.body.style.fontSize=$('sl-fs').value+'px');
-  $('sl-spd')?.addEventListener('input',()=>speechRate=parseFloat($('sl-spd').value)/100);
+  (function(){var sp=$('sl-spd');if(!sp)return;var v=Math.round((typeof DATA.speechRate==='number'?DATA.speechRate:1)*100);v=Math.max(70,Math.min(140,v));sp.value=v;var svs=$('sv-spd');if(svs)svs.textContent=v;speechRate=v/100;
+    sp.addEventListener('change',async()=>{speechRate=parseFloat(sp.value)/100;DATA.speechRate=speechRate;if(OAI)try{await OAI.writeStore(DATA);}catch{}});
+    sp.addEventListener('input',()=>{speechRate=parseFloat(sp.value)/100;});})();
   (function(){var se=$('sl-express');if(!se)return;var v=typeof DATA.expressiveness==='number'?Math.round(DATA.expressiveness*100):30;se.value=v;var sv=$('sv-express');if(sv)sv.textContent=v;se.addEventListener('input',async()=>{var sv2=$('sv-express');if(sv2)sv2.textContent=se.value;DATA.expressiveness=parseInt(se.value,10)/100;if(OAI)try{await OAI.writeStore(DATA);}catch{}});})();
   // Reduce-motion (low-spec) toggle — also auto-on when the OS asks for reduced motion.
   (function(){var rm=$('tog-reduce-motion');if(!rm)return;var sysRM=(window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches);rm.classList.toggle('on',!!DATA.reducedMotion);document.body.classList.toggle('reduced-motion',!!(DATA.reducedMotion||sysRM));rm.addEventListener('click',async function(){rm.classList.toggle('on');DATA.reducedMotion=rm.classList.contains('on');document.body.classList.toggle('reduced-motion',DATA.reducedMotion||sysRM);if(OAI)try{await OAI.writeStore(DATA);}catch{}});})();
@@ -4639,8 +4770,6 @@ function initSettings(){
   $('tog-wake')?.addEventListener('click',toggleWake);
   $('wake-inp')?.addEventListener('input',async()=>{DATA.wakeWord=$('wake-inp').value.trim()||'O-AI';refreshWakeLabel();if(OAI)try{await OAI.writeStore(DATA);}catch{};});
   document.querySelectorAll('.prbtn[data-preset]').forEach(b=>b.addEventListener('click',async()=>{document.querySelectorAll('.prbtn').forEach(x=>x.classList.remove('act'));b.classList.add('act');var _cores=(window._sysInfo&&window._sysInfo.cpuCores)||8;var pr={eco:[2,4],balanced:[8,16],perf:[12,32],max:[16,64],turbo:[Math.max(4,_cores),Math.max(16,((window._sysInfo&&window._sysInfo.totalRAM)||16))]}[b.dataset.preset]||[8,16];var _gpuLayers=b.dataset.preset==='turbo'?99:(b.dataset.preset==='max'?33:0);const sc=$('sl-cpu');if(sc){sc.value=pr[0];$('sv-cpu').textContent=pr[0];}const sr=$('sl-ram');if(sr){sr.value=pr[1];$('sv-ram').textContent=pr[1];}DATA.performanceMode=b.dataset.preset;DATA.resourceLimits={cpuThreads:pr[0],ramLimitGB:pr[1],gpuEnabled:true,gpuLayers:_gpuLayers};if(b.dataset.preset==='turbo')notify('⚡ Turbo on — using '+pr[0]+' CPU threads + full GPU offload. Reload your model to apply.');if(OAI)try{await OAI.writeStore(DATA);}catch{};notify('Preset applied');}));
-  const ac=$('accent-col');if(ac){if(DATA.accentColor)ac.value=DATA.accentColor;ac.addEventListener('input',async()=>{document.documentElement.style.setProperty('--accent',ac.value);DATA.accentColor=ac.value;if(OAI)try{await OAI.writeStore(DATA);}catch{};});}
-  $('voice-sel')?.addEventListener('change',async()=>{DATA.voice=$('voice-sel').value;if(OAI)try{await OAI.writeStore(DATA);}catch{};});
 
   // ── Language selector ──────────────────────────────────────────────
   var _langSel=$('lang-sel');
@@ -4664,16 +4793,15 @@ function initSettings(){
       _jTog.classList.toggle('on');
       var on=_jTog.classList.contains('on');
       jarvisEnable(on);
-      if(on){ notify('JARVIS mode online. Good to see you, sir.'); window._jarvisBooted=true; setTimeout(function(){ if(typeof jarvisBoot==='function') jarvisBoot(); },150); }
-      else { notify('JARVIS mode disabled.'); }
+      if(on){ notify('Butler persona on. Good to see you, sir.'); window._jarvisBooted=true; }
+      else { notify('Butler persona off.'); }
     });
   }
-  $('jarvis-test-btn')?.addEventListener('click',function(){ if(typeof jarvisBoot==='function') jarvisBoot(); });
 
   // ── Double-clap toggle (default on) ────────────────────────────────
   var _cTog=$('tog-clap');
   if(_cTog){
-    if(DATA.clapActivation!==false) _cTog.classList.add('on');
+    if(DATA.clapActivation===true) _cTog.classList.add('on');
     _cTog.addEventListener('click',function(){
       _cTog.classList.toggle('on');
       DATA.clapActivation=_cTog.classList.contains('on');
@@ -4778,14 +4906,16 @@ function initSmtpSettings(){
 }
 
 // ── Palette ─────────────────────────────────────────────────────────
-const PAL=[{cat:'Navigate',label:'Dashboard',view:'v-dash'},{cat:null,label:'Chat',view:'v-chat'},{cat:null,label:'Memory',view:'v-memory'},{cat:null,label:'Modules',view:'v-modules'},{cat:null,label:'Model Manager',view:'v-models'},{cat:null,label:'Train LLM',view:'v-train'},{cat:null,label:'Settings',view:'v-settings'},{cat:'Actions',label:'New Project',act:'np'},{cat:null,label:'Voice Mode',act:'voice'},{cat:null,label:'Attach File',act:'attach'},{cat:null,label:'Backup',act:'backup'}];
+const PAL=[{cat:'Actions',label:'New chat',act:'nc'},{cat:null,label:'Set a reminder…',act:'remind'},{cat:null,label:'Talk to O-AI (voice)',act:'voice'},{cat:null,label:'Attach a file',act:'attach'},{cat:null,label:'New project with a module…',act:'np'},{cat:null,label:'Change brain',act:'brain'},{cat:null,label:'Reach me (calls)',act:'reach'},{cat:null,label:'Back up everything',act:'backup'},
+  {cat:'Go to',label:'Home',view:'v-dash'},{cat:null,label:'Chat',view:'v-chat'},{cat:null,label:'Agent',view:'v-agent'},{cat:null,label:'Studio',view:'v-studio'},{cat:null,label:'O-Code',view:'v-ocode'},{cat:null,label:'Memory',view:'v-memory'},{cat:null,label:'Models',view:'v-models'},{cat:null,label:'Modules',view:'v-modules'},{cat:null,label:'Tools',view:'v-tools'},{cat:null,label:'Co-Work',view:'v-cowork'},{cat:null,label:'Settings',view:'v-settings'}];
 function openPal(){$('pal-overlay')?.classList.add('open');const i=$('pal-inp');if(i){i.value='';setTimeout(()=>i.focus(),40);}renderPal('');}
 function closePal(){$('pal-overlay')?.classList.remove('open');}
 function renderPal(f){
   const l=$('pal-list');if(!l)return;const fl=f.toLowerCase();let h='';let lc=null;
-  PAL.forEach((it,i)=>{if(fl&&!it.label.toLowerCase().includes(fl))return;if(it.cat!==null&&it.cat!==lc){h+='<div class="pal-cat">'+esc(it.cat)+'</div>';lc=it.cat;}h+=`<button class="pal-item${i===0?' sel':''}" data-pv="${it.view||''}" data-pa="${it.act||''}">${esc(it.label)}</button>`;});
+  let cat=null,first=true;
+  PAL.forEach((it)=>{if(it.cat!==null)cat=it.cat;if(fl&&!it.label.toLowerCase().includes(fl))return;if(cat!==lc){h+='<div class="pal-cat">'+esc(cat)+'</div>';lc=cat;}h+=`<button class="pal-item${first?' sel':''}" data-pv="${it.view||''}" data-pa="${it.act||''}">${esc(it.label)}</button>`;first=false;});
   l.innerHTML=h||'<div style="padding:11px 13px;color:var(--text3);font-size:12px;">No results</div>';
-  l.querySelectorAll('.pal-item').forEach(b=>b.addEventListener('click',()=>{if(b.dataset.pv)navTo(b.dataset.pv);if(b.dataset.pa==='np')openProjModal();if(b.dataset.pa==='voice')toggleVoice();if(b.dataset.pa==='backup')doBackup();if(b.dataset.pa==='attach')openFileAttach();closePal();}));
+  l.querySelectorAll('.pal-item').forEach(b=>b.addEventListener('click',()=>{closePal();const a=b.dataset.pa;if(b.dataset.pv)navTo(b.dataset.pv);if(a==='nc')quickNewChat();if(a==='np')openProjModal();if(a==='voice')toggleVoice();if(a==='backup')doBackup();if(a==='attach'){navTo('v-chat');openFileAttach();}if(a&&window.OAIUI&&OAIUI.palAction)OAIUI.palAction(a);}));
 }
 
 // ── Backup ──────────────────────────────────────────────────────────
@@ -4799,7 +4929,7 @@ async function doExportChat(){
   try{const r=await OAI.exportChat({content,filename:name+'.'+fmt});if(r?.ok)notify('Chat exported!');}catch{}
 }
 
-function resizeInp(el){el.style.height='auto';el.style.height=Math.min(el.scrollHeight,110)+'px';}
+function resizeInp(el){el.style.height='auto';el.style.height=Math.min(el.scrollHeight,200)+'px';}
 
 
 // ── PC Scanner ─────────────────────────────────────────────────────
@@ -5141,34 +5271,30 @@ async function learnFromAgentChat(userText){
 // ═══════════════════════════════════════════════════════════════
 var _networkOn = false;
 
-function setNetwork(on) {
-  _networkOn = on;
-  if (DATA) { DATA.networkEnabled = on; if (OAI) OAI.writeStore(DATA).catch(function(){}); }
-  var dot = document.getElementById('net-dot');
-  var lbl = document.getElementById('net-label');
-  var tog = document.getElementById('net-toggle');
-  // Wake word / voice are fully offline now (on-device Whisper) — they no longer depend on this toggle.
-  if (on) {
-    if (dot) { dot.style.background='#10b981'; dot.style.boxShadow='0 0 7px #10b981'; }
-    if (lbl) { lbl.textContent='Network ON'; lbl.style.color='#10b981'; }
-    if (tog) { tog.style.borderColor='rgba(16,185,129,.4)'; tog.style.background='rgba(16,185,129,.07)'; }
-  } else {
-    if (dot) { dot.style.background='#666'; dot.style.boxShadow='none'; }
-    if (lbl) { lbl.textContent='Network OFF'; lbl.style.color='var(--text3)'; }
-    if (tog) { tog.style.borderColor='var(--border)'; tog.style.background='var(--s1)'; }
-  }
+function setNetwork(on, opts) {
+  _networkOn = !!on;
+  if (DATA) { DATA.networkEnabled = _networkOn; if (OAI) OAI.writeStore(DATA).catch(function(){}); }
+  // One switch, one truth: this titlebar chip and Settings → Privacy drive the SAME main-process
+  // gate. It used to be renderer-only, so the two could disagree (chip "ON" while cloud calls
+  // were blocked, or the reverse).
+  if (!(opts && opts.fromMain) && OAI && OAI.networkSet) { try { OAI.networkSet(_networkOn); } catch (_) {} }
+  var tog = document.getElementById('net-toggle'), lbl = document.getElementById('net-label');
+  if (tog) tog.classList.toggle('on', _networkOn);
+  if (lbl) lbl.textContent = _networkOn ? 'Online' : 'Offline';
+  var priv = document.getElementById('tog-network'); if (priv) priv.classList.toggle('on', _networkOn);
 }
 
 function initNetworkToggle() {
   var tog = document.getElementById('net-toggle');
   if (!tog) return;
-  // Default ON unless the user explicitly turned it off. The main process already defaults to
-  // network-allowed (_networkAllowed()), so defaulting to OFF here silently disabled realtime web
-  // search on every fresh start — the model answered from stale training data with no hint why.
-  if (!DATA || DATA.networkEnabled !== false) setNetwork(true);
+  // The main process owns the gate (default: allowed) — start from ITS truth, not a stale copy.
+  if (OAI && OAI.networkStatus) {
+    OAI.networkStatus().then(function(r){ setNetwork(!(r && r.allowed === false), { fromMain: true }); })
+      .catch(function(){ setNetwork(!DATA || DATA.networkEnabled !== false, { fromMain: true }); });
+  } else setNetwork(!DATA || DATA.networkEnabled !== false, { fromMain: true });
   tog.addEventListener('click', function() {
     setNetwork(!_networkOn);
-    notify(_networkOn ? 'Network ON — web search & training ready' : 'Network OFF');
+    notify(_networkOn ? 'Online — web search and cloud brains available' : 'Offline — O-AI uses only this PC');
   });
 }
 
@@ -5616,21 +5742,21 @@ function setAgentMode(on){
       nd=document.getElementById('agent-dot');
   if(on){
     agentStopReq=false;
-    if(ban){ban.style.background='rgba(52,211,153,.1)';ban.style.borderBottomColor='#34d399';}
-    if(dot){dot.style.background='#34d399';dot.style.boxShadow='0 0 8px #34d399';}
-    if(lbl){lbl.textContent='AGENT MODE — Active';lbl.style.color='#34d399';}
+    if(ban){ban.style.background='var(--signal-soft)';ban.style.borderBottomColor='var(--signal-line)';}
+    if(dot){dot.style.background='var(--signal)';dot.style.boxShadow='0 0 8px rgba(255,90,31,.6)';}
+    if(lbl){lbl.textContent='Agent is active';lbl.style.color='var(--paper)';}
     if(tb)tb.textContent='Deactivate';
     [sb,pb,stb,cb].forEach(function(b){if(b){b.disabled=false;b.style.cursor='pointer';b.style.opacity='1';}});
-    if(nd){nd.style.background='#34d399';nd.style.boxShadow='0 0 6px #34d399';}
+    if(nd){nd.style.background='var(--signal)';nd.style.boxShadow='0 0 6px rgba(255,90,31,.6)';}
     agentLog('Agent activated','ok');
   } else {
     agentStopReq=true;
-    if(ban){ban.style.background='var(--s1)';ban.style.borderBottomColor='var(--border)';}
-    if(dot){dot.style.background='#666';dot.style.boxShadow='none';}
-    if(lbl){lbl.textContent='CHAT MODE';lbl.style.color='var(--text2)';}
+    if(ban){ban.style.background='';ban.style.borderBottomColor='';}
+    if(dot){dot.style.background='';dot.style.boxShadow='none';}
+    if(lbl){lbl.textContent='Agent is idle';lbl.style.color='';}
     if(tb)tb.textContent='Activate Agent';
     [sb,pb,stb,cb].forEach(function(b){if(b){b.disabled=true;b.style.cursor='not-allowed';b.style.opacity='.4';}});
-    if(nd){nd.style.background='#666';nd.style.boxShadow='none';}
+    if(nd){nd.style.background='transparent';nd.style.boxShadow='none';}
     agentLog('Agent deactivated','info');
   }
 }
@@ -7095,7 +7221,7 @@ async function startTakeover(goal){
   if(!OAI||!OAI.chat){agentLog('Load a model first to use Take Over mode.','err');return;}
   window._takeoverActive=true;
   var _dot=document.getElementById('takeover-status-dot');
-  if(_dot)_dot.style.background='#fbbf24';
+  if(_dot)_dot.style.background='var(--signal)';
   agentLog('=== TAKE OVER MODE ===  Goal: '+goal,'step');
   var _toSys='You are O-AI, an AI assistant autonomously controlling a Windows 11 PC. '+
     'You will be given the current window title, process name, and a history of actions already taken. '+
@@ -8772,7 +8898,7 @@ async function runAgentTask(){
         }
       }catch(_){}
     }
-  } catch(err){agentLog('Error: '+err.message,'err');}
+  } catch(err){agentLog('Error: '+err.message,'err'); if(window.setPetMood){ try{ setPetMood('sad',3500); }catch(_){} }}
   finally{
     if(switchedModel && prevModelPath && OAI && OAI.loadModel){
       try{
@@ -8785,8 +8911,9 @@ async function runAgentTask(){
     agentRunning=false; if(sb)sb.disabled=false;
     // Clear the task input box after the run finishes (success or stop) so it's ready for next task
     try{ var _tinp=document.getElementById('agent-task-inp'); if(_tinp&&!agentStopReq) _tinp.value=''; }catch(_){}
-    // Pet: go excited on completion, idle on stop/error
-    if(window.setPetMood){ if(!agentStopReq) setPetMood('excited',3500); else setPetMood('idle',0); }
+    // Companion: the honest verdict above already set happy / thinking / sad — don't paper over a
+    // failure with a celebration. A user stop just returns it to neutral.
+    if(window.setPetMood&&agentStopReq) setPetMood('idle',0);
   }
 }
 
@@ -8894,9 +9021,9 @@ function main(){
 
   // Nav
   document.querySelectorAll('.ni[data-view]').forEach(b=>b.addEventListener('click',()=>navTo(b.dataset.view)));
-  $('sidebar-new-proj')?.addEventListener('click',openProjModal);
+  $('sidebar-new-proj')?.addEventListener('click',quickNewChat);
   $('top-backup')?.addEventListener('click',doBackup);
-  $('top-new-proj')?.addEventListener('click',openProjModal);
+  $('top-new-proj')?.addEventListener('click',quickNewChat);
 
   // Palette
   $('cmd-trigger')?.addEventListener('click',openPal);
@@ -8918,12 +9045,12 @@ function main(){
     async function loadFiles(){
       if(!folder||!OAI)return;
       var r=await OAI.fsList(folder); var box=O('oc-files'); if(!box)return;
-      if(!r||!r.ok){box.innerHTML='<div style="color:#f87171;padding:8px;font-size:11px;">'+((r&&r.error)||'Cannot read folder')+'</div>';return;}
+      if(!r||!r.ok){box.innerHTML='<div style="color:var(--danger);padding:8px;font-size:11px;">'+esc((r&&r.error)||'Cannot read folder')+'</div>';return;}
       var ents=r.entries.filter(function(e){return !/^(node_modules|\.git|dist|build|\.next)$/.test(e.name);})
         .sort(function(a,b){return (b.isDir-a.isDir)||a.name.localeCompare(b.name);});
       var up=folder.replace(/[\\/]+$/,'').split(/[\\/]/).slice(0,-1).join('/');
       box.innerHTML=(up?'<div class="oc-file" data-path="'+encodeURIComponent(up)+'" data-dir="true" style="padding:5px 8px;cursor:pointer;color:var(--text3);">⬆ ..</div>':'')+
-        ents.map(function(e){return '<div class="oc-file" data-path="'+encodeURIComponent(e.path)+'" data-dir="'+e.isDir+'" style="padding:5px 8px;border-radius:5px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:'+(e.isDir?'var(--text2)':'var(--text)')+';">'+(e.isDir?'📁 ':'📄 ')+e.name+'</div>';}).join('');
+        ents.map(function(e){return '<div class="oc-file" data-path="'+encodeURIComponent(e.path)+'" data-dir="'+e.isDir+'" style="padding:5px 8px;border-radius:5px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:'+(e.isDir?'var(--text2)':'var(--text)')+';">'+(e.isDir?'📁 ':'📄 ')+esc(e.name)+'</div>';}).join('');
       box.querySelectorAll('.oc-file').forEach(function(el){
         el.addEventListener('mouseenter',function(){el.style.background='var(--s2)';});
         el.addEventListener('mouseleave',function(){el.style.background='';});
@@ -9230,7 +9357,7 @@ function main(){
   const mi=$('msg-inp');
   if(mi){
     mi.addEventListener('input',()=>{resizeInp(mi);const c=Math.max(1,Math.ceil(mi.value.length/4));const tc=$('tok-cost');if(tc&&mi.value.length>10&&SESSION&&!SESSION.isAdmin)tc.textContent='~'+c+' tok';else if(tc)tc.textContent='';});
-    mi.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();sendMsg();}});
+    mi.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();sendMsg();}});
     // Drag & drop files
     mi.addEventListener('dragover',e=>{e.preventDefault();$('inp-wrap')?.classList.add('drag-over');});
     mi.addEventListener('dragleave',()=>$('inp-wrap')?.classList.remove('drag-over'));
@@ -9282,13 +9409,13 @@ function main(){
   $('new-mem-inp')?.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();addMem();}});
 
   // Quick actions
-  $('qa-chat')?.addEventListener('click',()=>navTo('v-chat'));
-  $('qa-train')?.addEventListener('click',()=>navTo('v-train'));
+  $('qa-chat')?.addEventListener('click',quickNewChat);
+  $('qa-train')?.addEventListener('click',()=>navTo('v-studio'));
   $('qa-voice')?.addEventListener('click',toggleVoice);
   $('qa-settings')?.addEventListener('click',()=>navTo('v-settings'));
 
-  // Settings
-  try{ initSettings(); }catch(_e){ console.warn('[O-AI] initSettings error:', _e.message||_e); }
+  // Settings — initSettings() reads DATA, so it runs from launchUI() once the store is loaded
+  // (it used to run here, before login, so every saved toggle showed its default on restart).
   $('do-backup')?.addEventListener('click',doBackup);$('do-restore')?.addEventListener('click',doRestore);$('do-export-chat')?.addEventListener('click',doExportChat);$('do-import-mod')?.addEventListener('click',impMod);
   $('clear-mem-btn')?.addEventListener('click',async()=>{DATA._deletedMemoryTexts=(DATA._deletedMemoryTexts||[]).concat((DATA.memories||[]).map(m=>String(m.text||'').trim()).filter(Boolean));DATA.memories=[];if(OAI)try{await OAI.writeStore(DATA);}catch{}renderMem();notify('Cleared');});
   $('check-upd')?.addEventListener('click',()=>notify('O\u2011AI v4.0.0 \u2014 up to date'));
@@ -9705,7 +9832,7 @@ async function finishUtterance(){
 function onAudioChunk(chunk){
   var chunkMs = chunk.length/16000*1000;
   // ── Double-clap activation — runs whenever the mic is live (not in test) ──
-  if(DATA.clapActivation!==false && AudioPipe.mode!=='test'){
+  if(DATA.clapActivation===true && AudioPipe.mode!=='test'){
     try{ if(detectClapChunk(chunk) && registerClap(Date.now())) onDoubleClap(); }catch(_){}
   }
   if(AudioPipe.mode==='wake'){
@@ -10480,94 +10607,26 @@ function jarvisPersonaBlock(){
     'Keep this persona consistent in every reply while JARVIS mode is active.';
 }
 
-// ═══════════════ JARVIS HUD controller ═══════════════
+// ═══════════════ Companion state bridge ═══════════════
+// jarvisSetState() is called from every voice/agent state change in this file. It used to drive
+// the (removed) cyan JARVIS HUD — and only when JARVIS mode was on. It now drives the companion
+// beside the composer, for everyone.
 var _jarvisStateTimer=null;
 function jarvisSetState(state, holdMs){
-  var hud=document.getElementById('jarvis-hud');
-  if(!hud||!DATA.jarvisMode) return;
-  hud.classList.remove('jstate-idle','jstate-listening','jstate-speaking','jstate-thinking');
-  hud.classList.add('jstate-'+(state||'idle'));
+  var c=window.OAICompanion&&OAICompanion.current; if(!c) return;
+  var map={idle:'idle',listening:'listening',speaking:'speaking',thinking:'thinking'};
+  c.setState(map[state]||'idle');
   if(_jarvisStateTimer){ clearTimeout(_jarvisStateTimer); _jarvisStateTimer=null; }
-  // Auto-return to idle after a hold window (speaking/thinking are transient)
-  if(holdMs && state!=='idle'){
-    _jarvisStateTimer=setTimeout(function(){
-      var h=document.getElementById('jarvis-hud'); if(!h) return;
-      h.classList.remove('jstate-listening','jstate-speaking','jstate-thinking');
-      h.classList.add('jstate-idle');
-    }, holdMs);
-  }
+  if(holdMs && state!=='idle') _jarvisStateTimer=setTimeout(function(){ var cc=window.OAICompanion&&OAICompanion.current; if(cc) cc.setState('idle'); }, holdMs);
 }
 window.jarvisSetState=jarvisSetState;
-
-function jarvisEnable(on){
-  DATA.jarvisMode=!!on;
-  var hud=document.getElementById('jarvis-hud');
-  if(hud) hud.classList.toggle('jon', !!on);
-  if(on){ jarvisSetState('idle'); }
-  if(OAI)try{OAI.writeStore(DATA);}catch(_){}
-}
+// Butler persona (formerly "JARVIS mode"): British voice + persona prompt only. The HUD and the
+// full-screen boot splash were removed; new installs no longer get it forced on.
+function jarvisEnable(on){ DATA.jarvisMode=!!on; if(OAI)try{OAI.writeStore(DATA);}catch(_){} }
 window.jarvisEnable=jarvisEnable;
-
-// Boot-up sequence: arc reactor spins up + typed status lines + greeting
-function jarvisBoot(opts){
-  opts=opts||{};
-  var boot=document.getElementById('jarvis-boot'), txt=document.getElementById('jb-text');
-  if(!boot||!txt) return;
-  var hour=new Date().getHours();
-  var tod=hour<12?'morning':hour<18?'afternoon':'evening';
-  var name=(DATA.userName||'').trim();
-  var greet='Good '+tod+(name?', '+name:', sir')+'.';
-  var lines=[
-    'INITIALISING O-AI CORE…',
-    'ARC REACTOR ONLINE',
-    'LOADING NEURAL INTERFACE…',
-    'ALL SYSTEMS NOMINAL',
-    greet
-  ];
-  boot.classList.add('jbooting'); boot.classList.remove('jb-done');
-  txt.innerHTML='';
-  var i=0;
-  function nextLine(){
-    if(i>=lines.length){
-      setTimeout(function(){
-        boot.classList.add('jb-done');
-        setTimeout(function(){ boot.classList.remove('jbooting','jb-done'); }, 650);
-      }, 700);
-      // Speak the greeting (JARVIS voice handled in speak())
-      if(typeof speak==='function' && (DATA.autoSpeak!==false)){
-        try{ speak(greet+' '+(opts.intro||'How may I help you today?')); }catch(_){}
-      }
-      return;
-    }
-    var d=document.createElement('div'); d.className='jb-line'; d.textContent=lines[i];
-    if(i===lines.length-1){ d.style.fontSize='17px'; d.style.color='#9ff6ff'; d.style.marginTop='6px'; }
-    txt.appendChild(d);
-    i++;
-    setTimeout(nextLine, i===lines.length?620:430);
-  }
-  nextLine();
-}
+function jarvisBoot(){}
 window.jarvisBoot=jarvisBoot;
-
-function initJarvisHud(){
-  var hud=document.getElementById('jarvis-hud');
-  if(!hud) return;
-  // Default ON for this build — O-AI ships as JARVIS. User can disable in Settings.
-  if(typeof DATA.jarvisMode==='undefined'){ DATA.jarvisMode=true; if(OAI)try{OAI.writeStore(DATA);}catch(_){} }
-  // Reflect current state in the settings toggle if it exists
-  var _jt=document.getElementById('tog-jarvis'); if(_jt) _jt.classList.toggle('on', !!DATA.jarvisMode);
-  // Restore on/off + make the HUD draggable so it never blocks content
-  if(DATA.jarvisMode){ hud.classList.add('jon'); jarvisSetState('idle'); }
-  if(DATA.jarvisHudPos){ try{ hud.style.top=DATA.jarvisHudPos.top; hud.style.right='auto'; hud.style.left=DATA.jarvisHudPos.left; }catch(_){} }
-  var drag=false,sx=0,sy=0,ox=0,oy=0;
-  hud.addEventListener('mousedown',function(e){ drag=true; sx=e.clientX; sy=e.clientY; var r=hud.getBoundingClientRect(); ox=r.left; oy=r.top; e.preventDefault(); });
-  document.addEventListener('mousemove',function(e){ if(!drag) return; var nx=ox+(e.clientX-sx), ny=oy+(e.clientY-sy); hud.style.left=Math.max(0,nx)+'px'; hud.style.top=Math.max(0,ny)+'px'; hud.style.right='auto'; });
-  document.addEventListener('mouseup',function(){ if(!drag) return; drag=false; DATA.jarvisHudPos={top:hud.style.top,left:hud.style.left}; if(OAI)try{OAI.writeStore(DATA);}catch(_){} });
-  // Click the reactor → quick listen toggle (if voice available)
-  hud.addEventListener('dblclick',function(){ if(typeof toggleVoice==='function'){ try{toggleVoice();}catch(_){} } });
-  // Fire boot sequence once per launch when JARVIS mode is on
-  if(DATA.jarvisMode && !window._jarvisBooted){ window._jarvisBooted=true; setTimeout(function(){ jarvisBoot(); }, 400); }
-}
+function initJarvisHud(){ var t=document.getElementById('tog-jarvis'); if(t) t.classList.toggle('on', !!DATA.jarvisMode); }
 
 // ═══════════════ Double-clap activation ═══════════════
 // A clap is a sharp transient: a loud chunk preceded by a quiet one (rising edge).
@@ -10878,95 +10937,31 @@ window._oaiCheckEngine    = checkEngineStatus;
 window._oaiRenderTF       = renderTF;
 window._oaiTrainFiles     = trainFiles;
 
+// Bridge for the UI layer in src/ui/app-ui.js. Everything above lives inside this closure; the
+// getters hand out the LIVE bindings (DATA is reassigned on load/restore), never a stale copy.
+window.OAIApp = {
+  get DATA(){ return DATA; }, get SESSION(){ return SESSION; }, get curProjId(){ return curProjId; },
+  get voiceOn(){ return voiceOn; }, get modelLoaded(){ return modelLoaded; },
+  setBrainFlags: function(cloud, remote){ __cloudActive=!!cloud; __remoteActive=!!remote; },
+  save: function(){ if(OAI) try{ return OAI.writeStore(DATA); }catch(_){} },
+  aiReady: aiReady, navTo: navTo, notify: notify, esc: esc, addMsg: addMsg, openProj: openProj,
+  quickNewChat: quickNewChat, openPal: openPal, closePal: closePal, toggleVoice: toggleVoice,
+  speak: speak, setNetwork: setNetwork, updateActiveAiHeader: updateActiveAiHeader,
+  updateChatHdr: updateChatHdr, cursorSay: cursorSay, cursorState: cursorState,
+  focusComposer: function(text){ navTo('v-chat'); var i=$('msg-inp'); if(!i) return; if(text!=null){ i.value=text; resizeInp(i); } setTimeout(function(){ try{ i.focus(); i.setSelectionRange(i.value.length,i.value.length); }catch(_){} },90); },
+};
+
 })();
 
 </script>
 
 <!-- O-AI Cursor — see src/cursor.html + main.js createCursorWindow(). -->
 
-<!-- ═══════════════ JARVIS HUD — arc-reactor interface overlay ═══════════════ -->
-<style>
-#jarvis-hud{position:fixed;top:64px;right:22px;width:148px;height:148px;z-index:9000;display:none;cursor:grab;pointer-events:auto;filter:drop-shadow(0 0 14px rgba(0,200,255,.35));transition:filter .4s ease;}
-#jarvis-hud.jon{display:block;}
-#jarvis-hud:active{cursor:grabbing;}
-#jarvis-hud .jh-svg{width:100%;height:100%;overflow:visible;}
-#jarvis-hud .jcore{fill:#00d9ff;filter:drop-shadow(0 0 8px #00d9ff);transform-origin:center;animation:jcorepulse 2.6s ease-in-out infinite;}
-#jarvis-hud .jring{fill:none;stroke:#16c8ff;transform-origin:center;}
-#jarvis-hud .jring-outer{stroke:rgba(90,210,255,.55);stroke-width:1.2;animation:jspin 18s linear infinite;}
-#jarvis-hud .jring-mid{stroke:rgba(0,217,255,.7);stroke-width:1.6;animation:jspin-r 9s linear infinite;}
-#jarvis-hud .jring-inner{stroke:rgba(120,235,255,.85);stroke-width:1;animation:jspin 5s linear infinite;}
-#jarvis-hud .jtick{stroke:rgba(90,210,255,.6);stroke-width:1.4;transform-origin:center;animation:jspin 30s linear infinite;}
-#jarvis-hud .jsweep{transform-origin:center;animation:jspin-r 3.2s linear infinite;}
-#jarvis-hud .jhex{fill:none;stroke:rgba(0,217,255,.45);stroke-width:.8;transform-origin:center;animation:jspin 22s linear infinite reverse;}
-#jarvis-hud .jbar{fill:#16e0ff;transform-origin:center bottom;opacity:.85;}
-#jarvis-hud .jwave{opacity:0;transition:opacity .3s;}
-#jarvis-hud .jlabel{fill:rgba(140,235,255,.9);font-family:'JetBrains Mono',monospace;font-size:7px;letter-spacing:1.5px;text-anchor:middle;text-transform:uppercase;}
-@keyframes jspin{to{transform:rotate(360deg);}}
-@keyframes jspin-r{to{transform:rotate(-360deg);}}
-@keyframes jcorepulse{0%,100%{transform:scale(1);opacity:.95;}50%{transform:scale(1.12);opacity:.6;}}
-@keyframes jbarup{0%,100%{transform:scaleY(.25);}50%{transform:scaleY(1);}}
-/* ── State tints ── */
-#jarvis-hud.jstate-listening{filter:drop-shadow(0 0 20px rgba(0,255,180,.55));}
-#jarvis-hud.jstate-listening .jcore{fill:#00ffb0;filter:drop-shadow(0 0 10px #00ffb0);animation-duration:1.1s;}
-#jarvis-hud.jstate-listening .jring{stroke:#00ffb0;}
-#jarvis-hud.jstate-listening .jring-mid{animation-duration:3.5s;}
-#jarvis-hud.jstate-speaking .jwave{opacity:1;}
-#jarvis-hud.jstate-speaking .jcore{animation-duration:.8s;}
-#jarvis-hud.jstate-speaking .jbar{animation:jbarup .7s ease-in-out infinite;}
-#jarvis-hud.jstate-thinking{filter:drop-shadow(0 0 18px rgba(255,180,0,.5));}
-#jarvis-hud.jstate-thinking .jcore{fill:#ffb400;filter:drop-shadow(0 0 9px #ffb400);}
-#jarvis-hud.jstate-thinking .jring{stroke:#ffb400;}
-#jarvis-hud.jstate-thinking .jring-mid{animation-duration:2.2s;}
-#jarvis-hud.jstate-thinking .jring-inner{animation-duration:1.4s;}
-/* ── Boot overlay ── */
-#jarvis-boot{position:fixed;inset:0;z-index:9500;background:radial-gradient(ellipse at center,#021018 0%,#000 75%);display:none;align-items:center;justify-content:center;flex-direction:column;}
-#jarvis-boot.jbooting{display:flex;animation:jbootfade 0s;}
-#jarvis-boot .jb-reactor{width:240px;height:240px;filter:drop-shadow(0 0 30px rgba(0,217,255,.6));}
-#jarvis-boot .jb-text{margin-top:34px;font-family:'JetBrains Mono',monospace;color:#5af2ff;font-size:13px;letter-spacing:3px;text-align:center;min-height:60px;text-shadow:0 0 10px rgba(0,217,255,.5);}
-#jarvis-boot .jb-line{opacity:0;animation:jbline .5s forwards;}
-#jarvis-boot .jb-bar{margin-top:20px;width:280px;height:2px;background:rgba(0,217,255,.15);border-radius:2px;overflow:hidden;}
-#jarvis-boot .jb-bar i{display:block;height:100%;width:0;background:#00d9ff;box-shadow:0 0 10px #00d9ff;animation:jbfill 2.6s ease-out forwards;}
-@keyframes jbline{to{opacity:1;}}
-@keyframes jbfill{to{width:100%;}}
-@keyframes jbootout{to{opacity:0;visibility:hidden;}}
-#jarvis-boot.jb-done{animation:jbootout .6s forwards;}
-</style>
-
-<div id="jarvis-hud" title="O-AI — JARVIS mode (drag to move)">
-  <svg class="jh-svg" viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
-    <g class="jtick">
-      <line x1="50" y1="3" x2="50" y2="9"/><line x1="50" y1="91" x2="50" y2="97"/>
-      <line x1="3" y1="50" x2="9" y2="50"/><line x1="91" y1="50" x2="97" y2="50"/>
-      <line x1="18" y1="18" x2="22" y2="22"/><line x1="78" y1="78" x2="82" y2="82"/>
-      <line x1="82" y1="18" x2="78" y2="22"/><line x1="22" y1="78" x2="18" y2="82"/>
-    </g>
-    <circle class="jring jring-outer" cx="50" cy="50" r="46" stroke-dasharray="3 5"/>
-    <circle class="jring jring-mid"   cx="50" cy="50" r="38" stroke-dasharray="20 8"/>
-    <polygon class="jhex" points="50,16 79,33 79,67 50,84 21,67 21,33"/>
-    <circle class="jring jring-inner" cx="50" cy="50" r="27" stroke-dasharray="2 4"/>
-    <g class="jsweep"><path d="M50 50 L50 12 A38 38 0 0 1 78 30 Z" fill="rgba(0,217,255,.10)"/></g>
-    <g class="jwave">
-      <rect class="jbar" x="36" y="58" width="2.4" height="10" rx="1" style="animation-delay:0s"/>
-      <rect class="jbar" x="42" y="54" width="2.4" height="18" rx="1" style="animation-delay:.12s"/>
-      <rect class="jbar" x="48" y="50" width="2.4" height="26" rx="1" style="animation-delay:.04s"/>
-      <rect class="jbar" x="54" y="54" width="2.4" height="18" rx="1" style="animation-delay:.18s"/>
-      <rect class="jbar" x="60" y="58" width="2.4" height="10" rx="1" style="animation-delay:.09s"/>
-    </g>
-    <circle class="jcore" cx="50" cy="50" r="8"/>
-    <text class="jlabel" x="50" y="50" dy="22">O-AI</text>
-  </svg>
-</div>
-
-<div id="jarvis-boot">
-  <svg class="jb-reactor" viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
-    <circle class="jring jring-outer" cx="50" cy="50" r="46" stroke-dasharray="3 5"/>
-    <circle class="jring jring-mid"   cx="50" cy="50" r="38" stroke-dasharray="20 8"/>
-    <polygon class="jhex" points="50,16 79,33 79,67 50,84 21,67 21,33"/>
-    <circle class="jring jring-inner" cx="50" cy="50" r="27" stroke-dasharray="2 4"/>
-    <circle class="jcore" cx="50" cy="50" r="9"/>
-  </svg>
-  <div class="jb-text" id="jb-text"></div>
-  <div class="jb-bar"><i></i></div>
-</div>
+<!-- New UI layer: shared modules + the glue that wires them into this window. -->
+<script src="/core/models/catalog.js"></script>
+<script src="/core/scheduler/timeparse.js"></script>
+<script src="/src/ui/markdown.js"></script>
+<script src="/src/ui/companion.js"></script>
+<script src="/src/ui/app-ui.js"></script>
 </body>
 </html>

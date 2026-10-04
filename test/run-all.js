@@ -46,6 +46,9 @@ const SUITES = [
   { id: 'providers', file: 'providers_test.js', area: 'Cloud providers: reasoning split, think filter, streaming, retries (live-extracted)' },
   { id: 'scheduler', file: 'scheduler_test.js', area: 'Reminders: natural-language time parsing + persistent scheduler' },
   { id: 'calls', file: 'calls_test.js', area: 'Reach me: Instagram call safety gates, injection, fallback' },
+  { id: 'markdown', file: 'markdown_test.js', area: 'Chat markdown renderer: escaping, fences, tables, links, reasoning split' },
+  { id: 'companion', file: 'companion_test.js', area: 'Companion: mood/state resolution, blink timing' },
+  { id: 'ui_integrity', file: 'ui_integrity_test.js', area: 'Console UI: renderer parses, ids/bridge/preload wired, settings complete, on-brand' },
 ];
 
 // Quality gates — release is blocked unless every one holds.

@@ -1,0 +1,32 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "design-system-font",
+        "value": "bricolage grotesque",
+        "createdAt": "2026-10-04T15:27:57.389Z",
+        "reason": "O-AI brand display/UI face per the shipped Console website + project memory; DESIGN.md here is the Notion structure-only reference (user rule: copy structure, not skin)"
+      },
+      {
+        "rule": "design-system-font",
+        "value": "jetbrains mono",
+        "createdAt": "2026-10-04T15:27:57.716Z",
+        "reason": "O-AI brand mono face (labels/numbers/code) per the shipped Console website + project memory; DESIGN.md is a structure-only reference"
+      },
+      {
+        "rule": "design-system-font",
+        "value": "dm sans",
+        "createdAt": "2026-10-04T20:52:04.757Z",
+        "reason": "Alias only: @font-face 'DM Sans' points at the bundled Bricolage Grotesque file to re-route ~100 legacy references; no new typeface ships"
+      },
+      {
+        "rule": "design-system-font",
+        "value": "cormorant garamond",
+        "createdAt": "2026-10-04T20:52:05.074Z",
+        "reason": "Alias only: @font-face 'Cormorant Garamond' points at the bundled Bricolage Grotesque file to re-route legacy references; no new typeface ships"
+      }
+    ]
+  }
+}
