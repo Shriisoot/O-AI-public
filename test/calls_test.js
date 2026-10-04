@@ -1,0 +1,152 @@
+// O-AI "call the owner" (core/calls/instagram-caller.js). Run: node test/calls_test.js
+'use strict';
+const { createSuite } = require('./framework');
+const C = require('../core/calls/instagram-caller');
+
+// ── fake Electron ────────────────────────────────────────────────────
+function fakeElectron(opt) {
+  const o = Object.assign({ linked: true, finalUrl: 'https://www.instagram.com/direct/t/123/', clickFound: true, openChild: true, typed: true }, opt || {});
+  const windows = [];
+  const ses = {
+    reqHandler: null, checkHandler: null, cleared: false,
+    setPermissionRequestHandler(fn) { this.reqHandler = fn; },
+    setPermissionCheckHandler(fn) { this.checkHandler = fn; },
+    cookies: { get: async () => (o.linked ? [{ name: 'sessionid', value: 'abc' }] : []) },
+    clearStorageData: async function () { ses.cleared = true; },
+  };
+  class BW {
+    constructor(opts) {
+      this.opts = opts; this.destroyed = false; this.handlers = {}; this.url = '';
+      const self = this;
+      this.webContents = {
+        session: ses, openHandler: null, wcHandlers: {}, scripts: [], inputs: [],
+        setWindowOpenHandler(fn) { this.openHandler = fn; },
+        on(ev, fn) { this.wcHandlers[ev] = fn; },
+        getURL() { return self.url; },
+        async executeJavaScript(src) {
+          this.scripts.push(src);
+          if (/clickable\(el\)/.test(src)) {
+            if (o.clickFound && o.openChild && this.wcHandlers['did-create-window']) { const c = new BW({}); this.wcHandlers['did-create-window'](c); }
+            return { clicked: o.clickFound, via: o.clickFound ? 'svg[aria-label="Audio call"]' : null };
+          }
+          if (/insertText/.test(src)) return { typed: o.typed };
+          return false;
+        },
+        sendInputEvent(e) { this.inputs.push(e); },
+      };
+      windows.push(this);
+    }
+    loadURL(u) { this.url = o.finalUrl; this.loaded = u; return Promise.resolve(); }
+    on(ev, fn) { this.handlers[ev] = fn; }
+    isDestroyed() { return this.destroyed; }
+    destroy() { if (!this.destroyed) { this.destroyed = true; if (this.handlers.closed) this.handlers.closed(); } }
+    focus() {}
+  }
+  const ipc = { handlers: {}, on(n, fn) { this.handlers[n] = fn; } };
+  let clock = new Date(2026, 9, 5, 12, 0).getTime();
+  const deps = { BrowserWindow: BW, session: { fromPartition: (p) => { ses.partition = p; return ses; } }, ipcMain: ipc,
+    now: () => clock, sleep: async (ms) => { clock += ms; }, synthWav: async () => 'UklGRg==' };
+  return { deps, windows, ses, ipc, setClock: (t) => { clock = t; }, getClock: () => clock };
+}
+
+createSuite('calls').run(async (s) => {
+  // ── handles ──
+  s.ok('valid handle', C.isValidHandle('sankalp.kulkarni_24'));
+  s.ok('@ prefix ok', C.isValidHandle('@owner'));
+  ['a b', '../x', 'x/y', 'a'.repeat(31), '', '.dot', 'dot.', 'a..b', '😀', '<script>', null].forEach(h =>
+    s.ok('invalid handle ' + JSON.stringify(h), !C.isValidHandle(h)));
+  s.eq('cleanHandle', C.cleanHandle('  @Owner.Name '), 'owner.name');
+  s.eq('dmUrl', C.dmUrl('@Owner'), 'https://ig.me/m/owner');
+
+  // ── quiet hours ──
+  const at = (h, m) => new Date(2026, 9, 5, h, m);
+  s.ok('23:30 inside 23:00-07:00', C.inQuietHours(at(23, 30), '23:00', '07:00'));
+  s.ok('03:00 inside wrap', C.inQuietHours(at(3, 0), '23:00', '07:00'));
+  s.ok('07:00 is the end (not quiet)', !C.inQuietHours(at(7, 0), '23:00', '07:00'));
+  s.ok('22:59 not quiet', !C.inQuietHours(at(22, 59), '23:00', '07:00'));
+  s.ok('non-wrapping 13:00-14:00', C.inQuietHours(at(13, 30), '13:00', '14:00') && !C.inQuietHours(at(14, 0), '13:00', '14:00'));
+  s.ok('equal start/end = never', !C.inQuietHours(at(3, 0), '05:00', '05:00'));
+  s.ok('bad input = never', !C.inQuietHours(at(3, 0), 'x', '07:00'));
+
+  // ── rate limit ──
+  const H = 3600000, now = 10 * H;
+  s.ok('no history → ok', C.canCall([], now).ok);
+  let g = C.canCall([now - 50 * 60000, now - 40 * 60000, now - 30 * 60000], now);
+  s.ok('3 in last hour → blocked, retry when oldest expires', !g.ok && g.reason === 'rate-limit' && g.retryAtMs === now - 50 * 60000 + H);
+  g = C.canCall([now - 2 * 60000], now);
+  s.ok('2 min ago → too soon, retry at +5min', !g.ok && g.reason === 'too-soon' && g.retryAtMs === now + 3 * 60000);
+  s.ok('old calls ignored', C.canCall([now - 3 * H, now - 2 * H, now - 1.5 * H], now).ok);
+  s.ok('custom limits', !C.canCall([now - 20 * 60000], now, { maxPerHour: 1 }).ok);
+
+  // ── generated scripts are valid JS and injection-safe ──
+  const nasty = 'He said "hi" `back`tick </script><script>alert(1)</script>   line ${x} \\ end';
+  const inj = C.buildAudioInjection('QUJD', { gapMs: 900 });
+  s.ok('audio injection parses', (() => { try { new Function(inj); return true; } catch (e) { return false; } })());
+  s.ok('audio injection is idempotent (flag guard)', /__oaiVoiceMic/.test(inj));
+  s.ok('audio injection keeps original for video-only', /return orig\(c\)/.test(inj));
+  const big = 'A'.repeat(2 * 1024 * 1024);
+  s.ok('2MB base64 still parses', (() => { try { new Function(C.buildAudioInjection(big)); return true; } catch (e) { return false; } })());
+  s.ok('hostile base64 cannot break out', (() => { try { new Function(C.buildAudioInjection(nasty)); return true; } catch (e) { return false; } })());
+  const ty = C.buildTypeScript(nasty);
+  s.ok('type script parses with hostile text', (() => { try { new Function(ty); return true; } catch (e) { return false; } })());
+  s.ok('hostile text embedded as data, not code', ty.includes(JSON.stringify(nasty)));
+  s.ok('click script parses', (() => { try { new Function(C.buildClickScript()); return true; } catch (e) { return false; } })());
+  s.ok('click script parses with hostile selector list', (() => { try { new Function(C.buildClickScript([nasty])); return true; } catch (e) { return false; } })());
+
+  // ── Electron flow with fakes ──
+  let F = fakeElectron();
+  let caller = C.createInstagramCaller(F.deps);
+  let r = await caller.call({ to: 'not a handle', message: 'x' });
+  s.ok('invalid target rejected before any window opens', !r.ok && /invalid/.test(r.detail) && F.windows.length === 0);
+
+  F = fakeElectron(); caller = C.createInstagramCaller(F.deps);
+  r = await caller.call({ to: 'owner', message: 'x', history: [F.getClock() - 60000] });
+  s.ok('rate-limited (just called) — no window', !r.ok && /just now/.test(r.detail) && F.windows.length === 0);
+
+  F = fakeElectron(); F.setClock(new Date(2026, 9, 5, 23, 30).getTime()); caller = C.createInstagramCaller(F.deps);
+  r = await caller.call({ to: 'owner', message: 'x', quietStart: '23:00', quietEnd: '07:00' });
+  s.ok('quiet hours block non-urgent', !r.ok && /quiet/.test(r.detail) && F.windows.length === 0);
+
+  F = fakeElectron({ linked: false }); F.setClock(new Date(2026, 9, 5, 23, 30).getTime()); caller = C.createInstagramCaller(F.deps);
+  r = await caller.call({ to: 'owner', message: 'x', quietStart: '23:00', quietEnd: '07:00', urgent: true });
+  s.ok('urgent passes quiet hours; then not linked → no window', !r.ok && /not linked/.test(r.detail) && F.windows.length === 0);
+
+  F = fakeElectron({ finalUrl: 'https://www.instagram.com/accounts/login/' }); caller = C.createInstagramCaller(F.deps);
+  r = await caller.call({ to: 'owner', message: 'x' });
+  s.ok('logged-out redirect → clear error', !r.ok && /not logged in/.test(r.detail));
+  s.ok('…and every window was closed', F.windows.length > 0 && F.windows.every(w => w.destroyed));
+
+  F = fakeElectron(); caller = C.createInstagramCaller(F.deps);
+  r = await caller.call({ to: '@Owner', message: 'Take your meds', ringMs: 3000, talkMs: 3000 });
+  s.ok('happy path: placed a call', r.ok && r.method === 'call');
+  s.ok('loaded the OWNER thread only', F.windows[0].loaded === 'https://ig.me/m/owner');
+  s.ok('call windows opened hidden', F.windows.every(w => w.opts.show === false || w.opts.show === undefined));
+  s.ok('all call windows closed afterwards', F.windows.every(w => w.destroyed));
+  s.ok('isolated partition', F.ses.partition === C.PARTITION);
+  s.ok('history recorded', caller.history().length === 1);
+
+  F = fakeElectron({ clickFound: false }); caller = C.createInstagramCaller(F.deps);
+  r = await caller.call({ to: 'owner', message: 'Standup in 5', ringMs: 1000, talkMs: 1000 });
+  s.ok('no call button → DM fallback', r.ok && r.method === 'dm');
+  s.ok('DM text typed', F.windows[0].webContents.scripts.some(x => x.includes('Standup in 5')));
+
+  F = fakeElectron({ clickFound: false, typed: false }); caller = C.createInstagramCaller(F.deps);
+  r = await caller.call({ to: 'owner', message: 'x', ringMs: 1000, talkMs: 1000 });
+  s.ok('nothing found → honest failure, windows closed', !r.ok && r.method === 'none' && F.windows.every(w => w.destroyed));
+
+  // ── permission + injection channel ──
+  F = fakeElectron(); caller = C.createInstagramCaller(F.deps);
+  await caller.status();
+  const grant = (perm, url) => { let v = null; F.ses.reqHandler({ getURL: () => url }, perm, (x) => { v = x; }, { requestingUrl: url }); return v; };
+  s.ok('media granted to instagram.com', grant('media', 'https://www.instagram.com/direct/t/1/') === true);
+  s.ok('media denied to other sites', grant('media', 'https://evil.example/') === false);
+  s.ok('notifications denied even on instagram', grant('notifications', 'https://www.instagram.com/') === false);
+  s.ok('lookalike host denied', grant('media', 'https://www.instagram.com.evil.io/') === false);
+  const ask = (sessionObj) => { const e = { sender: { session: sessionObj } }; F.ipc.handlers['ig-call-injection'](e); return e.returnValue; };
+  s.eq('no injection outside a call', ask(F.ses), '');
+  s.eq('foreign session never gets it', ask({}), '');
+  const linkR = await caller.openLogin();
+  s.ok('openLogin opens a VISIBLE window at the login page', linkR.ok && F.windows.some(w => w.opts.show === true && /accounts\/login/.test(w.loaded)));
+  const un = await caller.unlink();
+  s.ok('unlink clears the isolated session', un.ok && F.ses.cleared);
+});

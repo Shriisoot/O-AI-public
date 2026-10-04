@@ -42,6 +42,10 @@ const SUITES = [
   { id: 'reactive', file: 'reactive_agent_test.js', area: 'Reactive agent: next-action parse + loop guards (live-extracted)' },
   { id: 'backend_fetch', file: 'backend_fetch_test.js', area: 'Backend fetchUrl: bounded redirects (live-extracted)' },
   { id: 'integrations', file: 'integrations_test.js', area: 'Integrations: Firebase sync typed-values/rules + Search Console date math' },
+  { id: 'catalog', file: 'catalog_test.js', area: 'Model catalog: NVIDIA NIM ids, param parsing, high-end gate' },
+  { id: 'providers', file: 'providers_test.js', area: 'Cloud providers: reasoning split, think filter, streaming, retries (live-extracted)' },
+  { id: 'scheduler', file: 'scheduler_test.js', area: 'Reminders: natural-language time parsing + persistent scheduler' },
+  { id: 'calls', file: 'calls_test.js', area: 'Reach me: Instagram call safety gates, injection, fallback' },
 ];
 
 // Quality gates — release is blocked unless every one holds.

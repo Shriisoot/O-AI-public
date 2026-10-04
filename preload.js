@@ -54,10 +54,16 @@ contextBridge.exposeInMainWorld('oai', {
   generateImage:  o=>ipcRenderer.invoke('generate-image',o),
   // AI
   chat:               o=>ipcRenderer.invoke('chat',o),
-  // Streaming chat: same result as chat(), but the local model's tokens also arrive live on the
-  // 'chat-token' channel (subscribe via onChatToken) so voice can speak sentence-by-sentence.
+  // Streaming chat: same result as chat(), but answer tokens arrive live on 'chat-token' (local
+  // AND cloud brains) and any chain-of-thought on 'chat-reasoning' — kept separate so the voice
+  // pipeline, which only hears chat-token, can never speak a model's private reasoning.
   chatStream:         o=>ipcRenderer.invoke('chat-stream',o),
   onChatToken:        cb=>{ const h=(_,d)=>{ try{ cb(d); }catch(_){} }; ipcRenderer.on('chat-token',h); return ()=>ipcRenderer.removeListener('chat-token',h); },
+  onChatReasoning:    cb=>{ const h=(_,d)=>{ try{ cb(d); }catch(_){} }; ipcRenderer.on('chat-reasoning',h); return ()=>ipcRenderer.removeListener('chat-reasoning',h); },
+  // Which brain is answering (cloud/remote/local/none + model label, tier, highEnd) — and a push
+  // whenever that changes (key saved, model loaded, network toggled).
+  brainStatus:        ()=>ipcRenderer.invoke('brain-status'),
+  onBrainChanged:     cb=>{ const h=(_,d)=>{ try{ cb(d); }catch(_){} }; ipcRenderer.on('brain-changed',h); return ()=>ipcRenderer.removeListener('brain-changed',h); },
   // Remote compute (offload to another PC/VPS the user controls)
   remoteGet:          ()=>ipcRenderer.invoke('remote-get'),
   remoteSet:          o=>ipcRenderer.invoke('remote-set',o),
@@ -236,4 +242,21 @@ contextBridge.exposeInMainWorld('oai', {
   cursorState:  (state)    => ipcRenderer.send('cursor-state',  { state: String(state || 'idle') }),
   cursorToggle: (on)       => ipcRenderer.invoke('cursor-toggle', { on }),
   cursorStatus: ()         => ipcRenderer.invoke('cursor-status'),
+  // Reminders (main-process scheduler — fires even when the window is hidden).
+  scheduleAdd:    o  => ipcRenderer.invoke('schedule-add', o || {}),
+  scheduleParse:  t  => ipcRenderer.invoke('schedule-parse', { text: String(t || '') }),
+  scheduleList:   () => ipcRenderer.invoke('schedule-list'),
+  scheduleCancel: id => ipcRenderer.invoke('schedule-cancel', { id }),
+  scheduleSnooze: (id, ms) => ipcRenderer.invoke('schedule-snooze', { id, ms }),
+  onScheduleChanged: cb => { const h=(_,d)=>{ try{ cb(d); }catch(_){} }; ipcRenderer.on('schedule-changed', h); return () => ipcRenderer.removeListener('schedule-changed', h); },
+  onReminderFired:   cb => { const h=(_,d)=>{ try{ cb(d); }catch(_){} }; ipcRenderer.on('reminder-fired', h); return () => ipcRenderer.removeListener('reminder-fired', h); },
+  // Reach me: O-AI phones the owner via a linked spare Instagram (frontier models only).
+  reachGet:      () => ipcRenderer.invoke('reach-get'),
+  reachSet:      o  => ipcRenderer.invoke('reach-set', o || {}),
+  reachLink:     () => ipcRenderer.invoke('reach-link'),
+  reachUnlink:   () => ipcRenderer.invoke('reach-unlink'),
+  reachTest:     () => ipcRenderer.invoke('reach-test'),
+  reachEscalate: o  => ipcRenderer.invoke('reach-escalate', o || {}),
+  onReachResult: cb => { const h=(_,d)=>{ try{ cb(d); }catch(_){} }; ipcRenderer.on('reach-call-result', h); return () => ipcRenderer.removeListener('reach-call-result', h); },
+  presenceStatus: () => ipcRenderer.invoke('presence-status'),
 });

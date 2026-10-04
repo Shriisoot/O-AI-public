@@ -1163,6 +1163,138 @@ ipcMain.handle('tts-kokoro', async (_, { text, voice, speed }) => {
   } catch (e) { return { ok:false, error: e.message }; }
 });
 
+// ══════════════════════════════════════════════════════════════════════════
+// REMINDERS + "REACH ME". The scheduler lives in the main process so reminders fire even
+// when the window is hidden, and survive restarts (jobs persist in the store). With a
+// FRONTIER model active and a linked spare Instagram account, O-AI can phone the owner —
+// for explicit "call me at 6" requests, or to escalate when something needs them while
+// they are away from the PC (OS idle/locked). Every call goes through _reachCall: owner-only
+// target, frontier-brain gate, rate limits, quiet hours.
+// ══════════════════════════════════════════════════════════════════════════
+const OAITime = require('./core/scheduler/timeparse');
+const { createScheduler } = require('./core/scheduler/scheduler');
+const IGCall = require('./core/calls/instagram-caller');
+const REACH_DEFAULTS = { enabled: false, ownerHandle: '', quietStart: '23:00', quietEnd: '07:00', awayCall: true, awayMinutes: 10, callHistory: [] };
+function reachConfig() { const s = readStore() || {}; return Object.assign({}, REACH_DEFAULTS, s.reachMe || {}); }
+function saveReachConfig(c) { const s = readStore() || {}; s.reachMe = c; writeStore(s); flushStoreSync(); }
+let _scheduler = null, _igCaller = null;
+async function _synthWavB64(text) {
+  try {
+    const tts = await getKokoroTTS(); if (!tts) return null;
+    const audio = await tts.generate(String(text || '').slice(0, 600), { voice: 'af_heart', speed: 0.95 });
+    const wav = audio && typeof audio.toWav === 'function' ? audio.toWav() : null;
+    return wav ? Buffer.from(wav).toString('base64') : null;
+  } catch (_) { return null; }
+}
+function igCaller() {
+  if (!_igCaller) _igCaller = IGCall.createInstagramCaller({ BrowserWindow, session: require('electron').session, ipcMain, log, synthWav: _synthWavB64 });
+  return _igCaller;
+}
+function _presence() {
+  const c = reachConfig();
+  let state = 'unknown', idleSec = 0;
+  try { idleSec = powerMonitor.getSystemIdleTime(); state = powerMonitor.getSystemIdleState(Math.max(60, (c.awayMinutes || 10) * 60)); } catch (_) {}
+  return { state, idleSec, away: state === 'idle' || state === 'locked' };
+}
+function _sendMain(ch, d) { try { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(ch, d); } catch (_) {} }
+function _toast(title, body) {
+  try {
+    if (!Notification.isSupported()) return;
+    const n = new Notification({ title, body: String(body || '').slice(0, 240) });
+    n.on('click', () => { try { if (mainWindow) { mainWindow.show(); mainWindow.focus(); } } catch (_) {} });
+    n.show();
+  } catch (_) {}
+}
+async function _reachCall(message, opts) {
+  const o = Object.assign({ urgent: false, reason: 'reminder' }, opts || {});
+  const c = reachConfig();
+  if (!c.enabled) return { ok: false, method: 'none', detail: 'Reach me is off' };
+  if (!IGCall.isValidHandle(c.ownerHandle)) return { ok: false, method: 'none', detail: 'no Instagram username set for you' };
+  const brain = await _activeBrain();
+  if (!brain.highEnd) return { ok: false, method: 'none', detail: 'calling needs a frontier model active — ' + (brain.label || 'no model') + ' isn\'t one' };
+  _toast('O-AI is calling you', 'On Instagram — ' + String(message).slice(0, 120));
+  const r = await igCaller().call({ to: c.ownerHandle, message, urgent: o.urgent, quietStart: c.quietStart, quietEnd: c.quietEnd, history: c.callHistory || [] });
+  if (r.method && r.method !== 'none') { const c2 = reachConfig(); c2.callHistory = (c2.callHistory || []).concat(r.attemptedAt).slice(-20); saveReachConfig(c2); }
+  log('[reach] ' + o.reason + ' → ' + r.method + ': ' + r.detail);
+  return r;
+}
+const _jobView = (j) => Object.assign({}, j, { whenLabel: OAITime.formatWhen(j.at), repeat: OAITime.describeRecurrence(j.recurrence) });
+function _emitSchedule() { if (_scheduler) _sendMain('schedule-changed', { jobs: _scheduler.list().map(_jobView) }); }
+async function _fireJob(job) {
+  const text = job.text || 'Your reminder';
+  _toast((job.kind === 'call' ? 'O-AI · call' : 'O-AI · reminder') + (job.missed ? ' (missed while O-AI was closed)' : ''), text);
+  _sendMain('reminder-fired', { job: _jobView(job) });
+  setTimeout(_emitSchedule, 50);
+  if (job.missed) return;                                 // never place a late call for a stale reminder
+  const p = _presence(), c = reachConfig();
+  if (job.kind === 'call' || (c.enabled && c.awayCall && p.away)) {
+    const r = await _reachCall(text, { urgent: !!job.urgent, reason: job.kind === 'call' ? 'scheduled call' : 'away reminder' });
+    _sendMain('reach-call-result', { jobId: job.id, result: r });
+  }
+}
+function startScheduler() {
+  if (_scheduler) return;
+  _scheduler = createScheduler({
+    load: () => (((readStore() || {}).schedule) || {}).jobs || [],
+    save: (jobs) => { const s = readStore() || {}; s.schedule = { jobs }; writeStore(s); },
+    now: Date.now,
+    fire: _fireJob,
+  });
+  _scheduler.start();
+}
+function _validRecurrence(r) {
+  if (!r || typeof r !== 'object') return null;
+  if (r.kind === 'daily' || r.kind === 'weekdays') return { kind: r.kind };
+  if (r.kind === 'weekly' && Number.isInteger(r.dow) && r.dow >= 0 && r.dow <= 6) return { kind: 'weekly', dow: r.dow };
+  if (r.kind === 'every' && Number(r.ms) >= 60000) return { kind: 'every', ms: Math.round(Number(r.ms)) };
+  return null;
+}
+function scheduleAdd(d) {
+  if (!_scheduler) return { ok: false, error: 'scheduler not ready' };
+  const at = Number(d && d.at);
+  if (!Number.isFinite(at) || at < Date.now() - 60000 || at > Date.now() + 366 * 86400000) return { ok: false, error: 'that time isn\'t valid' };
+  const job = _scheduler.add({ kind: d.kind === 'call' ? 'call' : 'remind', text: String(d.text || 'Your reminder').slice(0, 500), at, recurrence: _validRecurrence(d.recurrence), source: d.source || 'ui', urgent: !!d.urgent });
+  _emitSchedule();
+  return { ok: true, job: _jobView(job) };
+}
+ipcMain.handle('schedule-add', (_, d) => { try { return scheduleAdd(d || {}); } catch (e) { return { ok: false, error: e.message }; } });
+ipcMain.handle('schedule-parse', (_, d) => ({ ok: true, intent: OAITime.parseIntent(String((d && d.text) || ''), new Date()) }));
+ipcMain.handle('schedule-list', () => ({ ok: true, jobs: _scheduler ? _scheduler.list().map(_jobView) : [] }));
+ipcMain.handle('schedule-cancel', (_, d) => { const ok = !!(_scheduler && _scheduler.cancel(String((d && d.id) || ''))); _emitSchedule(); return { ok }; });
+ipcMain.handle('schedule-snooze', (_, d) => { const j = _scheduler && _scheduler.snooze(String((d && d.id) || ''), Number(d && d.ms) || 600000); _emitSchedule(); return { ok: !!j, job: j ? _jobView(j) : null }; });
+ipcMain.handle('reach-get', async () => {
+  const c = reachConfig(), b = await _activeBrain();
+  let linked = false; try { linked = (await igCaller().status()).linked; } catch (_) {}
+  return { ok: true, enabled: !!c.enabled, ownerHandle: c.ownerHandle || '', quietStart: c.quietStart, quietEnd: c.quietEnd, awayCall: c.awayCall !== false, awayMinutes: c.awayMinutes || 10,
+    linked, eligible: !!b.highEnd, brainLabel: b.label || 'No model', lastCall: (c.callHistory || []).slice(-1)[0] || null };
+});
+ipcMain.handle('reach-set', async (_, d) => {
+  d = d || {}; const c = reachConfig();
+  if (d.ownerHandle != null) { const h = IGCall.cleanHandle(d.ownerHandle); if (h && !IGCall.isValidHandle(h)) return { ok: false, error: 'That doesn\'t look like an Instagram username.' }; c.ownerHandle = h; }
+  ['quietStart', 'quietEnd'].forEach(k => { if (d[k] != null && /^\d{1,2}:\d{2}$/.test(String(d[k]))) c[k] = String(d[k]); });
+  if (d.awayCall != null) c.awayCall = !!d.awayCall;
+  if (d.awayMinutes != null) c.awayMinutes = Math.max(2, Math.min(240, Number(d.awayMinutes) || 10));
+  if (d.enabled != null) {
+    if (d.enabled) {
+      const b = await _activeBrain();
+      if (!b.highEnd) return { ok: false, error: 'Reach me unlocks with a frontier model — e.g. NVIDIA Nemotron 3 Ultra 550B, Kimi K3, Claude Sonnet, GPT-5. Active now: ' + (b.label || 'none') + '.' };
+    }
+    c.enabled = !!d.enabled;
+  }
+  saveReachConfig(c);
+  return { ok: true };
+});
+ipcMain.handle('reach-link', async () => { try { return await igCaller().openLogin(); } catch (e) { return { ok: false, error: e.message }; } });
+ipcMain.handle('reach-unlink', async () => { try { return await igCaller().unlink(); } catch (e) { return { ok: false, error: e.message }; } });
+ipcMain.handle('reach-test', () => _reachCall('Hi, it\'s O-AI. This is a test call — if you can hear this, calling works.', { urgent: true, reason: 'test call' }));
+ipcMain.handle('reach-escalate', async (_, d) => {
+  const c = reachConfig(), p = _presence();
+  if (!c.awayCall) return { ok: false, method: 'none', detail: 'away calls are off' };
+  if (!p.away) return { ok: false, method: 'none', detail: 'you are at the PC' };
+  return _reachCall(String((d && d.message) || 'Something on your PC needs you.').slice(0, 400), { urgent: !!(d && d.urgent), reason: 'escalation: ' + String((d && d.reason) || '').slice(0, 60) });
+});
+ipcMain.handle('presence-status', () => Object.assign({ ok: true }, _presence()));
+
 // ── PC scan state ─────────────────────────────────────────────────
 let activeScan = false;
 let scanData = null;
@@ -1234,16 +1366,25 @@ function startLocalServer(callback) {
   if (_httpPort) { callback(_httpPort); return; }
   const http2 = require('http');
   const mime  = { '.html':'text/html', '.js':'application/javascript', '.css':'text/css', '.png':'image/png', '.jpg':'image/jpeg', '.svg':'image/svg+xml', '.ico':'image/x-icon', '.json':'application/json', '.woff2':'font/woff2', '.woff':'font/woff' };
+  // Serves ONLY the app's own UI (src/) and shared browser modules (core/) to the app window.
+  // It used to path.join() any request onto the app folder with CORS '*', so any web page the
+  // user visited could probe the random port and read files — .git, the multi-GB models, etc.
+  const SERVE_ROOTS = [path.join(__dirname, 'src') + path.sep, path.join(__dirname, 'core') + path.sep];
   _httpServer = http2.createServer((req, res) => {
     try {
+      // DNS-rebinding guard: only our own window's origin may talk to this server.
+      const host = String(req.headers.host || '').toLowerCase();
+      if (!/^(localhost|127\.0\.0\.1):\d+$/.test(host)) { res.statusCode = 403; return res.end('Forbidden'); }
+      if (req.method !== 'GET' && req.method !== 'HEAD') { res.statusCode = 405; return res.end('Method not allowed'); }
       let urlPath = req.url.split('?')[0];
+      try { urlPath = decodeURIComponent(urlPath); } catch (_) { res.statusCode = 400; return res.end('Bad request'); }
       if (urlPath === '/' || urlPath === '/index.html') urlPath = '/src/index.html';
-      const filePath = path.join(__dirname, urlPath);
+      const filePath = path.resolve(__dirname, '.' + urlPath);
+      if (!SERVE_ROOTS.some(r => filePath.startsWith(r)) || !mime[path.extname(filePath)]) { res.statusCode = 404; return res.end('Not found'); }
       if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
         const ct = mime[path.extname(filePath)] || 'text/plain';
         res.setHeader('Content-Type', ct);
-        res.setHeader('Access-Control-Allow-Origin', '*');
-        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
         // These headers help Chrome treat localhost as a secure context for Speech API
         res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
         res.setHeader('Cross-Origin-Embedder-Policy', 'require-corp');
@@ -2958,6 +3099,7 @@ app.whenReady().then(() => {
   createWindow();
   createCursorWindow();
   createTray();
+  try { startScheduler(); } catch (e) { log('[scheduler] start failed: ' + e.message); }
   getEngine().catch(console.error);
   startOaiBridge(); // expose local model to the O-AI Chrome extension
   try { if (_fbCfg().phoneLink && _fbCfg().refreshTokenEnc) _startFirebaseRelay(); } catch (_) {} // resume phone link if it was on
@@ -4147,17 +4289,13 @@ async function parseSingleCommand(text) {
     }
   }
 
-  // "remind me in X minutes [to Y]" → Windows scheduled toast notification via PowerShell
-  const remindM = textForParsing.match(/^(?:please\s+)?remind\s+me\s+in\s+(\d+)\s+(minute|min|second|sec|hour|hr)s?(?:\s+to\s+(.+))?$/i);
-  if (remindM && PLT === 'win32') {
-    const amt   = parseInt(remindM[1]);
-    const unit  = remindM[2].toLowerCase();
-    const msg   = (remindM[3] || 'Reminder from O-AI').trim();
-    const secs  = unit.startsWith('h') ? amt * 3600 : unit.startsWith('s') ? amt : amt * 60;
-    const cmd   = `PowerShell -NoProfile -Command "Start-Sleep -Seconds ${secs}; [void][System.Reflection.Assembly]::LoadWithPartialName('System.Windows.Forms'); $n = New-Object System.Windows.Forms.NotifyIcon; $n.Icon = [System.Drawing.SystemIcons]::Information; $n.Visible = $true; $n.ShowBalloonTip(8000, 'O-AI Reminder', '${msg.replace(/'/g,'')}', 'Info'); Start-Sleep -Seconds 10; $n.Dispose()"`;
-    cp.exec(cmd);
-    const label = unit.startsWith('h') ? `${amt} hour${amt>1?'s':''}` : unit.startsWith('s') ? `${amt} second${amt>1?'s':''}` : `${amt} minute${amt>1?'s':''}`;
-    return { type:'cmd', ok:true, result:`Reminder set for ${label}: "${msg}"` };
+  // "remind me … / call me at …" → O-AI's own scheduler (persistent, survives restarts, can
+  // phone you). This used to splice the reminder text into a cmd.exe-quoted PowerShell string,
+  // so a '"' in the message could run arbitrary commands.
+  const remindIntent = OAITime.parseIntent(textForParsing, new Date());
+  if (remindIntent) {
+    const r = scheduleAdd({ kind: remindIntent.kind, text: remindIntent.text, at: remindIntent.when.at, recurrence: remindIntent.when.recurrence, source: 'chat' });
+    if (r.ok) return { type:'cmd', ok:true, result: (remindIntent.kind === 'call' ? 'I\'ll call you ' : 'Reminder set — ') + r.job.whenLabel + (r.job.repeat ? ' (' + r.job.repeat + ')' : '') + ': “' + r.job.text + '”' };
   }
 
   // Weather — open Google weather for a city or generic
@@ -4499,14 +4637,18 @@ function _getJson(targetUrl, token, timeoutMs) {
 // ── Cloud AI providers: run Claude / GPT / Gemini / etc. with the user's own key ──
 // Opt-in. Keys are encrypted at rest (OS keystore). When a cloud provider is the
 // active model, chat routes to it; otherwise we use a remote worker or the local model.
+const OAIModels = require('./core/models/catalog');
 const AI_PROVIDERS = {
-  anthropic:  { label: 'Anthropic (Claude)', host: 'api.anthropic.com', path: '/v1/messages', defaultModel: 'claude-3-5-sonnet-latest', kind: 'anthropic', keyUrl: 'https://console.anthropic.com/settings/keys' },
-  openai:     { label: 'OpenAI (GPT)', host: 'api.openai.com', path: '/v1/chat/completions', defaultModel: 'gpt-4o', kind: 'openai', keyUrl: 'https://platform.openai.com/api-keys' },
-  gemini:     { label: 'Google AI Studio (Gemini)', host: 'generativelanguage.googleapis.com', path: '/v1beta/models/{model}:generateContent', defaultModel: 'gemini-2.0-flash', kind: 'gemini', keyUrl: 'https://aistudio.google.com/app/apikey' },
-  openrouter: { label: 'OpenRouter (many models)', host: 'openrouter.ai', path: '/api/v1/chat/completions', defaultModel: 'anthropic/claude-3.5-sonnet', kind: 'openai', keyUrl: 'https://openrouter.ai/keys' },
-  groq:       { label: 'Groq (fast)', host: 'api.groq.com', path: '/openai/v1/chat/completions', defaultModel: 'llama-3.3-70b-versatile', kind: 'openai', keyUrl: 'https://console.groq.com/keys' },
-  deepseek:   { label: 'DeepSeek', host: 'api.deepseek.com', path: '/chat/completions', defaultModel: 'deepseek-chat', kind: 'openai', keyUrl: 'https://platform.deepseek.com/api_keys' },
+  anthropic:  { label: 'Anthropic (Claude)', host: 'api.anthropic.com', path: '/v1/messages', defaultModel: 'claude-3-5-sonnet-latest', kind: 'anthropic', maxOut: 8192, keyUrl: 'https://console.anthropic.com/settings/keys' },
+  openai:     { label: 'OpenAI (GPT)', host: 'api.openai.com', path: '/v1/chat/completions', defaultModel: 'gpt-4o', kind: 'openai', maxOut: 16384, keyUrl: 'https://platform.openai.com/api-keys' },
+  nvidia:     { label: 'NVIDIA NIM (Nemotron, Kimi, GLM…)', host: 'integrate.api.nvidia.com', path: '/v1/chat/completions', modelsPath: '/v1/models', defaultModel: OAIModels.NVIDIA_DEFAULT_MODEL, kind: 'openai', maxOut: 8192, keyUrl: 'https://build.nvidia.com/settings/api-keys' },
+  gemini:     { label: 'Google AI Studio (Gemini)', host: 'generativelanguage.googleapis.com', path: '/v1beta/models/{model}:generateContent', defaultModel: 'gemini-2.0-flash', kind: 'gemini', maxOut: 8192, keyUrl: 'https://aistudio.google.com/app/apikey' },
+  openrouter: { label: 'OpenRouter (many models)', host: 'openrouter.ai', path: '/api/v1/chat/completions', defaultModel: 'anthropic/claude-3.5-sonnet', kind: 'openai', maxOut: 8192, keyUrl: 'https://openrouter.ai/keys' },
+  groq:       { label: 'Groq (fast)', host: 'api.groq.com', path: '/openai/v1/chat/completions', defaultModel: 'llama-3.3-70b-versatile', kind: 'openai', maxOut: 8192, keyUrl: 'https://console.groq.com/keys' },
+  deepseek:   { label: 'DeepSeek', host: 'api.deepseek.com', path: '/chat/completions', defaultModel: 'deepseek-chat', kind: 'openai', maxOut: 8192, keyUrl: 'https://platform.deepseek.com/api_keys' },
+  xai:        { label: 'xAI (Grok)', host: 'api.x.ai', path: '/v1/chat/completions', defaultModel: 'grok-4', kind: 'openai', maxOut: 8192, keyUrl: 'https://console.x.ai' },
 };
+Object.keys(AI_PROVIDERS).forEach(id => { AI_PROVIDERS[id].id = id; });
 function providersConfig() { const s = readStore() || {}; return s.aiProviders || { active: 'local', keys: {}, models: {} }; }
 // flushStoreSync: an API key/model must survive an IMMEDIATE app close. writeStore() alone only
 // schedules a debounced 500ms disk flush, so "paste key → Save → quit" could lose it entirely.
@@ -4561,9 +4703,96 @@ function _httpsPost(host, pathName, headers, bodyObj, timeoutMs) {
     req.write(payload); req.end();
   });
 }
-function _provErr(r) { if (r.error) return r.error; const j = r.json || {}; const m = (j.error && (j.error.message || j.error.type)) || (typeof j.error === 'string' ? j.error : '') || ('HTTP ' + r.status); return String(m).slice(0, 200); }
-async function callProvider(prov, key, model, messages, maxTokens) {
-  const mt = maxTokens || 1024;
+function _provErr(r) { if (r.error) return r.error; const j = r.json || {}; const m = (j.error && (j.error.message || j.error.type)) || (typeof j.error === 'string' ? j.error : '') || j.detail || j.title || ('HTTP ' + r.status); return String(m).slice(0, 200); }
+
+// Reasoning models (Nemotron, DeepSeek, Kimi, gpt-oss…) either put their chain of thought
+// inline as <think>…</think> or in a separate reasoning_content field. It must never reach
+// the chat bubble, the voice, history, or JSON parsers — split it off at this one chokepoint.
+function _splitReasoning(text) {
+  let s = String(text == null ? '' : text), reasoning = '';
+  const add = (t) => { t = String(t || '').trim(); if (t) reasoning += (reasoning ? '\n\n' : '') + t; };
+  s = s.replace(/<(think|thinking)>([\s\S]*?)<\/\1>/gi, (_, _t, inner) => { add(inner); return ''; });
+  // Orphan close: the chat template opened the think block inside the prompt.
+  const lower = s.toLowerCase(), closeAt = Math.max(lower.lastIndexOf('</think>'), lower.lastIndexOf('</thinking>'));
+  if (closeAt >= 0) { add(s.slice(0, closeAt)); s = s.slice(s.indexOf('>', closeAt) + 1); }
+  // Unclosed open (truncated mid-thought): everything after it is reasoning.
+  const openAt = s.search(/<(think|thinking)>/i);
+  if (openAt >= 0) { add(s.slice(openAt).replace(/<(think|thinking)>/i, '')); s = s.slice(0, openAt); }
+  return { content: s.trim(), reasoning };
+}
+// Streaming version: routes deltas to onAnswer / onThink, holding back a possible partial
+// tag at a chunk boundary so "<thi" + "nk>" is never leaked as answer text.
+function _makeThinkFilter(onAnswer, onThink) {
+  let buf = '', inThink = false;
+  const OPEN = /<(think|thinking)>/i, CLOSE = /<\/(think|thinking)>/i;
+  const partial = (tail) => /^<\/?(t(h(i(n(k(i(n(g)?)?)?)?)?)?)?)?$/i.test(tail);
+  function push(d) {
+    buf += String(d || '');
+    for (let guard = 0; guard < 64; guard++) {
+      const m = buf.match(inThink ? CLOSE : OPEN);
+      const out = inThink ? onThink : onAnswer;
+      if (m) { if (m.index) out(buf.slice(0, m.index)); buf = buf.slice(m.index + m[0].length); inThink = !inThink; continue; }
+      const lt = buf.lastIndexOf('<');
+      if (lt >= 0 && partial(buf.slice(lt))) { if (lt) out(buf.slice(0, lt)); buf = buf.slice(lt); return; }
+      if (buf) out(buf); buf = ''; return;
+    }
+  }
+  return { push, flush() { if (buf) (inThink ? onThink : onAnswer)(buf); buf = ''; } };
+}
+// Server-sent-events POST for OpenAI-compatible streaming. onEvent(json) per "data:" line.
+function _httpsPostSSE(host, pathName, headers, bodyObj, onEvent, timeoutMs) {
+  return new Promise((resolve) => {
+    const https = require('https');
+    const payload = Buffer.from(JSON.stringify(bodyObj || {}));
+    const h = Object.assign({ 'Content-Type': 'application/json', 'Accept': 'text/event-stream', 'Content-Length': payload.length }, headers || {});
+    const req = https.request({ hostname: host, port: 443, path: pathName, method: 'POST', headers: h, timeout: timeoutMs || 180000 }, (res) => {
+      if (res.statusCode !== 200) {
+        let data = ''; res.on('data', c => { data += c; if (data.length > 2e6) req.destroy(); });
+        res.on('end', () => { let j = null; try { j = JSON.parse(data || '{}'); } catch (_) {} resolve({ status: res.statusCode, json: j, raw: data }); });
+        return;
+      }
+      let line = '';
+      res.setEncoding('utf8');
+      res.on('data', (chunk) => {
+        line += chunk;
+        let nl;
+        while ((nl = line.indexOf('\n')) >= 0) {
+          const ln = line.slice(0, nl).replace(/\r$/, ''); line = line.slice(nl + 1);
+          if (!ln.startsWith('data:')) continue;
+          const data = ln.slice(5).trim();
+          if (!data || data === '[DONE]') continue;
+          try { onEvent(JSON.parse(data)); } catch (_) {}
+        }
+      });
+      res.on('end', () => resolve({ status: 200 }));
+      res.on('error', (e) => resolve({ status: 0, error: e.message }));
+    });
+    req.on('error', e => resolve({ status: 0, error: e.message }));
+    req.on('timeout', () => { req.destroy(); resolve({ status: 0, error: 'timed out' }); });
+    req.write(payload); req.end();
+  });
+}
+// GET <models endpoint> for OpenAI-compatible providers → sorted chat-capable ids.
+function _openaiListModels(prov, key) {
+  const modelsPath = prov.modelsPath || prov.path.replace(/\/chat\/completions$/, '/models');
+  return new Promise((resolve) => {
+    const https = require('https');
+    const req = https.request({ hostname: prov.host, port: 443, path: modelsPath, method: 'GET', headers: { 'Authorization': 'Bearer ' + key }, timeout: 15000 }, (res) => {
+      let d = ''; res.on('data', c => { d += c; if (d.length > 8e6) req.destroy(); });
+      res.on('end', () => {
+        let j = null; try { j = JSON.parse(d || '{}'); } catch (_) {}
+        if (res.statusCode !== 200 || !j || !Array.isArray(j.data)) return resolve({ ok: false, error: _provErr({ status: res.statusCode, json: j }) });
+        const ids = j.data.map(m => String((m && m.id) || '')).filter(Boolean).filter(OAIModels.isChatModelId).sort();
+        resolve({ ok: true, models: ids });
+      });
+    });
+    req.on('error', e => resolve({ ok: false, error: e.message }));
+    req.on('timeout', () => { req.destroy(); resolve({ ok: false, error: 'timed out' }); });
+    req.end();
+  });
+}
+async function callProvider(prov, key, model, messages, maxTokens, onToken, onReasoning) {
+  const mt = Math.min(maxTokens || 1024, prov.maxOut || 8192);
   model = _normModelId(model, prov);   // never let a human-typed label reach a URL path / API body
   const msgs = (messages || []).map(m => ({ role: m.role, content: String(m.content || '') }));
   if (prov.kind === 'anthropic') {
@@ -4573,7 +4802,7 @@ async function callProvider(prov, key, model, messages, maxTokens) {
     const body = { model, max_tokens: mt, messages: conv.length ? conv : [{ role: 'user', content: sys || 'Hello' }] };
     if (sys) body.system = sys;
     const r = await _httpsPost(prov.host, prov.path, { 'x-api-key': key, 'anthropic-version': '2023-06-01' }, body, 120000);
-    if (r.status === 200 && r.json && r.json.content) { const b = r.json.content.find(x => x.type === 'text') || r.json.content[0] || {}; return { ok: true, content: b.text || '', via: 'anthropic' }; }
+    if (r.status === 200 && r.json && r.json.content) { const b = r.json.content.find(x => x.type === 'text') || r.json.content[0] || {}; const sp = _splitReasoning(b.text || ''); return { ok: true, content: sp.content, reasoning: sp.reasoning, via: prov.id, provider: prov.id, model }; }
     return { ok: false, error: _provErr(r) };
   }
   if (prov.kind === 'gemini') {
@@ -4601,27 +4830,71 @@ async function callProvider(prov, key, model, messages, maxTokens) {
     if (r.status === 200 && r.json && r.json.candidates) {
       const cand = r.json.candidates[0] || {};
       const text = ((cand.content || {}).parts || []).map(p => p.text).filter(Boolean).join('');
-      if (text) return { ok: true, content: text, via: 'gemini' };
+      if (text) { const sp = _splitReasoning(text); return { ok: true, content: sp.content, reasoning: sp.reasoning, via: prov.id, provider: prov.id, model }; }
       // Empty candidate = safety block or a hit token cap mid-thought; say so instead of "".
       const why = cand.finishReason || (r.json.promptFeedback && r.json.promptFeedback.blockReason) || 'no content';
       return { ok: false, error: 'The reply came back empty (' + String(why).toLowerCase() + ').' };
     }
     return { ok: false, error: _provErr(r) };
   }
-  // OpenAI-compatible: openai / openrouter / groq / deepseek
-  const body = { model, messages: msgs, max_tokens: mt };
-  const r = await _httpsPost(prov.host, prov.path, { 'Authorization': 'Bearer ' + key }, body, 120000);
-  if (r.status === 200 && r.json && r.json.choices) { const text = ((r.json.choices[0] || {}).message || {}).content || ''; return { ok: true, content: text, via: prov.kind }; }
-  return { ok: false, error: _provErr(r) };
+  // OpenAI-compatible: openai / nvidia / openrouter / groq / deepseek / xai.
+  // Strict chat templates (Mistral/Gemma on NIM) reject an assistant turn before the first user
+  // turn — O-AI's local-model persona prefill is exactly that, and cloud models don't need it.
+  const firstUser = msgs.findIndex(m => m.role === 'user');
+  const conv = msgs.filter((m, i) => !(m.role === 'assistant' && (firstUser < 0 || i < firstUser)));
+  const headers = { 'Authorization': 'Bearer ' + key };
+  const tokKey = prov.id === 'openai' ? 'max_completion_tokens' : 'max_tokens';   // o3 / gpt-5 reject max_tokens
+  const stream = typeof onToken === 'function';
+  let streamed = false;
+  const attempt = async (limit) => {
+    const body = { model, messages: conv, [tokKey]: limit };
+    if (!stream) {
+      const r = await _httpsPost(prov.host, prov.path, headers, body, 120000);
+      if (r.status === 200 && r.json && r.json.choices) {
+        const ch = r.json.choices[0] || {}, msg = ch.message || {};
+        const sp = _splitReasoning(msg.content || '');
+        const reasoning = [msg.reasoning_content || msg.reasoning || '', sp.reasoning].filter(Boolean).join('\n\n');
+        return { r, content: sp.content, reasoning, finish: ch.finish_reason };
+      }
+      return { r };
+    }
+    let content = '', reasoning = '', finish = null;
+    const filt = _makeThinkFilter(
+      (t) => { content += t; if (t.trim()) streamed = true; try { onToken(t); } catch (_) {} },
+      (t) => { reasoning += t; if (onReasoning) try { onReasoning(t); } catch (_) {} });
+    body.stream = true;
+    const r = await _httpsPostSSE(prov.host, prov.path, headers, body, (ev) => {
+      const ch = (ev.choices || [])[0] || {}, d = ch.delta || {};
+      const rt = d.reasoning_content || d.reasoning;
+      if (rt) { reasoning += rt; if (onReasoning) try { onReasoning(rt); } catch (_) {} }
+      if (d.content) filt.push(d.content);
+      if (ch.finish_reason) finish = ch.finish_reason;
+    }, 180000);
+    filt.flush();
+    return r.status === 200 ? { r, content: content.trim(), reasoning: reasoning.trim(), finish } : { r };
+  };
+  let res = await attempt(mt);
+  // One smart retry — an output cap the model refuses, or a transient 429/5xx/network blip —
+  // but never once tokens have reached the user (a retry would duplicate the visible answer).
+  if (!streamed && res.r.status !== 200) {
+    const why = _provErr(res.r);
+    if ((res.r.status === 400 || res.r.status === 422) && /max_(completion_)?tokens|max tokens|context|too large|exceed/i.test(why)) res = await attempt(Math.min(mt, 2048));
+    else if (res.r.status === 429 || res.r.status >= 500 || res.r.status === 0) { await new Promise(z => setTimeout(z, 1500)); res = await attempt(mt); }
+  }
+  if (res.r.status !== 200) return { ok: false, error: _provErr(res.r), partial: streamed };
+  if (!res.content) return { ok: false, error: res.reasoning ? 'the model spent its whole answer budget thinking — ask again or shorten the request' : 'the reply came back empty', partial: streamed };
+  return { ok: true, content: res.content, reasoning: res.reasoning || '', via: prov.id, provider: prov.id, model, streamed };
 }
-async function providerChat(messages, maxTokens) {
+async function providerChat(messages, maxTokens, onToken, onReasoning) {
   const cfg = providersConfig();
   const pid = cfg.active;
   if (!pid || pid === 'local' || pid === 'remote') return null; // not a cloud provider
   const prov = AI_PROVIDERS[pid]; if (!prov) return null;
+  // The Privacy "Allow internet" switch is an air-gap promise — it must cover cloud brains too.
+  if (!_networkAllowed()) return { ok: false, error: 'internet access is switched off in Settings → Privacy' };
   const key = _decSecret(cfg.keys && cfg.keys[pid]); if (!key) return { ok: false, error: 'No API key set for ' + prov.label };
   const model = (cfg.models && cfg.models[pid]) || prov.defaultModel;
-  return callProvider(prov, key, model, messages, maxTokens);
+  return callProvider(prov, key, model, messages, maxTokens, onToken, onReasoning);
 }
 // Turn a raw provider error into something a human can act on, WITHOUT naming the provider
 // (O-AI's identity is that it is the brain, not a wrapper — see _enforceIdentity).
@@ -4646,12 +4919,15 @@ function _notifyDegraded(reason) {
   } catch (_) {}
 }
 // Shared chat entry: cloud provider (if selected) → remote worker → local model.
-async function llmChat(messages, maxTokens, onToken) {
+async function llmChat(messages, maxTokens, onToken, onReasoning) {
   let _degraded = null;
   try {
-    const pc = await providerChat(messages, maxTokens);
+    const pc = await providerChat(messages, maxTokens, onToken, onReasoning);
     if (pc) {
       if (pc.ok) return pc;
+      // Part of the answer already streamed to the user: falling back now would print a second,
+      // different answer underneath it. Surface the failure instead.
+      if (pc.partial) return { ok: false, error: 'The answer was cut off — ' + _degradeReason(pc.error) + '.' };
       // The user explicitly chose a cloud brain and it failed. Silently answering with a much
       // weaker local model and saying nothing is why "it doesn't work as good as it should" —
       // the key was never actually being used and nothing on screen said so.
@@ -4663,7 +4939,12 @@ async function llmChat(messages, maxTokens, onToken) {
   const rc = remoteConfig();
   if (rc.enabled && rc.url) {
     const r = await _postJson(rc.url.replace(/\/$/, '') + '/chat', { messages, maxTokens: maxTokens || 1024 }, _decSecret(rc.tokenEnc), 180000);
-    if (r && r.ok) { r.via = 'remote'; if (_degraded) { r.degraded = _degraded; _notifyDegraded(_degraded); } return r; }
+    if (r && r.ok) {
+      const sp = _splitReasoning(r.content);
+      r.content = sp.content; r.reasoning = sp.reasoning; r.via = 'remote'; r.provider = 'remote';
+      if (_degraded) { r.degraded = _degraded; _notifyDegraded(_degraded); }
+      return r;
+    }
     if (!_degraded) _degraded = 'the remote worker was unreachable';
     log('[remote] chat fell back to local: ' + (r && r.error || 'unreachable'));
   }
@@ -4675,22 +4956,55 @@ async function llmChat(messages, maxTokens, onToken) {
     if (cfg.active && cfg.active !== 'local') {
       // Say WHY it failed, not just that it did — this is the message the user actually needs.
       return { ok: false, error: 'Your cloud brain couldn\'t answer — ' + (_degraded || 'unknown error')
-        + '. There\'s also no local model loaded as a backup. Fix the key in Settings → Providers (use Test), or load a model in Model Manager.' };
+        + '. There\'s also no local model loaded as a backup. Fix the key in Settings → Brain (use Test), or load a model in Models.' };
     }
-    return { ok: false, error: (rc.enabled ? 'Remote unreachable and no local model loaded.' : 'No model loaded. Go to Model Manager and load a model first.') };
+    return { ok: false, error: (rc.enabled ? 'Remote unreachable and no local model loaded.' : 'No model loaded. Open Models and load one first.') };
   }
-  // onToken (when supplied by the streaming path) forwards each token chunk to the renderer's
-  // sentence-streaming voice pipeline. Only the LOCAL engine streams; cloud/remote providers
-  // above return their whole answer at once (the renderer's speak fallback handles those), which
-  // is fine — the streaming latency win matters most for the local model that generates slowly.
-  const lr = await e.chat(messages, maxTokens || null, onToken);
-  if (_degraded && lr && lr.ok) lr.degraded = _degraded;   // answered, but weaker than the user expects
+  // onToken streams local tokens to the renderer (chat bubble + sentence-streaming voice).
+  // node-llama-cpp already strips recognised thought segments; the filter catches templates it
+  // doesn't recognise so raw <think> text can never stream into the bubble or be spoken.
+  let filt = null;
+  if (typeof onToken === 'function') filt = _makeThinkFilter(onToken, (t) => { if (onReasoning) try { onReasoning(t); } catch (_) {} });
+  const lr = await e.chat(messages, maxTokens || null, filt ? filt.push : undefined);
+  if (filt) filt.flush();
+  if (lr && lr.ok) {
+    const sp = _splitReasoning(lr.content);
+    lr.content = sp.content || lr.content; lr.reasoning = sp.reasoning;
+    lr.via = 'local'; lr.provider = 'local'; lr.model = (e.getStatus() || {}).modelPath || '';
+    if (_degraded) lr.degraded = _degraded;   // answered, but weaker than the user expects
+  }
   return lr;
 }
+
+// ── One answer to "which brain is answering right now?" — drives the model badge, the
+// high-end feature gate (e.g. O-AI may phone you), and the Chrome extension's status. ──
+async function _activeBrain() {
+  const cfg = providersConfig(), rc = remoteConfig();
+  let localLoaded = false, localPath = '';
+  try { const e = await getEngine(); const st = e && e.getStatus(); localLoaded = !!(st && st.loaded); localPath = (st && st.modelPath) || ''; } catch (_) {}
+  const net = _networkAllowed();
+  const pid = cfg.active;
+  const prov = pid && AI_PROVIDERS[pid];
+  if (prov && cfg.keys && cfg.keys[pid] && net) {
+    const model = (cfg.models && cfg.models[pid]) || prov.defaultModel;
+    const d = OAIModels.describe(pid, model);
+    return { kind: 'cloud', provider: pid, providerLabel: prov.label, model, label: d.label, tier: d.tier, highEnd: d.highEnd, reasoning: d.reasoning, network: net, local: { loaded: localLoaded, modelPath: localPath } };
+  }
+  if (rc.enabled && rc.url) return { kind: 'remote', provider: 'remote', providerLabel: 'Remote worker', model: rc.url, label: 'Remote worker', tier: 'cloud', highEnd: false, network: net, local: { loaded: localLoaded, modelPath: localPath } };
+  if (localLoaded) {
+    const d = OAIModels.describe('local', localPath);
+    return { kind: 'local', provider: 'local', providerLabel: 'On this PC', model: localPath, label: d.label, tier: 'local', highEnd: d.highEnd, params: d.params, network: net, local: { loaded: true, modelPath: localPath } };
+  }
+  return { kind: 'none', provider: null, label: 'No model', tier: 'none', highEnd: false, network: net, local: { loaded: false, modelPath: '' } };
+}
+function _emitBrainChanged() {
+  _activeBrain().then(b => { try { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('brain-changed', b); } catch (_) {} }).catch(() => {});
+}
+ipcMain.handle('brain-status', () => _activeBrain());
 ipcMain.handle('providers-get', () => {
   const c = providersConfig(); const has = {};
   Object.keys(AI_PROVIDERS).forEach(p => { has[p] = !!(c.keys && c.keys[p]); });
-  return { ok: true, active: c.active || 'local', has, models: c.models || {}, providers: Object.entries(AI_PROVIDERS).map(([id, p]) => ({ id, label: p.label, defaultModel: p.defaultModel, keyUrl: p.keyUrl })) };
+  return { ok: true, active: c.active || 'local', has, models: c.models || {}, providers: Object.entries(AI_PROVIDERS).map(([id, p]) => ({ id, label: p.label, defaultModel: p.defaultModel, keyUrl: p.keyUrl, curated: id === 'nvidia' ? OAIModels.NVIDIA_MODELS : undefined })) };
 });
 ipcMain.handle('providers-set', (_, { active, provider, key, model }) => {
   const c = providersConfig(); c.keys = c.keys || {}; c.models = c.models || {};
@@ -4704,15 +5018,19 @@ ipcMain.handle('providers-set', (_, { active, provider, key, model }) => {
     if (model != null) c.models[provider] = _normModelId(model, AI_PROVIDERS[provider]);
   }
   saveProvidersConfig(c);
+  _degradedSeen.clear();          // a new key/model deserves a fresh "it fell back" warning
+  _emitBrainChanged();
   return { ok: true, active: c.active, hasKey: !!(c.keys && provider && c.keys[provider]), model: (provider && c.models[provider]) || '' };
 });
 ipcMain.handle('providers-test', async (_, { provider, key, model }) => {
   const prov = AI_PROVIDERS[provider]; if (!prov) return { ok: false, error: 'unknown provider' };
+  if (!_networkAllowed()) return { ok: false, error: 'Internet access is off (Settings → Privacy).' };
   const c = providersConfig();
   const k = (key && String(key).length) ? cleanApiKey(String(key)) : _decSecret(c.keys && c.keys[provider]);
   if (!k) return { ok: false, error: 'no API key' };
   const used = _normModelId(model || (c.models && c.models[provider]) || prov.defaultModel, prov);
-  const r = await callProvider(prov, k, used, [{ role: 'user', content: 'Reply with just: ok' }], 12);
+  // 256, not 12: reasoning models think first, and 12 tokens ends mid-thought with no answer.
+  const r = await callProvider(prov, k, used, [{ role: 'user', content: 'Reply with just: ok' }], 256);
   if (r && r.ok) {
     // callProvider may have auto-corrected to a model this key really has — report what worked.
     const eff = (providersConfig().models || {})[provider] || used;
@@ -4728,9 +5046,20 @@ ipcMain.handle('providers-models', async (_, { provider, key } = {}) => {
     const c = providersConfig();
     const k = (key && String(key).length) ? cleanApiKey(String(key)) : _decSecret(c.keys && c.keys[provider]);
     if (!k) return { ok: false, error: 'no API key' };
+    if (!_networkAllowed()) return { ok: false, error: 'Internet access is off (Settings → Privacy).' };
     if (prov.kind === 'gemini') {
       const models = await _geminiListModels(k);
       return models.length ? { ok: true, models } : { ok: false, error: 'could not list models' };
+    }
+    if (prov.kind === 'openai') {
+      const r = await _openaiListModels(prov, k);
+      if (!r.ok) return r;
+      // NVIDIA: put the curated, tiered picks first so the strongest models are one click away.
+      if (provider === 'nvidia') {
+        const curated = OAIModels.NVIDIA_MODELS.map(m => m.id).filter(id => r.models.includes(id));
+        r.models = curated.concat(r.models.filter(id => !curated.includes(id)));
+      }
+      return r;
     }
     return { ok: false, error: 'listing not supported for this provider' };
   } catch (e) { return { ok: false, error: e.message }; }
@@ -4744,6 +5073,8 @@ ipcMain.handle('remote-set', (_, { enabled, url, token }) => {
   if (token != null && String(token).length) cfg.tokenEnc = _encSecret(String(token)); // only replace when a new token is supplied
   if (token === '') cfg.tokenEnc = null;                                                // explicit clear
   saveRemoteConfig(cfg);
+  _degradedSeen.clear();
+  _emitBrainChanged();
   return { ok: true, enabled: cfg.enabled, url: cfg.url, hasToken: !!cfg.tokenEnc };
 });
 ipcMain.handle('remote-test', async (_, { url, token }) => {
@@ -4870,8 +5201,12 @@ ipcMain.handle('chat', async(_,{messages, maxTokens}) => {
 // returns the same {ok,content} the non-streaming path does, so all existing post-processing
 // (action tags, identity enforcement, learning, history) is unchanged.
 ipcMain.handle('chat-stream', async(evt,{messages, maxTokens, streamId}) => {
-  const send = (delta) => { try { if (evt && evt.sender && !evt.sender.isDestroyed()) evt.sender.send('chat-token', { streamId, delta }); } catch (_) {} };
-  return llmChat(messages, maxTokens, send);
+  const alive = () => evt && evt.sender && !evt.sender.isDestroyed();
+  const send = (delta) => { try { if (alive()) evt.sender.send('chat-token', { streamId, delta }); } catch (_) {} };
+  // Reasoning streams on its own channel: the bubble can show a "thinking" disclosure while
+  // the voice pipeline (which only hears chat-token) can never speak a chain of thought.
+  const think = (delta) => { try { if (alive()) evt.sender.send('chat-reasoning', { streamId, delta }); } catch (_) {} };
+  return llmChat(messages, maxTokens, send, think);
 });
 // Bridge / extension link status — for the admin self-test. running = the local
 // server the extension connects to is up; lastReqMsAgo = how long since anything
@@ -4883,7 +5218,7 @@ ipcMain.handle('pc-control-status', () => ({ ok: true, allowed: _pcControlAllowe
 ipcMain.handle('pc-control-set', (_, { on }) => { try { const s = readStore() || {}; s.consent = s.consent || {}; s.consent.pcControl = !!on; writeStore(s); flushStoreSync(); return { ok: true, allowed: _pcControlAllowed() }; } catch (e) { return { ok: false, error: e.message }; } });
 // Master network switch — the same store the fetchUrl gate reads. Default ON.
 ipcMain.handle('network-status', () => ({ ok: true, allowed: _networkAllowed() }));
-ipcMain.handle('network-set', (_, { on }) => { try { const s = readStore() || {}; s.consent = s.consent || {}; s.consent.networkAccess = !!on; writeStore(s); flushStoreSync(); return { ok: true, allowed: _networkAllowed() }; } catch (e) { return { ok: false, error: e.message }; } });
+ipcMain.handle('network-set', (_, { on }) => { try { const s = readStore() || {}; s.consent = s.consent || {}; s.consent.networkAccess = !!on; writeStore(s); flushStoreSync(); _degradedSeen.clear(); _emitBrainChanged(); return { ok: true, allowed: _networkAllowed() }; } catch (e) { return { ok: false, error: e.message }; } });
 
 // ── Google Search Console integration ──────────────────────────────
 // Secrets (client secret, refresh token) are encrypted at rest via safeStorage when
@@ -5436,6 +5771,7 @@ async function _processPcCommands(c, t) {
             ok = true; result = 'Loaded ' + path.basename(cmd.payload);
             try { const s = readStore(); s.loadedModelPath = cmd.payload; s.selectedModel = path.basename(cmd.payload); writeStore(s); } catch (_) {}
             mainWindow?.webContents.send('model-loading', { status:'loaded', path: cmd.payload });
+            _emitBrainChanged();
             _fbModelsSig = ''; _fbLastModelPublish = 0;         // force re-publish so the phone sees the new loaded model
           }
         }
@@ -5990,6 +6326,7 @@ ipcMain.handle('load-model', async(_,{modelPath,opts}) => {
       if (r.ok) {
         log(`[load-model] Success with: ${cfg.label}`);
         mainWindow?.webContents.send('model-loading', { status:'loaded', path:modelPath });
+        _emitBrainChanged();
         const s = readStore(); s.loadedModelPath = modelPath; writeStore(s);
         return r;
       }
@@ -6006,7 +6343,7 @@ ipcMain.handle('load-model', async(_,{modelPath,opts}) => {
   mainWindow?.webContents.send('model-loading', { status:'error', error:lastError, path:modelPath });
   return { ok:false, error:lastError };
 });
-ipcMain.handle('unload-model',        async()  => { const e=await getEngine(); if(e)await e.unloadModel(); return{ok:true}; });
+ipcMain.handle('unload-model',        async()  => { const e=await getEngine(); if(e)await e.unloadModel(); _emitBrainChanged(); return{ok:true}; });
 ipcMain.handle('get-model-status',    ()       => { const e=engineModule; return e?e.getStatus():{loaded:false}; });
 
 // ── Shadow Run (speculative-decoding cascade) — load/unload a small draft model
