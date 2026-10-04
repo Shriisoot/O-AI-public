@@ -10,18 +10,13 @@
   <!-- ── Header ── -->
   <header id="hdr">
     <div class="brand">
-      <svg width="26" height="26" viewBox="0 0 34 34" aria-hidden="true">
-        <defs>
-          <radialGradient id="lg" cx="38%" cy="35%" r="65%">
-            <stop offset="0%" stop-color="#eafff5"/>
-            <stop offset="46%" stop-color="#34d399"/>
-            <stop offset="100%" stop-color="#0b6b47"/>
-          </radialGradient>
-        </defs>
-        <circle cx="17" cy="17" r="16" fill="#000"/>
-        <circle cx="17" cy="17" r="13" fill="url(#lg)"/>
-        <circle cx="17" cy="17" r="8.5" fill="#000" opacity=".55"/>
-        <circle cx="17" cy="17" r="2.4" fill="#eafff5"/>
+      <!-- Bit, the O-AI companion: a paper device with an OLED face and a signal LED (same mark as the app). -->
+      <svg class="brand-mark" viewBox="0 0 30 30" aria-hidden="true">
+        <rect x="1.5" y="2" width="27" height="26.5" rx="8.5" fill="#f6f4ee"/>
+        <rect x="5" y="7.6" width="20" height="14" rx="4" fill="#0b0b0a"/>
+        <rect x="10.3" y="11.6" width="2.5" height="4.2" rx="1.2" fill="#f6f4ee"/>
+        <rect x="17.2" y="11.6" width="2.5" height="4.2" rx="1.2" fill="#f6f4ee"/>
+        <circle cx="24" cy="5" r="1.35" fill="#ff5a1f"/>
       </svg>
       <div class="brand-txt">
         <div class="brand-name">O-AI</div>
@@ -29,8 +24,8 @@
       </div>
     </div>
     <div style="display:flex;gap:2px;">
-      <button id="expand-btn" class="icon-btn" title="Open in full browser tab">⤢</button>
-      <button id="settings-btn" class="icon-btn" title="Settings">⚙️</button>
+      <button id="expand-btn" class="icon-btn" title="Open in a full tab"><svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      <button id="settings-btn" class="icon-btn" title="Settings"><svg width="15" height="15" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="2.1" stroke="currentColor" stroke-width="1.3"/><path d="M8 1.8v1.8M8 12.4v1.8M1.8 8h1.8M12.4 8h1.8M3.6 3.6l1.3 1.3M11.1 11.1l1.3 1.3M3.6 12.4l1.3-1.3M11.1 4.9l1.3-1.3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></button>
     </div>
   </header>
 
@@ -46,25 +41,26 @@
 
   <!-- ── Quick actions ── -->
   <div id="quick-row">
-    <button class="chip" data-act="learn-me">🧠 Learn about me</button>
-    <button class="chip" data-act="music">🎵 My music taste</button>
-    <button class="chip" data-q="Summarize this page for me">📄 Summarize page</button>
-    <button class="chip" data-q="What can you tell me about my recent browsing?">🕑 My history</button>
-    <button class="chip" data-q="What's on this tab right now?">👁️ Read tab</button>
-    <button class="chip" data-act="gartic-draw">🎨 Draw (Gartic)</button>
+    <button class="chip" data-q="Summarize this page for me">Summarize page</button>
+    <button class="chip" data-q="What's on this tab right now?">Read this tab</button>
+    <button class="chip" data-q="Remind me in 30 minutes to take a break">Set a reminder</button>
+    <button class="chip" data-act="learn-me">Learn about me</button>
+    <button class="chip" data-q="What can you tell me about my recent browsing?">My history</button>
+    <button class="chip" data-act="music">My music</button>
+    <button class="chip" data-act="gartic-draw">Draw (Gartic)</button>
   </div>
 
   <!-- ── Messages ── -->
   <main id="messages">
     <div class="welcome">
-      <div class="welcome-orb"></div>
-      <h2>Hey, I'm O-AI 👋</h2>
-      <p>I can read this page, browse for you, search, fill forms, and dig through your history. Tell me what to do.</p>
+      <svg class="welcome-orb" viewBox="0 0 30 30" aria-hidden="true"><rect x="1.5" y="2" width="27" height="26.5" rx="8.5" fill="#f6f4ee"/><rect x="5" y="7.6" width="20" height="14" rx="4" fill="#0b0b0a"/><path d="M9.9 15.2l1.65-2 1.65 2M16.8 15.2l1.65-2 1.65 2" fill="none" stroke="#f6f4ee" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/><circle cx="24" cy="5" r="1.35" fill="#ff5a1f"/></svg>
+      <h2>What should we do?</h2>
+      <p>I can read this page, browse and search for you, fill forms, and set reminders that ring on your PC. Same O-AI as the desktop app.</p>
       <ul class="welcome-ex">
-        <li>"Go to YouTube and search for lo-fi"</li>
-        <li>"Summarize this article in 3 points"</li>
-        <li>"Find the contact email on this page"</li>
-        <li>"Open my most-visited site"</li>
+        <li>“Summarize this article in 3 points”</li>
+        <li>“Find the contact email on this page”</li>
+        <li>“Remind me at 6 to call mom”</li>
+        <li>“Go to YouTube and search for lo-fi”</li>
       </ul>
     </div>
   </main>
@@ -72,7 +68,7 @@
   <!-- ── Input ── -->
   <footer id="composer">
     <div id="input-wrap">
-      <textarea id="task-inp" rows="1" placeholder="Tell O-AI what to do — or tap 🎤 to speak…"></textarea>
+      <textarea id="task-inp" rows="1" placeholder="Ask O-AI or give it a task…"></textarea>
       <button id="mic-btn" title="Speak to O-AI">
         <svg width="17" height="17" viewBox="0 0 24 24" fill="none"><path d="M12 14a3 3 0 0 0 3-3V6a3 3 0 1 0-6 0v5a3 3 0 0 0 3 3z" fill="currentColor"/><path d="M19 11a7 7 0 0 1-14 0M12 18v3" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/></svg>
       </button>
@@ -80,7 +76,7 @@
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M4 12l16-8-6 8 6 8-16-8z" fill="currentColor"/></svg>
       </button>
     </div>
-    <div id="composer-hint">O-AI uses your local model · <span id="model-hint">checking…</span></div>
+    <div id="composer-hint">Same brain as the O-AI app · <span id="model-hint">checking…</span></div>
   </footer>
 
   <!-- ── Settings overlay ── -->
@@ -93,9 +89,9 @@
 
       <label class="set-label">Local O-AI bridge URL</label>
       <input id="set-bridge" class="set-input" value="http://127.0.0.1:7421" />
-      <div class="set-help">The O-AI desktop app must be running with a model loaded.</div>
+      <div class="set-help">The extension uses whatever brain the O-AI app is using — local model or cloud key.</div>
 
-      <div class="set-divider">Fallback AI (used only if local O-AI is offline)</div>
+      <div class="set-divider">Fallback (only when the app is closed)</div>
       <label class="set-label">Provider</label>
       <select id="set-provider" class="set-input">
         <option value="">None</option>
@@ -107,7 +103,7 @@
       <label class="set-label">API key</label>
       <div class="set-key-row">
         <input id="set-key" class="set-input" type="password" placeholder="Paste fallback API key…" />
-        <button id="set-key-eye" class="icon-btn">👁️</button>
+        <button id="set-key-eye" class="icon-btn" title="Show key"><svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M1.8 8S4 3.8 8 3.8 14.2 8 14.2 8 12 12.2 8 12.2 1.8 8 1.8 8Z" stroke="currentColor" stroke-width="1.3"/><circle cx="8" cy="8" r="2" stroke="currentColor" stroke-width="1.3"/></svg></button>
       </div>
 
       <div class="set-divider">Permissions</div>
@@ -115,16 +111,16 @@
       <label class="set-check"><input type="checkbox" id="set-profile" checked> Let O-AI see my signed-in profile</label>
       <label class="set-check"><input type="checkbox" id="set-learn" checked> Build a profile of me from my activity</label>
 
-      <div class="set-divider">⚡ Fast Mode (bypass step-by-step prompts)</div>
+      <div class="set-divider">Fast mode</div>
       <label class="set-check"><input type="checkbox" id="set-fast"> Auto-run safe actions without asking each step</label>
       <div class="set-help">Even with Fast Mode on, O-AI <b>always stops and asks you</b> before sending an email, entering a password, or anything it can't undo. It never types your passwords — you do that yourself.</div>
 
-      <label class="set-check" style="margin-top:12px;"><input type="checkbox" id="set-voice"> 🔊 Speak responses aloud (voice replies)</label>
+      <label class="set-check" style="margin-top:12px;"><input type="checkbox" id="set-voice"> Speak replies aloud</label>
 
-      <label class="set-check" style="margin-top:12px;"><input type="checkbox" id="set-autopilot"> 🛫 Autopilot — work unattended while I'm AFK</label>
+      <label class="set-check" style="margin-top:12px;"><input type="checkbox" id="set-autopilot"> Autopilot — work unattended while I'm away</label>
       <div class="set-help">Runs everything without prompts. Sends (email/DM) still show a <b>6-second "Cancel" countdown</b> so a wrong recipient can be caught — then they go automatically. You can also just tell O-AI "I'm going AFK, do X" to switch this on for one session.</div>
 
-      <div class="set-divider">🐙 GitHub (connect your account)</div>
+      <div class="set-divider">GitHub</div>
       <input id="set-github" class="set-input" type="password" placeholder="Personal Access Token (ghp_… or github_pat_…)" />
       <div class="set-help">github.com → Settings → Developer settings → Tokens. Give it <b>repo</b> scope. Then: "list my repos", "create a private repo called test", "create file …". O-AI will <b>never delete a whole repo</b> for you — that's permanent, so you do that on GitHub.</div>
 

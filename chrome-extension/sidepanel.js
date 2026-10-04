@@ -82,26 +82,37 @@ async function saveSettings() {
 }
 
 // ───────────────────────── Bridge connection ─────────────────────────
+// Status line = a dot + plain text (textContent — the label comes from the bridge).
+function setConn(kind, text) {
+  const el = $('conn-status'); if (!el) return;
+  el.innerHTML = '<span class="dot' + (kind ? ' ' + kind : '') + '"></span> ';
+  el.appendChild(document.createTextNode(text));
+}
 async function connectBridge() {
-  const dot = $('conn-status');
   try {
     const r = await fetch(state.bridgeUrl + '/status', { method: 'GET' });
     const j = await r.json();
-    state.modelLoaded = !!j.modelLoaded;
-    if (j.modelLoaded) {
-      dot.innerHTML = '<span class="dot"></span> Local O-AI · ready';
-      $('model-hint').textContent = j.model || 'local model';
+    // Newer apps report the brain they actually answer with (local / cloud / remote); the
+    // extension uses that same brain through /chat, so the two always agree.
+    const ready = j.ready !== undefined ? !!j.ready : !!j.modelLoaded;
+    state.modelLoaded = ready;
+    state.brain = j.brain || null;
+    if (j.user && j.user.name && !(state.facts && state.facts.name)) { state.facts = state.facts || {}; state.facts.name = j.user.name; }
+    const label = (j.brain && j.brain.label) || j.model || 'local model';
+    if (ready) {
+      setConn('', 'Synced with O-AI · ' + (j.brain && j.brain.kind === 'local' ? 'on this PC' : (j.brain && j.brain.kind === 'cloud' ? 'cloud brain' : 'ready')));
+      $('model-hint').textContent = label + (j.brain && j.brain.highEnd ? ' · frontier' : '');
     } else {
-      dot.innerHTML = '<span class="dot off"></span> O-AI app: no model loaded';
-      $('model-hint').textContent = 'load a model in the app';
+      setConn('off', 'O-AI app has no brain yet');
+      $('model-hint').textContent = 'load a model or add a key in the app';
     }
   } catch (e) {
     state.modelLoaded = false;
     if (state.provider && state.apiKey) {
-      dot.innerHTML = '<span class="dot"></span> Using ' + state.provider + ' (fallback)';
+      setConn('', 'App offline · using ' + state.provider + ' fallback');
       $('model-hint').textContent = state.provider + ' fallback';
     } else {
-      dot.innerHTML = '<span class="dot err"></span> O-AI app offline';
+      setConn('err', 'O-AI app is offline');
       $('model-hint').textContent = 'start the O-AI app';
     }
   }
@@ -1555,12 +1566,27 @@ async function handleTask(task) {
   addMsg('usr', task);
   await refreshTab();
 
+  // Reminders & calls → the desktop app's scheduler, so there's ONE reminder list and it rings
+  // on the PC (and can phone you, if Reach me is set up) even when the browser is closed.
+  if (/\b(remind|reminder|alert me|ping me|nudge me|call me|ring me|wake me|don'?t let me forget)\b/i.test(task)
+      && !/\bremind me (what|how|who|where|why|which)\b/i.test(task)) {
+    try {
+      const r = await fetch(state.bridgeUrl + '/remind', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: task }) });
+      const j = await r.json();
+      if (j && j.ok && j.job) {
+        addMsg('ai', (j.job.kind === 'call' ? 'Call' : 'Reminder') + ' set for ' + (j.job.whenLabel || 'later') + (j.job.repeat ? ' (' + j.job.repeat + ')' : '') + ' — ' + j.job.text + '. It\'ll ring on your PC.');
+        state.busy = false; $('send-btn').disabled = false; return;
+      }
+      if (j && j.error && !/no time/i.test(j.error)) { addMsg('ai', 'I couldn\'t set that reminder — ' + j.error + '.'); state.busy = false; $('send-btn').disabled = false; return; }
+    } catch (e) { /* app offline → treat it as a normal message */ }
+  }
+
   // PC task → hand off to the O-AI desktop app (it brings itself to the front and runs it).
   if (isDesktopTask(task)) {
     try {
       const r = await fetch(state.bridgeUrl + '/agent-task', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ goal: task, source: 'extension' }) });
       const j = await r.json();
-      if (j && j.ok) { addMsg('ai', '🖥️ That one\'s for your computer — I\'ve handed it to the O-AI desktop app, which just came to the front and is doing it now.'); }
+      if (j && j.ok) { addMsg('ai', 'That one\'s for your computer — I\'ve handed it to the O-AI desktop app, which just came to the front and is doing it now.'); }
       else { addMsg('ai', 'That needs the O-AI desktop app' + (j && j.error ? ' (' + j.error + ')' : ', but it doesn\'t look like it\'s running') + '. Open O-AI and try again.'); }
     } catch (e) { addMsg('ai', 'That\'s a PC task — start the O-AI desktop app so I can hand it over.'); }
     state.busy = false; $('send-btn').disabled = false; return;

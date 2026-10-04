@@ -58,7 +58,18 @@ createSuite('ui_integrity').run(async (s) => {
   s.ok('sendMsg ends every early return through _endTurn', (html.match(/_endTurn\(/g) || []).length >= 4);   // reminder, command, tool, auto-agent exits
   s.ok('plain-text teaching key is scrubbed from the store', /delete DATA\.aitKey/.test(html));
 
-  // 8. Brand: the new layer has no blue / violet / cyan.
+  // 8. App ↔ extension sync: one brain, one reminder list, one look.
+  const main = read('main.js'), sp = read('chrome-extension/sidepanel.js'), spCss = read('chrome-extension/sidepanel.css');
+  const chatRoute = (main.match(/url === '\/chat' \|\| url === '\/plan'[\s\S]*?\n    \}/) || [''])[0];
+  s.ok('bridge /chat answers with the app\'s active brain (llmChat), not only a local GGUF', /llmChat\(/.test(chatRoute) && !/e\.chat\(/.test(chatRoute));
+  s.ok('bridge /status reports the active brain', /url === '\/status'[\s\S]{0,400}_activeBrain\(\)/.test(main));
+  s.ok('bridge exposes /remind and /reminders on the shared scheduler', /url === '\/remind'/.test(main) && /url === '\/reminders'/.test(main));
+  s.ok('extension routes reminders to the app scheduler', /\/remind'/.test(sp));
+  s.ok('extension shows the synced brain from /status', /j\.brain/.test(sp));
+  s.ok('extension panel uses the Console palette (no emerald)', !/#34d399|52,211,153/.test(spCss) && /--signal:\s*#ff5a1f/.test(spCss));
+  s.ok('extension bundles the brand fonts', ['bricolage-grotesque-latin.woff2', 'jetbrains-mono-latin.woff2'].every(f => fs.existsSync(path.join(ROOT, 'chrome-extension/fonts', f))));
+
+  // 9. Brand: the new layer has no blue / violet / cyan.
   const off = /#(?:3b82f6|60a5fa|6366f1|818cf8|8b5cf6|a78bfa|06b6d4|22d3ee|0ea5e9)\b|rgba\(\s*(?:99,\s*102,\s*241|59,\s*130,\s*246|139,\s*92,\s*246)/i;
   s.ok('app.css is on-brand (no blue/violet/cyan)', !off.test(css));
   s.ok('app-ui.js is on-brand (no blue/violet/cyan)', !off.test(glue));

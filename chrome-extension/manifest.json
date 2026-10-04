@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "O-AI — Browser Agent",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "O-AI controls your browser: reads pages, history, and your profile, and does work for you — powered by your local O-AI app. Built by Sankalp Kulkarni.",
   "minimum_chrome_version": "114",
   "permissions": [

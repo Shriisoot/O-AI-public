@@ -2552,10 +2552,40 @@ function startOaiBridge() {
     if (!_bridgeOriginOk(req)) { res.writeHead(403, {'Content-Type':'application/json'}); res.end(JSON.stringify({ ok:false, error:'origin not allowed' })); return; }
 
     if (req.method === 'GET' && url === '/status') {
-      getEngine().then(e => {
-        const st = (e && e.getStatus) ? e.getStatus() : { loaded:false };
-        sendJson(res, 200, { ok:true, app:'O-AI', modelLoaded: !!(st && st.loaded), model: (st && st.modelPath ? String(st.modelPath).split(/[\\/]/).pop() : null) });
-      }).catch(() => sendJson(res, 200, { ok:true, app:'O-AI', modelLoaded:false }));
+      // One brain for both surfaces: the extension shows (and uses) whatever the app is answering
+      // with — local model, cloud key or remote worker — not only a loaded local GGUF.
+      _activeBrain().then(b => {
+        const st = (readStore() || {});
+        const loaded = !!(b.local && b.local.loaded);
+        sendJson(res, 200, { ok:true, app:'O-AI', ready: b.kind !== 'none', modelLoaded: loaded,
+          model: loaded ? String(b.local.modelPath || '').split(/[\\/]/).pop() : null,
+          brain: { kind: b.kind, label: b.label || null, tier: b.tier, highEnd: !!b.highEnd, provider: b.providerLabel || null },
+          network: !!b.network, user: { name: st.userName || '' }, companion: { name: st.companionName || 'Bit' },
+          reminders: _scheduler ? _scheduler.list().length : 0 });
+      }).catch(() => sendJson(res, 200, { ok:true, app:'O-AI', ready:false, modelLoaded:false }));
+      return;
+    }
+
+    // Reminders from the extension land in the SAME main-process scheduler as the app's,
+    // so "remind me at 6" typed in the browser rings on the desktop (and can call, if set up).
+    if (req.method === 'GET' && url === '/reminders') {
+      sendJson(res, 200, { ok:true, jobs: _scheduler ? _scheduler.list().map(_jobView) : [] }); return;
+    }
+    if (req.method === 'POST' && url === '/remind') {
+      let body = '';
+      req.on('data', c => { body += c; if (body.length > 1e5) req.destroy(); });
+      req.on('end', () => {
+        try {
+          const d = JSON.parse(body || '{}');
+          let job = null;
+          if (d.text && !d.at) {
+            const it = OAITime.parseIntent(String(d.text), new Date());
+            if (!it || !it.when) return sendJson(res, 200, { ok:false, error:'no time found — try "remind me at 6 to…"' });
+            job = { kind: it.kind, text: it.text, at: it.when.at, recurrence: it.when.recurrence || null };
+          } else job = { kind: d.kind, text: d.text, at: d.at, recurrence: d.recurrence };
+          sendJson(res, 200, scheduleAdd(Object.assign(job, { source: 'extension' })));
+        } catch (e) { sendJson(res, 200, { ok:false, error: e.message }); }
+      });
       return;
     }
 
@@ -2592,10 +2622,11 @@ function startOaiBridge() {
       req.on('end', async () => {
         try {
           const data = JSON.parse(body || '{}');
-          const e = await getEngine();
-          if (!e) return sendJson(res, 503, { ok:false, error:'O-AI engine not available' });
-          if (!e.getStatus().loaded) return sendJson(res, 503, { ok:false, error:'No model loaded. Open the O-AI app and load a model first.' });
-          const r = await e.chat(data.messages || [], data.maxTokens || 1024);
+          // Same brain as the app (cloud → remote → local, network-gated), so the extension
+          // and the desktop never disagree about what "O-AI" is.
+          const b = await _activeBrain();
+          if (b.kind === 'none') return sendJson(res, 503, { ok:false, error:'No brain yet. Open the O-AI app and load a model, or add a cloud key in Settings → Brain.' });
+          const r = await llmChat(Array.isArray(data.messages) ? data.messages : [], Math.max(64, Math.min(8192, Number(data.maxTokens) || 1024)));
           try { oaiBus && oaiBus.emit(CORE_EVENTS.MODEL_RESPONSE, { via: 'bridge', ok: !!(r && r.ok), chars: (r && r.content || '').length }); } catch (_) {}
           sendJson(res, 200, r);
         } catch (err) { sendJson(res, 500, { ok:false, error: err.message }); }
