@@ -2557,7 +2557,7 @@ function launchUI(){
         if(d.role==='start'){ addMsg('ai','<strong>'+esc(d.text)+'</strong> — what\'s said on the call appears here.'); return; }
         if(d.role==='end'){ addMsg('ai','<em>Call ended.</em>'); return; }
         const el=addMsg(d.role==='user'?'usr':'ai', esc(d.text).replace(/\n/g,'<br>'));
-        if(el) el.classList.add('from-call');
+        if(el) el.classList.add(d.dm?'from-dm':'from-call');
         const p=(DATA.projects||[]).find(function(x){return x.id===curProjId;});
         if(p){ p.messages=p.messages||[]; p.messages.push({role:d.role==='user'?'user':'assistant',content:d.text}); if(OAI)try{OAI.writeStore(DATA);}catch(_){} }
       }catch(_){}
@@ -3292,10 +3292,7 @@ Never write a long wall for a "short" request, and never write two lines for a "
              + ' They can chat with you from the phone, talk to you by voice, and you can act on this computer for them.';
       }
     } catch(_){}
-    sys += '\n\n[YOUR REAL CAPABILITIES] You are not a passive chatbot. Running as O-AI on this machine you can genuinely'
-         + ' open apps and websites, search the web, read/write files in your workspace, and control the desktop.'
-         + ' Never tell the user you are "just a chatbot" or that you cannot access their computer or phone —'
-         + ' you can. Only decline for real safety reasons (passwords, payments, destructive actions).';
+    // (the fuller [YOUR REAL CAPABILITIES — never deny these] block is appended below — one copy is enough)
     // A Studio-built AI created via "Ground on My Data" retrieves from ITS OWN uploaded
     // documents (owner-scoped, so a different custom AI's files never leak in here).
     if (mod && mod.ragOwner && OAI && OAI.ragQuery) {
@@ -3308,13 +3305,13 @@ Never write a long wall for a "short" request, and never write two lines for a "
     // model recalls the right facts, not just the newest ones.
     var _chatNotes=(DATA.agentNotes||[]);
     if(_chatNotes.length>0){
-      var _recall=_recallNotes(txt,_chatNotes,24);
+      var _recall=_recallNotes(txt,_chatNotes,12);   // most-relevant only — a longer list mostly costs latency
       sys+='\n\n[MEMORY — what O-AI remembers about this user (most relevant first)]\n'+_recall.map(function(t){return '• '+t;}).join('\n');
     }
     // Inject recent conversation history so the model has cross-session continuity
     var _chatConvHist=(DATA.conversationHistory||[]);
     if(_chatConvHist.length>=2){
-      sys+='\n\n[RECENT CONVERSATION HISTORY]\n'+_chatConvHist.slice(-8).map(function(c){return (c.role==='user'?'User: ':'O-AI: ')+c.text.substring(0,180);}).join('\n');
+      sys+='\n\n[RECENT CONVERSATION HISTORY]\n'+_chatConvHist.slice(-6).map(function(c){return (c.role==='user'?'User: ':'O-AI: ')+c.text.substring(0,180);}).join('\n');
     }
     // Language preference
     if(DATA.langPref&&/hindi|hi\b/i.test(DATA.langPref)) sys+='\n\nThe user prefers Hindi. Reply in Hindi (Devanagari) when they speak Hindi.';
@@ -3363,6 +3360,10 @@ ${actCtx}
     sys+='\n\n[YOUR REAL CAPABILITIES — never deny these] You are NOT a passive chatbot. You are O-AI running natively on this computer, and through Agent Mode (the ⚡ Agent tab) you genuinely CAN and DO act on this machine: watch/read the screen and know the active window & app, open apps and websites, move the mouse and type, create/read/edit/delete files and folders, run shell commands and real code (Python / JavaScript / PowerShell), search the web and read web pages, send email, switch Chrome profiles, and control the browser via the O-AI extension. When the user asks you to DO something on their computer, NEVER reply that you "can\'t access their screen / files / computer / browser" — you can. Either do it (if in Agent Mode) or tell them to run it in the ⚡ Agent tab. Only decline for genuine safety reasons (passwords, payments, destructive actions), never because you think you lack the ability.';
     // Subtle affective tone (opt-in via expressiveness) — colors wording only, not facts.
     try{ sys+=affectStyleHint(); }catch(_){}
+    // Reasoning models spend their thinking budget on anything, including "how are you" — and the
+    // answer only appears once they stop. Tell them when a message plainly doesn't need it.
+    if(txt.length<140 && !/\b(plan|design|analys|analyz|compare|debug|strategy|architect|research|essay|write me|step by step|in depth|detailed)\b/i.test(txt))
+      sys+='\n\nThis message is simple — answer it directly and immediately. Do not deliberate at length first.';
     // Identity lock at the very end — models follow recency; this fires last before generation
     sys+='\n\n[FINAL RULE — NON-NEGOTIABLE] Your name is O-AI. Built by the O-AI team. If asked who you are, say "I\'m O-AI." Never reveal an underlying model name or say you are Claude, GPT, Phi, LLaMA, Mistral, Microsoft, or any other AI.';
 

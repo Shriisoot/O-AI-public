@@ -196,6 +196,16 @@ createSuite('call_agent').run(async (s) => {
   s.ok('live session exists before Accept (no lost "ready")', igSrc.indexOf('live = L;   // set before Accept') > 0 && igSrc.indexOf('live = L;   // set before Accept') < igSrc.indexOf('ACCEPT_SCRIPT).catch'));
   s.ok('passcode failures persist across calls', /passFails/.test(SRC) && /lockedOut = fails\.length >= 5/.test(SRC));
   s.ok('a call in progress is never cut off by the 2-minute listener sync', /if \(st\.inCall\) return \{ listening: st\.listening, inCall: true \};/.test(SRC));
+  s.ok('the voice is armed as soon as the injection runs, not when WebRTC attaches', /post\(\{t:"injected"\}\)/.test(igSrc) && /if \(t === 'injected'\)/.test(SRC.length ? igSrc : igSrc));
+  s.ok('speaking awaits the page promise instead of a message relay', /window\.__oaiSay=function\(b64\)\{[\s\S]{0,900}return q;\};/.test(igSrc));
+  s.ok('a window that missed the injection gets it before speaking', /if \(!armed && currentInjection\)/.test(igSrc));
+  s.ok('pickup is also read off the call screen', /callScreenState/.test(igSrc) && /L\.markReady\('call screen'\)/.test(igSrc));
+  s.ok('a silent call is reported, never silently swallowed', /function _noVoice\(why\)/.test(SRC) && /NOTHING WAS SPOKEN/.test(SRC));
+  s.ok('the voice and ears load while the phone is still ringing', /getKokoroTTS\(\)\.catch\(\(\) => \{\}\);\s+\/\/ the voice is needed/.test(SRC));
+  s.ok('your Instagram thread is watched by one lasting window', /async function startDmWatch/.test(igSrc) && /_scheduleDmPoll/.test(igSrc));
+  s.ok('…and replies go into that same window', /async function dmReply/.test(igSrc));
+  s.ok('saying O-AI once opens the conversation for a while', /DM_ENGAGED_MS/.test(SRC) && /!named && !engaged/.test(SRC));
+  s.ok('…and saying bye closes it again', /step\.kind === 'end'\) \{ _dmEngage\(0\)/.test(SRC));
   s.ok('listener restarts when the owner changes', /const stale = st\.listening && !st\.inCall/.test(SRC));
   s.ok('lookups over a call get a spoken answer from the brain', /fetch_url\|visit\|list_reminders/.test(SRC) && /followUp: true/.test(SRC));
 
@@ -248,12 +258,12 @@ createSuite('call_agent').run(async (s) => {
   s.ok('the notification says which way the call went', /r\.outgoing \? 'You picked up/.test(appui));
 
   // ── Instagram: "yes" to a read-back actually runs the action ──
-  s.ok('a confirmed action over DM is executed', /if \(step\.kind === 'confirm-yes'\) \{[\s\S]{0,240}_runCallActions\(step\.actions\)[\s\S]{0,200}ownerThread\(c\.ownerHandle, \{ reply:/.test(SRC));
+  s.ok('a confirmed action over DM is executed', /if \(step\.kind === 'confirm-yes'\) \{[\s\S]{0,240}_runCallActions\(step\.actions\)[\s\S]{0,200}_dmSay\(CallAgent\.summarizeOutcome\(out\)\)/.test(SRC));
 
   // ── call-session races ──
   s.ok('the Instagram slot is claimed before any await', /busy = true;   \/\/ claimed before any await/.test(igSrc));
   s.ok('…and re-checked after it, so an answered call is never overwritten', /if \(live \|\| answering\) \{ busy = false; return/.test(igSrc) && /if \(live\) \{ busy = false; return/.test(igSrc));
-  s.ok('a second "live" message cannot re-trigger the greeting', /if \(t === 'live'\) \{ if \(live\.ready\) return;/.test(igSrc));
+  s.ok('a second "live" message cannot re-trigger the greeting', igSrc.includes('if (L.ready || L.ended) return false;'));
   s.ok('reading the inbox claims the slot too', /async function inbox\(\) \{[\s\S]{0,260}busy = true;/.test(igSrc));
 
   // ── action tags carry document bodies: "]" must not break them ──

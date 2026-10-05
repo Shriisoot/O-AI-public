@@ -124,6 +124,15 @@ const CALL_STATE_PROBE = '(function(){var t=(document.body&&document.body.innerT
 // call? · Start call" — and only rings after that second click (verified live, Oct 2026).
 const START_CALL_CLICK = '(function(){var b=[].slice.call(document.querySelectorAll(\'[role="button"],button,div[role="button"]\')).find(function(x){var t=((x.innerText||"")+" "+(x.getAttribute("aria-label")||"")).trim();return /^(start call|call|join call|start audio call)\\b/i.test(t);});if(b){b.click();return true;}return false;})()';
 const LOBBY_PROBE = '(function(){var t=(document.body&&document.body.innerText||"");return /ready to call\\?|start call/i.test(t);})()';
+// 'ringing' | 'connected' | 'unknown' — read off the call screen. Needs positive evidence, so a
+// blank/still-loading page is never mistaken for an answered call.
+function callScreenState(text) {
+  const t = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!t) return 'unknown';
+  if (/\b\d+\s+people\b|\bin call\b|\bcall started\b|\b\d{1,2}:\d{2}\b/i.test(t)) return 'connected';
+  if (/calling\s*[….]|ringing|waiting for|ready to call/i.test(t)) return 'ringing';
+  return 'unknown';
+}
 function callThreadId(u) { const m = /[?&]ig_thread_id=(\d+)/.exec(String(u || '')); return m ? m[1] : ''; }
 function isThreadUrl(u) { return /^https:\/\/(www\.)?instagram\.com\/direct\/t\/\d+/i.test(String(u || '')); }
 const SEND_SCRIPT = '(function(){var b=[].slice.call(document.querySelectorAll(\'div[role="button"],button\')).find(function(x){return /^send$/i.test((x.textContent||"").trim());});if(b){b.click();return true;}return false;})()';
@@ -142,7 +151,8 @@ function buildLiveCallInjection(nonce) {
     + 'function ensure(){if(!ctx){ctx=new Ctx();dest=ctx.createMediaStreamDestination();}try{ctx.resume();}catch(e){}return ctx;}'
     + 'window.__oaiSay=function(b64){ensure();q=q.then(function(){return new Promise(function(res){try{var s=atob(b64),u=new Uint8Array(s.length);for(var i=0;i<s.length;i++)u[i]=s.charCodeAt(i);'
     + 'ctx.decodeAudioData(u.buffer).then(function(buf){var src=ctx.createBufferSource();src.buffer=buf;src.connect(dest);talking=true;post({t:"saying"});'
-    + 'src.onended=function(){setTimeout(function(){talking=false;post({t:"said"});res();},250);};src.start();},function(){post({t:"said"});res();});}catch(e){post({t:"said"});res();}});});};'
+    + 'src.onended=function(){setTimeout(function(){talking=false;post({t:"said"});res(true);},250);};src.start();},function(){post({t:"said"});res(false);});}catch(e){post({t:"said"});res(false);}});});return q;};'
+    + 'window.__oaiVoiceReady=function(){ensure();return !!(ctx&&dest);};'
     + 'var md=navigator.mediaDevices;if(md&&md.getUserMedia){var orig=md.getUserMedia.bind(md),origEnum=md.enumerateDevices?md.enumerateDevices.bind(md):null;'
     + 'md.getUserMedia=function(c){if(c&&c.audio){ensure();var st=new MediaStream(dest.stream.getAudioTracks());'
     + 'if(c.video){try{var cv=document.createElement("canvas");cv.width=320;cv.height=240;var g=cv.getContext("2d");g.fillStyle="#0b0b0a";g.fillRect(0,0,320,240);var v=cv.captureStream(5).getVideoTracks()[0];if(v)st.addTrack(v);}catch(e){}}'
@@ -161,6 +171,7 @@ function buildLiveCallInjection(nonce) {
     + 'stream.getAudioTracks().forEach(function(t){t.addEventListener("ended",function(){post({t:"ended"});});});post({t:"live"});}'
     + 'var RPC=window.RTCPeerConnection;if(RPC){var Hooked=class extends RPC{constructor(a,b){super(a,b);var seen=false;this.addEventListener("track",function(e){if(seen||!e.track||e.track.kind!=="audio")return;seen=true;listen(e.streams&&e.streams[0]?e.streams[0]:new MediaStream([e.track]));});}};'
     + 'window.RTCPeerConnection=Hooked;if(window.webkitRTCPeerConnection)window.webkitRTCPeerConnection=Hooked;}'
+    + 'post({t:"injected"});'
     + '})();';
 }
 // Finds an incoming-call prompt in the inbox page: its text (who's calling) and whether an
@@ -275,7 +286,8 @@ function createInstagramCaller(deps) {
       try {
         if (!ses || !e.sender || e.sender.session !== ses || !live) return;
         const t = d && d.t;
-        if (t === 'live') { if (live.ready) return; live.wc = e.sender; live.ready = true; live._emit('ready'); }
+        if (t === 'injected') { if (!live.wc) live.wc = e.sender; }        // the voice channel exists
+        else if (t === 'live') { if (!live.wc) live.wc = e.sender; live.markReady('audio'); }
         else if (t === 'utt' && d.pcm) { if (!live.wc) live.wc = e.sender; live._emit('utterance', new Float32Array(d.pcm)); }
         else if (t === 'said') live._emit('said');
         else if (t === 'ended') live.end('remote hung up');
@@ -317,7 +329,7 @@ function createInstagramCaller(deps) {
     return { ok: true };
   }
   async function unlink() {
-    stopListener();
+    stopListener(); stopDmWatch();
     try { await getSession().clearStorageData(); return { ok: true }; } catch (e) { return { ok: false, error: e.message }; }
   }
 
@@ -335,26 +347,33 @@ function createInstagramCaller(deps) {
     win.webContents.setWindowOpenHandler(({ url }) => IG_ORIGIN_RX.test(url)
       ? { action: 'allow', overrideBrowserWindowOptions: winOpts(false) } : { action: 'deny' });
     win.webContents.on('did-create-window', (w) => { child = track(w); log('[ig-call] call window opened: ' + String(w.webContents.getURL() || '').slice(0, 120)); });
+    progress('opening', 'Opening your chat on Instagram…');
+    const nav = await navigateToThread(win, to);
+    if (nav.error) return { win, error: nav.error };
+    await sleep(2500);                                         // the thread header renders late
+    return { win, getChild: () => child, url: nav.url };
+  }
+  // Point an existing window at the owner's DM thread. Shared by one-off calls/messages and by
+  // the long-lived watcher, so there is one definition of "how you reach the chat".
+  async function navigateToThread(win, to) {
     const isLogin = (u) => /\/accounts\/login/.test(String(u || ''));
     const handle = cleanHandle(to);
-    progress('opening', 'Opening your chat on Instagram…');
-    // 1) The remembered thread link, if we have one (fast path).
     const known = getThreadUrl(handle);
     if (known && isThreadUrl(known)) {
       win.loadURL(known).catch(() => {});
       const u = await waitFor(() => { const x = win.webContents.getURL(); return isThreadUrl(x) || isLogin(x) ? x : null; }, 15000, 500);
-      if (u && isLogin(u)) return { win, error: 'the spare account is signed out — sign in again in Settings → Reach me' };
-      if (u && isThreadUrl(u)) { await sleep(2500); return { win, getChild: () => child, url: u }; }
+      if (u && isLogin(u)) return { error: 'the spare account is signed out — sign in again in Settings → Reach me' };
+      if (u && isThreadUrl(u)) return { url: u };
       log('[ig-call] remembered thread did not open — finding it again');
     }
-    // 2) Profile → Message → (floating panel) Expand → /direct/t/<id>/
+    // Profile → Message → (floating panel) Expand → /direct/t/<id>/
     win.loadURL('https://www.instagram.com/' + encodeURIComponent(handle) + '/').catch(() => {});
     const page = await waitFor(async () => {
       const u = win.webContents.getURL(); if (isLogin(u)) return 'login';
       return (await win.webContents.executeJavaScript(MESSAGE_BTN_PROBE).catch(() => false)) ? 'ok' : null;
     }, 25000, 800);
-    if (page === 'login') return { win, error: 'the spare account is signed out — sign in again in Settings → Reach me' };
-    if (!page) return { win, error: 'couldn\'t find a Message button on @' + handle + '\'s profile (check the username, and that the spare account can message you)' };
+    if (page === 'login') return { error: 'the spare account is signed out — sign in again in Settings → Reach me' };
+    if (!page) return { error: 'couldn\'t find a Message button on @' + handle + '\'s profile (check the username, and that the spare account can message you)' };
     await win.webContents.executeJavaScript(MESSAGE_CLICK).catch(() => false);
     const url = await waitFor(async () => {
       const u = win.webContents.getURL();
@@ -362,11 +381,10 @@ function createInstagramCaller(deps) {
       await win.webContents.executeJavaScript(EXPAND_CLICK).catch(() => false);   // the floating chat panel
       return null;
     }, 25000, 1200);
-    if (!url) return { win, error: 'Instagram did not open the chat with @' + handle + ' — make sure the spare account follows you and you follow it back' };
+    if (!url) return { error: 'Instagram did not open the chat with @' + handle + ' — make sure the spare account follows you and you follow it back' };
     setThreadUrl(handle, url.split('?')[0]);
     log('[ig-call] found the chat with @' + handle);
-    await sleep(2500);                                         // the thread header renders late
-    return { win, getChild: () => child, url };
+    return { url };
   }
   async function sendDm(win, message) {
     const typed = await waitFor(async () => { const r = await win.webContents.executeJavaScript(buildTypeScript(message)); return r && r.typed; }, 12000, 800);
@@ -465,7 +483,17 @@ function createInstagramCaller(deps) {
           callWin.on('closed', () => L.end('call window closed'));
           L.on('end', () => { currentInjection = ''; closeAll(); busy = false; });
           setTimeout(() => { if (live === L && !L.ended) L.hangup(); }, 15 * 60000);   // hard cap
-          const answered = await waitFor(() => (L.ready ? 'yes' : (L.ended ? 'gone' : null)), o.ringMs, 1000);
+          let sawRinging = false;
+          const answered = await waitFor(async () => {
+            if (L.ended) return 'gone';
+            if (L.ready) return 'yes';
+            const st = await callWin.webContents.executeJavaScript(CALL_STATE_PROBE).catch(() => null);
+            const state = callScreenState(st && st.text);
+            if (state === 'ringing') { sawRinging = true; return null; }
+            if (state === 'connected') { L.markReady('call screen'); return 'yes'; }
+            if (sawRinging && state === 'unknown' && st && String(st.text || '').trim()) { L.markReady('ringing ended'); return 'yes'; }
+            return null;
+          }, o.ringMs, 1500);
           if (answered !== 'yes') { progress('unanswered', 'You didn\'t pick up.'); L.end('no answer'); return { ok: false, method: 'none', detail: 'you didn\'t pick up', attemptedAt }; }
           handedOff = true;
           progress('talking', 'You picked up — talking with you now.');
@@ -520,18 +548,32 @@ function createInstagramCaller(deps) {
       wc: null, ready: false, ended: false, startedAt: now(), callWin: callWin || null,
       on(ev, cb) { (handlers[ev] = handlers[ev] || []).push(cb); return L; },
       _emit(ev, arg) { (handlers[ev] || []).forEach(cb => { try { cb(arg); } catch (_) {} }); },
-      // Speak a WAV into the call; resolves when it finished playing (or after a safety timeout).
-      say(wavB64) {
-        return new Promise((resolve) => {
-          if (L.ended || !L.wc || L.wc.isDestroyed() || !wavB64) return resolve(false);
-          let done = false;
-          const onSaid = () => fin(true);
-          const fin = (v) => { if (done) return; done = true; const i = handlers.said.indexOf(onSaid); if (i >= 0) handlers.said.splice(i, 1); resolve(v); };
-          handlers.said.push(onSaid);
-          handlers.end.push(() => fin(false));
-          setTimeout(() => fin(false), 60000);
-          L.wc.executeJavaScript('window.__oaiSay&&window.__oaiSay(' + JSON.stringify(String(wavB64)) + ')').catch(() => fin(false));
-        });
+      // The call window's webContents — set as soon as the window exists, so speaking never waits
+      // on a message relay or on WebRTC having attached.
+      get voice() {
+        if (L.wc && !L.wc.isDestroyed()) return L.wc;
+        try { if (L.callWin && !L.callWin.isDestroyed()) return L.callWin.webContents; } catch (_) {}
+        return null;
+      },
+      // Speak a WAV into the call. __oaiSay returns a promise that settles when playback ends,
+      // so this is a plain await with a safety timeout — no dependence on postMessage arriving.
+      async say(wavB64) {
+        const wc = L.voice;
+        if (L.ended || !wc || !wavB64) return false;
+        try {
+          const armed = await wc.executeJavaScript('typeof window.__oaiSay==="function"').catch(() => false);
+          if (!armed && currentInjection) { log('[ig-call] arming the voice in this window'); await wc.executeJavaScript(currentInjection).catch(() => {}); }
+        } catch (_) {}
+        return Promise.race([
+          wc.executeJavaScript('window.__oaiSay&&window.__oaiSay(' + JSON.stringify(String(wavB64)) + ')')
+            .then((v) => v !== false).catch((e) => { log('[ig-call] speak failed: ' + (e && e.message)); return false; }),
+          new Promise((res) => setTimeout(() => res(false), 120000)),
+        ]);
+      },
+      // Pickup, from whichever signal arrives first (WebRTC tap or the call screen). Idempotent.
+      markReady(why) {
+        if (L.ready || L.ended) return false;
+        L.ready = true; log('[ig-call] connected (' + (why || 'rtc') + ')'); L._emit('ready'); return true;
       },
       async hangup() {
         try { if (L.wc && !L.wc.isDestroyed()) await L.wc.executeJavaScript(HANGUP_SCRIPT); } catch (_) {}
@@ -661,9 +703,76 @@ function createInstagramCaller(deps) {
     finally { closeAll(); busy = false; }
   }
 
+  // ── Watching YOUR thread ────────────────────────────────────────────────────────────────
+  // One hidden window stays on the owner's own conversation and polls the DOM, so a reply takes
+  // seconds instead of a full open-navigate-read-close round trip every minute. Only ever this
+  // one thread: messages from anyone else are never loaded, let alone answered.
+  let dmWin = null, dmTimer = null, dmOpts = null, dmSeen = '', dmBusyTurn = false, dmIdleSince = 0;
+  function dmWatchStatus() { return { watching: !!dmOpts, handle: dmOpts ? dmOpts.handle : '', ready: !!(dmWin && !dmWin.isDestroyed()) }; }
+  async function startDmWatch(o) {
+    stopDmWatch();
+    const handle = cleanHandle(o && o.ownerHandle);
+    if (!isValidHandle(handle)) return { ok: false, error: 'invalid Instagram username' };
+    if (!(await status()).linked) return { ok: false, error: 'spare account not linked' };
+    dmOpts = { handle, onMessage: (o && o.onMessage) || (() => {}), fast: 8000, slow: 30000 };
+    dmSeen = String((o && o.lastKey) || '');
+    dmIdleSince = now();
+    dmWin = new BrowserWindow(winOpts(false));
+    dmWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    dmWin.on('closed', () => { dmWin = null; });
+    const nav = await navigateToThread(dmWin, handle);
+    if (nav.error) { stopDmWatch(); return { ok: false, error: nav.error }; }
+    log('[ig-dm] watching your chat');
+    _scheduleDmPoll(dmOpts.fast);
+    return { ok: true };
+  }
+  function stopDmWatch() {
+    if (dmTimer) { clearTimeout(dmTimer); dmTimer = null; }
+    if (dmWin && !dmWin.isDestroyed()) { try { dmWin.destroy(); } catch (_) {} }
+    dmWin = null; dmOpts = null; dmBusyTurn = false;
+  }
+  function _scheduleDmPoll(ms) {
+    if (dmTimer) clearTimeout(dmTimer);
+    if (!dmOpts) return;
+    dmTimer = setTimeout(() => { _pollDm().catch(() => {}); }, ms);
+  }
+  async function _pollDm() {
+    if (!dmOpts || !dmWin || dmWin.isDestroyed() || dmBusyTurn || live || answering) { _scheduleDmPoll(dmOpts ? dmOpts.slow : 30000); return; }
+    let msgs = null;
+    try { msgs = await dmWin.webContents.executeJavaScript(buildDmReadScript(dmOpts.handle, 6)); } catch (_) {}
+    // The thread can drift (reload, navigation) — put it back without tearing anything down.
+    if (!msgs) {
+      const u = String(dmWin.webContents.getURL() || '');
+      if (!isThreadUrl(u)) { await navigateToThread(dmWin, dmOpts.handle).catch(() => ({})); }
+      _scheduleDmPoll(dmOpts.slow); return;
+    }
+    const theirs = msgs.filter((m) => m && m.from === dmOpts.handle);
+    const last = theirs[theirs.length - 1];
+    const idle = now() - dmIdleSince;
+    if (!last || !last.text) { _scheduleDmPoll(idle > 120000 ? dmOpts.slow : dmOpts.fast); return; }
+    const key = String(last.text).slice(0, 300);
+    if (key === dmSeen) { _scheduleDmPoll(idle > 120000 ? dmOpts.slow : dmOpts.fast); return; }
+    dmSeen = key; dmIdleSince = now();
+    dmBusyTurn = true;
+    try { await dmOpts.onMessage(String(last.text), { key }); }
+    catch (e) { log('[ig-dm] handler failed: ' + e.message); }
+    finally { dmBusyTurn = false; _scheduleDmPoll(dmOpts.fast); }
+  }
+  // Reply in the window that is already open on the thread — no reopening.
+  async function dmReply(text) {
+    const t = String(text || '').slice(0, 900);
+    if (!t) return false;
+    if (dmWin && !dmWin.isDestroyed() && isThreadUrl(String(dmWin.webContents.getURL() || ''))) {
+      const ok = await sendDm(dmWin, t).catch(() => false);
+      if (ok) { dmIdleSince = now(); return true; }
+    }
+    const r = await ownerThread(dmOpts ? dmOpts.handle : '', { reply: t });
+    return !!(r && r.sent);
+  }
   function cancel() { closeAll(); currentInjection = ''; busy = false; }
 
-  return { openLogin, status, unlink, call, dm, cancel, inbox, ownerThread, startListener, stopListener, listenerStatus, isBusy: () => busy, history: () => history.slice() };
+  return { openLogin, status, unlink, call, dm, cancel, inbox, ownerThread, startDmWatch, stopDmWatch, dmWatchStatus, dmReply,
+    startListener, stopListener, listenerStatus, isBusy: () => busy, history: () => history.slice() };
 }
 
 module.exports = {
@@ -671,6 +780,6 @@ module.exports = {
   buildAudioInjection, CALL_BUTTON_SELECTORS, buildClickScript, COMPOSER_SELECTORS, buildTypeScript,
   buildLiveCallInjection, INCOMING_PROBE, ACCEPT_SCRIPT, HANGUP_SCRIPT, callerIsOwner,
   MESSAGE_BTN_PROBE, MESSAGE_CLICK, EXPAND_CLICK, CALL_STATE_PROBE, isThreadUrl, START_CALL_CLICK, LOBBY_PROBE, callThreadId,
-  INBOX_PROBE, buildDmReadScript, RING_RX_SRC, ACCEPT_RX_SRC,
+  INBOX_PROBE, buildDmReadScript, RING_RX_SRC, ACCEPT_RX_SRC, callScreenState,
   createInstagramCaller,
 };

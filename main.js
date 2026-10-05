@@ -1359,7 +1359,7 @@ ipcMain.handle('reach-set', async (_, d) => {
   }
   saveReachConfig(c);
   _syncCallListener().catch(() => {});
-  try { _syncDmWatcher(); } catch (_) {}
+  _syncDmWatcher().catch(() => {});
   return { ok: true };
 });
 ipcMain.handle('reach-link', async () => { try { return await igCaller().openLogin(); } catch (e) { return { ok: false, error: e.message }; } });
@@ -1404,15 +1404,29 @@ async function _sttPcm(f32) {
     return g.drop ? '' : String(g.text || '').trim();
   } catch (e) { log('[call] stt failed: ' + e.message); return ''; }
 }
+let _voiceWarned = false;
+function _noVoice(why) {
+  log('[call] NOTHING WAS SPOKEN — ' + why);
+  if (_voiceWarned) return; _voiceWarned = true;
+  _toast('O-AI has no voice', 'Calls are silent: ' + why + '. Check Settings → Voice.');
+  _sendMain('reach-progress', { stage: 'novoice', detail: 'Calls are silent — ' + why });
+}
 async function _speakInto(L, text) {
-  const t = CallAgent.forSpeech(text); if (!t || L.ended) return;
+  const t = CallAgent.forSpeech(text);
+  if (!t) { log('[call] nothing to say for: ' + String(text || '').slice(0, 60)); return false; }
+  if (L.ended) return false;
   try {
-    const tts = await getKokoroTTS(); if (!tts) return;
+    const tts = await getKokoroTTS();
+    if (!tts) { _noVoice(kokoroError || 'the neural voice could not load'); return false; }
     const voice = String(((readStore() || {}).kokoroVoice) || 'af_heart');
     const audio = await tts.generate(t.slice(0, 600), { voice, speed: 1.0 });
     const wav = audio && typeof audio.toWav === 'function' ? audio.toWav() : null;
-    if (wav) await L.say(Buffer.from(wav).toString('base64'));
-  } catch (e) { log('[call] tts failed: ' + e.message); }
+    if (!wav) { _noVoice('the voice produced no audio'); return false; }
+    const spoke = await L.say(Buffer.from(wav).toString('base64'));
+    if (!spoke) _noVoice('the call window would not play it');
+    else log('[call] said: ' + t.slice(0, 80));
+    return spoke;
+  } catch (e) { _noVoice(e.message); return false; }
 }
 // One conversation on a call, in either direction: a call you made to O-AI, or a call O-AI
 // placed to you (where it opens with what it rang about and then talks with you normally).
@@ -1431,6 +1445,8 @@ async function _runCall(L, opts) {
   let busyTurn = false;
   const brain = await _activeBrain();
   // The app shows the call as it happens, so there's a record of what was actually said.
+  getKokoroTTS().catch(() => {});        // the voice is needed the second they pick up
+  getWhisperPipeline().catch(() => {});   // …and hearing them, right after
   const _turn = (role, text) => { const t = String(text || '').trim(); if (t) _sendMain('call-turn', { role, text: t.slice(0, 1200), outgoing: !!o.outgoing }); };
   // Announced once, only when audio is actually flowing (i.e. they really picked up).
   let _announced = false;
@@ -1476,7 +1492,7 @@ async function _runCall(L, opts) {
       }
       history.push({ role: 'user', content: heard });
       const msgs = [{ role: 'system', content: CallAgent.systemPrompt({ userName: st.userName || '', verified: sess.verified, hasPasscode: sess.hasPasscode }) }].concat(history.slice(-12));
-      const r = await llmChat(msgs, 300, null, null, 'call');
+      const r = await llmChat(msgs, 200, null, null, 'call');
       const reply = r && r.ok ? String(r.content || '') : '';
       if (!reply) return _speakInto(L, 'Sorry, I lost my train of thought — can you say that again?');
       history.push({ role: 'assistant', content: reply });
@@ -1505,9 +1521,13 @@ async function _runCall(L, opts) {
 const _onOwnerCall = (L) => _runCall(L, {});
 // ── O-AI replies to YOUR Instagram messages ────────────────────────────────────────────────
 // Only the OWNER's own conversation with the spare account is ever read or answered — a message
-// from anyone else is never seen by this loop and never gets a reply. Same gate as calls for
+// from anyone else is never loaded by the watcher, let alone replied to. Same gate as calls for
 // doing things on the PC: the call passcode. Off unless "Reply to my messages" is on.
-let _dmSession = null, _dmTimer = null, _dmBusy = false, _dmReplies = [];
+//
+// You say "O-AI" once to start talking; after that the conversation stays open for a while, so
+// follow-ups just work. Saying bye (or going quiet) closes it again.
+const DM_ENGAGED_MS = 30 * 60000;
+let _dmSession = null, _dmReplies = [];
 function _dmSess() {
   const c = reachConfig();
   if (!_dmSession || _dmSession.__h !== (c.callPasscodeHash || '')) {
@@ -1517,51 +1537,57 @@ function _dmSess() {
   }
   return _dmSession;
 }
-async function _pollOwnerDms() {
+function _dmEngage(ms) { const c = reachConfig(); c.dmEngagedUntil = ms ? Date.now() + ms : 0; saveReachConfig(c); }
+function _dmSay(text) { _sendMain('call-turn', { role: 'ai', text: String(text || '').slice(0, 1200), dm: true }); return igCaller().dmReply(text); }
+async function _onOwnerDm(text, meta) {
   const c = reachConfig();
-  if (_dmBusy || !c.enabled || !c.replyDms || !IGCall.isValidHandle(c.ownerHandle)) return;
+  if (!c.enabled || !c.replyDms) return;
   const brain = await _activeBrain();
   if (!brain.highEnd) return;                       // same capability bar as calls
-  if (_dmReplies.filter(t => Date.now() - t < 3600000).length >= 20) return;   // sane ceiling
-  _dmBusy = true;
-  try {
-    const r = await igCaller().ownerThread(c.ownerHandle, { limit: 6 });
-    if (!r || !r.ok || !r.messages || !r.messages.length) return;
-    const theirs = r.messages.filter(m => m && m.from === IGCall.cleanHandle(c.ownerHandle));
-    const last = theirs[theirs.length - 1];
-    if (!last || !last.text) return;
-    const key = require('crypto').createHash('sha1').update(last.text).digest('hex');
-    if (key === c.lastDmKey) return;                // already handled
-    const c1 = reachConfig(); c1.lastDmKey = key; saveReachConfig(c1);
-    if (!/\bo-?ai\b/i.test(last.text) && c.replyDmsOnlyWhenNamed !== false) return;   // "O-AI, …"
-    log('[ig-dm] message from the owner: ' + last.text.slice(0, 80));
-    const sess = _dmSess();
-    const step = sess.hear(last.text);
-    if (step.kind === 'end') return;
-    if (step.kind === 'confirm-yes') {       // they said yes to the read-back — actually do it
-      const out = await _runCallActions(step.actions);
-      await igCaller().ownerThread(c.ownerHandle, { reply: CallAgent.summarizeOutcome(out) });
-      _dmReplies.push(Date.now()); return;
-    }
-    if (step.say && step.kind !== 'chat') { await igCaller().ownerThread(c.ownerHandle, { reply: step.say }); _dmReplies.push(Date.now()); return; }
-    const st = readStore() || {};
-    const msgs = [{ role: 'system', content: CallAgent.systemPrompt({ userName: st.userName || '', verified: sess.verified, hasPasscode: sess.hasPasscode, dm: true }) },
-      { role: 'user', content: last.text }];
-    const ai = await llmChat(msgs, 300, null, null, 'instagram');
-    if (!ai || !ai.ok) return;
-    const plan = sess.plan(String(ai.content || ''));
-    let say = plan.speak;
-    if (plan.confirm) { sess.setPending(plan.confirm); }
-    else if (plan.run.length) { const out = await _runCallActions(plan.run); say = (say ? say + ' ' : '') + CallAgent.summarizeOutcome(out); }
-    if (say) { await igCaller().ownerThread(c.ownerHandle, { reply: say }); _dmReplies.push(Date.now()); log('[ig-dm] replied'); }
-  } catch (e) { log('[ig-dm] ' + e.message); }
-  finally { _dmBusy = false; }
+  if (_dmReplies.filter((t) => Date.now() - t < 3600000).length >= 30) return;   // sane ceiling
+
+  const named = /\bo-?ai\b/i.test(text);
+  const engaged = Number(c.dmEngagedUntil || 0) > Date.now();
+  // "Only when I say O-AI" means only to START talking — not every single message.
+  if (c.replyDmsOnlyWhenNamed !== false && !named && !engaged) return;
+  const c1 = reachConfig(); c1.lastDmKey = (meta && meta.key) || text.slice(0, 300); saveReachConfig(c1);
+  log('[ig-dm] from the owner: ' + text.slice(0, 80));
+  _sendMain('call-turn', { role: 'user', text: text.slice(0, 1200), dm: true });
+
+  const sess = _dmSess();
+  const step = sess.hear(text);
+  if (step.kind === 'end') { _dmEngage(0); _dmReplies.push(Date.now()); await _dmSay('Okay — just say O-AI when you need me.'); return; }
+  _dmEngage(DM_ENGAGED_MS);
+  if (step.kind === 'confirm-yes') {       // they said yes to the read-back — actually do it
+    const out = await _runCallActions(step.actions);
+    _dmReplies.push(Date.now()); await _dmSay(CallAgent.summarizeOutcome(out)); return;
+  }
+  if (step.say && step.kind !== 'chat') { _dmReplies.push(Date.now()); await _dmSay(step.say); return; }
+
+  const st = readStore() || {};
+  const msgs = [{ role: 'system', content: CallAgent.systemPrompt({ userName: st.userName || '', verified: sess.verified, hasPasscode: sess.hasPasscode, dm: true }) }]
+    .concat((_dmSession.__hist || []).slice(-8))
+    .concat([{ role: 'user', content: text }]);
+  const ai = await llmChat(msgs, 220, null, null, 'instagram');
+  if (!ai || !ai.ok) { log('[ig-dm] no answer: ' + ((ai && ai.error) || 'unknown')); return; }
+  _dmSession.__hist = (_dmSession.__hist || []).concat([{ role: 'user', content: text }, { role: 'assistant', content: String(ai.content || '') }]).slice(-16);
+  const plan = sess.plan(String(ai.content || ''));
+  let say = plan.speak;
+  if (plan.confirm) sess.setPending(plan.confirm);
+  else if (plan.run.length) { const out = await _runCallActions(plan.run); say = (say ? say + ' ' : '') + CallAgent.summarizeOutcome(out); }
+  if (say) { _dmReplies.push(Date.now()); await _dmSay(say); log('[ig-dm] replied'); }
 }
-function _syncDmWatcher() {
-  const c = reachConfig();
-  const want = !!(c.enabled && c.replyDms && IGCall.isValidHandle(c.ownerHandle));
-  if (want && !_dmTimer) { _dmTimer = setInterval(() => { _pollOwnerDms().catch(() => {}); }, 60000); log('[ig-dm] watching your messages'); }
-  else if (!want && _dmTimer) { clearInterval(_dmTimer); _dmTimer = null; log('[ig-dm] stopped'); }
+async function _syncDmWatcher() {
+  try {
+    const c = reachConfig();
+    const want = !!(c.enabled && c.replyDms && IGCall.isValidHandle(c.ownerHandle));
+    const ig = igCaller(), st = ig.dmWatchStatus();
+    if (!want) { if (st.watching) ig.stopDmWatch(); return; }
+    if (st.watching && st.handle === IGCall.cleanHandle(c.ownerHandle) && st.ready) return;
+    if (ig.listenerStatus().inCall || ig.isBusy()) return;      // don't fight a call for the session
+    const r = await ig.startDmWatch({ ownerHandle: c.ownerHandle, onMessage: _onOwnerDm, lastKey: c.lastDmKey || '' });
+    if (!r || !r.ok) log('[ig-dm] not watching: ' + ((r && r.error) || 'unknown'));
+  } catch (e) { log('[ig-dm] watcher sync failed: ' + e.message); }
 }
 // Start/stop the listener to match the settings + link state + brain tier.
 async function _syncCallListener() {
@@ -3531,8 +3557,8 @@ app.whenReady().then(() => {
   try { startScheduler(); } catch (e) { log('[scheduler] start failed: ' + e.message); }
   // Answer-my-calls listener: start once the app settles, then re-check every 2 minutes (covers
   // signing in to the spare account later, or the brain changing tier).
-  setTimeout(() => { _syncCallListener().catch(() => {}); try { _syncDmWatcher(); } catch (_) {} }, 8000);
-  setInterval(() => { _syncCallListener().catch(() => {}); try { _syncDmWatcher(); } catch (_) {} }, 120000);
+  setTimeout(() => { _syncCallListener().catch(() => {}); _syncDmWatcher().catch(() => {}); }, 8000);
+  setInterval(() => { _syncCallListener().catch(() => {}); _syncDmWatcher().catch(() => {}); }, 120000);
   // Summon O-AI from anywhere: Ctrl+Shift+Space brings the window forward with the composer focused.
   try {
     globalShortcut.register('CommandOrControl+Shift+Space', () => {
