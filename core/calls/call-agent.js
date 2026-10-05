@@ -42,10 +42,11 @@ function checkPasscode(code, saltHex, hashHex) {
 }
 
 const END_RX = /^(?:ok(?:ay)?[,\s]+)?(?:bye|goodbye|good bye|bye bye|see you|talk (?:to you )?later|hang up|end (?:the )?call|that'?s all|that is all|nothing else|i'?m done|thanks,? bye)\b/i;
-const YES_RX = /^(?:yes|yeah|yep|yup|sure|correct|do it|go ahead|send it|confirm|please do|absolutely|ok(?:ay)?(?: send it| do it)?)\b/i;
+const YES_RX = /^(?:yes|yeah|yep|yup|sure|correct|do it|go ahead|send it|confirm|confirmed|please do|absolutely|ok(?:ay)?)(?:[\s,]+(?:please|do it|send it|go ahead|thanks|thank you|that'?s right|correct))*[\s.!]*$/i;
+const HEDGE_RX = /\b(?:no|not|don'?t|wait|hold|stop|cancel|change|but|actually|instead|never ?mind|later|hang on)\b/i;
 const NO_RX = /^(?:no|nope|nah|cancel|don'?t|stop|wait|never mind|nevermind|hold on)\b/i;
 function isEnd(t) { return END_RX.test(String(t || '').trim()); }
-function isYes(t) { return YES_RX.test(String(t || '').trim()); }
+function isYes(t) { const s = String(t || '').trim(); return YES_RX.test(s) && !HEDGE_RX.test(s); }
 function isNo(t) { return NO_RX.test(String(t || '').trim()); }
 
 // Action tags the model may emit during a call, and what each needs.
@@ -97,9 +98,11 @@ function summarizeOutcome(text) {
 
 function systemPrompt(o) {
   o = o || {};
+  if (o.followUp) return 'You are O-AI on a voice call. Answer the user\'s last question from the result you were given, in one or two short spoken sentences. No lists, no markdown, no action tags, never read out URLs.';
   return [
     'You are O-AI, the user\'s personal AI assistant, and you are talking with them on a VOICE CALL (they called the Instagram account O-AI uses).',
-    o.userName ? 'The caller is ' + o.userName + ', the owner of this O-AI.' : 'The caller is the owner of this O-AI.',
+    o.verified ? (o.userName ? 'The caller is ' + o.userName + ', the owner of this O-AI (verified by passcode).' : 'The caller is the owner of this O-AI (verified by passcode).')
+      : 'The caller appears to be the owner, but is NOT verified yet: do not share private details (emails, files, reminders, memory) until they are.',
     'Speak like a calm, friendly person on the phone: one to three short sentences, plain spoken words. No lists, no markdown, no emojis, never read out URLs or code.',
     o.verified
       ? 'They are verified, so you may act on their PC by adding action tags (they are not spoken): [[ACTION:mail:to@x.com|Subject|Body]], [[ACTION:remind:WHEN|TEXT]], [[ACTION:call_me:WHEN|TEXT]], [[ACTION:list_reminders]], [[ACTION:cancel_reminder:WORDS]], [[ACTION:open:AppName]], [[ACTION:fetch_url:https://…]], and for anything multi-step [[ACTION:agent_task:the full task in one sentence]]. Emails and agent tasks are read back for a yes before they run. Ask for an email address if you don\'t know it — never guess one. You cannot run shell commands or delete files over a call; say so if asked.'
@@ -114,7 +117,7 @@ function systemPrompt(o) {
 function createCallSession(opts) {
   const o = opts || {};
   const hasPasscode = !!(o.passcodeHash && o.passcodeSalt);
-  let verified = false, tries = 0, locked = false, pending = null;
+  let verified = false, tries = 0, locked = !!o.lockedOut, pending = null;
   const api = {
     get verified() { return verified; },
     get locked() { return locked; },
@@ -122,6 +125,7 @@ function createCallSession(opts) {
     get pending() { return pending; },
     greeting() {
       const hi = 'Hi' + (o.userName ? ' ' + String(o.userName).split(/\s+/)[0] : '') + ', it\'s O-AI.';
+      if (o.lockedOut) return hi + ' Too many wrong passcodes today, so I can only chat on calls until the passcode is set again at the PC.';
       return hasPasscode ? hi + ' Say your call passcode when you want me to do something on your PC — or just talk.' : hi + ' What can I do for you?';
     },
     setPending(actions) { pending = actions && actions.length ? actions : null; },
@@ -138,7 +142,11 @@ function createCallSession(opts) {
       }
       if (hasPasscode && !verified && !locked) {
         const digits = normalizeSpokenCode(t);
-        const saidCode = /\b(pass ?code|code|pin|password)\b/i.test(t) || /^[\d\s\-]+$/.test(t) || (digits.length >= 4 && digits.length <= 8 && t.split(/\s+/).length <= 12);
+        const words = t.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(Boolean);
+        const digitWords = words.filter(w => /^\d+$/.test(w) || Object.prototype.hasOwnProperty.call(WORD_DIGITS, w)).length;
+        const keyword = /\b(?:pass ?code|passcode|pin|code is|my code|the code)\b/i.test(t);
+        // "Remind me at 10:30 to call mom" has digits but is a request, not a passcode attempt.
+        const saidCode = keyword || (words.length > 0 && digitWords / words.length >= 0.75);
         if (saidCode && digits.length >= 4) {
           if (checkPasscode(digits, o.passcodeSalt, o.passcodeHash)) { verified = true; tries = 0; return { kind: 'verify-ok', say: 'Thanks, you\'re verified. What should I do?' }; }
           tries += 1;

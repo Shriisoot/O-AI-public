@@ -167,7 +167,12 @@ function callerIsOwner(promptText, ownerHandle, ownerName) {
   const h = cleanHandle(ownerHandle);
   const n = String(ownerName || '').trim().toLowerCase();
   if (h && isValidHandle(h) && new RegExp('(^|[^a-z0-9._])' + h.replace(/[.]/g, '\\.') + '([^a-z0-9._]|$)').test(t)) return true;
-  if (n.length >= 2 && t.includes(n)) return true;
+  // Display names aren't unique, so this is a convenience match only (the passcode is the real
+  // gate): whole words, at least 4 characters, never a fragment of the prompt's own wording.
+  if (n.length >= 4) {
+    const esc = n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+    if (new RegExp('(^|[^\\p{L}\\p{N}])' + esc + '([^\\p{L}\\p{N}]|$)', 'u').test(t)) return true;
+  }
   return false;
 }
 
@@ -301,6 +306,7 @@ function createInstagramCaller(deps) {
     const attemptedAt = now();
     const blocked = precheck(to, o);
     if (blocked) return { ok: false, method: 'none', detail: blocked, attemptedAt };
+    if (live || answering) return { ok: false, method: 'none', detail: 'you are on a call with O-AI right now', attemptedAt };
     if (busy) return { ok: false, method: 'none', detail: 'another call is in progress', attemptedAt };
     if (!(await status()).linked) return { ok: false, method: 'none', detail: 'spare account not linked', attemptedAt };
     busy = true; history.push(attemptedAt);
@@ -339,7 +345,10 @@ function createInstagramCaller(deps) {
     const o = opts || {};
     const to = cleanHandle(o.to);
     if (!isValidHandle(to)) return { ok: false, detail: 'invalid Instagram username' };
+    if (live || answering) return { ok: false, detail: 'you are on a call with O-AI right now' };
+    if (busy) return { ok: false, detail: 'another call or message is in progress' };
     if (!(await status()).linked) return { ok: false, detail: 'spare account not linked' };
+    busy = true;
     try {
       const thread = await openThread(to);
       if (thread.error) return { ok: false, detail: thread.error };
@@ -347,22 +356,25 @@ function createInstagramCaller(deps) {
       const ok = await sendDm(thread.win, '⏰ O-AI: ' + String(o.message || '').slice(0, 600));
       return ok ? { ok: true, detail: 'sent' } : { ok: false, detail: 'could not find the message box' };
     } catch (e) { return { ok: false, detail: String((e && e.message) || e).slice(0, 200) }; }
-    finally { closeAll(); }
+    finally { closeAll(); busy = false; }
   }
 
   // ── Incoming calls: a hidden inbox window watches for the owner calling the spare account ──
   function makeLive(callWin) {
     const handlers = { ready: [], utterance: [], said: [], end: [] };
     const L = {
-      wc: null, ready: false, ended: false, startedAt: now(),
+      wc: null, ready: false, ended: false, startedAt: now(), callWin: callWin || null,
       on(ev, cb) { (handlers[ev] = handlers[ev] || []).push(cb); return L; },
       _emit(ev, arg) { (handlers[ev] || []).forEach(cb => { try { cb(arg); } catch (_) {} }); },
       // Speak a WAV into the call; resolves when it finished playing (or after a safety timeout).
       say(wavB64) {
         return new Promise((resolve) => {
           if (L.ended || !L.wc || L.wc.isDestroyed() || !wavB64) return resolve(false);
-          let done = false; const fin = (v) => { if (!done) { done = true; resolve(v); } };
-          handlers.said.push(() => fin(true));
+          let done = false;
+          const onSaid = () => fin(true);
+          const fin = (v) => { if (done) return; done = true; const i = handlers.said.indexOf(onSaid); if (i >= 0) handlers.said.splice(i, 1); resolve(v); };
+          handlers.said.push(onSaid);
+          handlers.end.push(() => fin(false));
           setTimeout(() => fin(false), 60000);
           L.wc.executeJavaScript('window.__oaiSay&&window.__oaiSay(' + JSON.stringify(String(wavB64)) + ')').catch(() => fin(false));
         });
@@ -375,7 +387,7 @@ function createInstagramCaller(deps) {
       end(why) {
         if (L.ended) return; L.ended = true;
         log('[ig-listen] call ended: ' + (why || ''));
-        try { if (callWin && callWin !== listenWin && !callWin.isDestroyed()) callWin.destroy(); } catch (_) {}
+        try { const cw = L.callWin; if (cw && cw !== listenWin && !cw.isDestroyed()) cw.destroy(); } catch (_) {}
         L._emit('end', why);
         if (live === L) live = null;
         // Back to the inbox so the next call can be seen.
@@ -395,18 +407,18 @@ function createInstagramCaller(deps) {
     }
     if (!probe.canAccept) return;
     answering = true;
+    const L = makeLive(null);
+    live = L;   // set before Accept: WebRTC can attach (and post 'live') within milliseconds
     try {
-      let child = null;
-      const onChild = (w) => { child = track(w); };
+      const onChild = (w) => {
+        if (L.ended) return;
+        L.callWin = w;                      // NOT in inFlight: an outgoing call's cleanup must never close it
+        w.on('closed', () => L.end('call window closed'));
+      };
       listenWin.webContents.once('did-create-window', onChild);
       const clicked = await listenWin.webContents.executeJavaScript(ACCEPT_SCRIPT).catch(() => false);
-      if (!clicked) return;
+      if (!clicked) { try { listenWin.webContents.removeListener('did-create-window', onChild); } catch (_) {} live = null; return; }
       log('[ig-listen] answered a call from the owner');
-      await sleep(1500);
-      const callWin = child || listenWin;
-      const L = makeLive(callWin);
-      live = L;
-      callWin.on('closed', () => L.end('call window closed'));
       // Give WebRTC a moment to attach the remote audio; if it never does, hang up cleanly.
       setTimeout(() => { if (live === L && !L.ready) { log('[ig-listen] no audio from the call'); L.end('no audio'); } }, 20000);
       setTimeout(() => { if (live === L) L.hangup(); }, 15 * 60000); // hard cap: 15-minute calls
@@ -437,7 +449,7 @@ function createInstagramCaller(deps) {
     listenWin = null; listenOpts = null; liveNonce = '';
     return { ok: true };
   }
-  function listenerStatus() { return { listening: !!listenOpts, inCall: !!live }; }
+  function listenerStatus() { return { listening: !!listenOpts, inCall: !!live, ownerHandle: listenOpts ? listenOpts.ownerHandle : '', ownerName: listenOpts ? listenOpts.ownerName : '' }; }
 
   function cancel() { closeAll(); currentInjection = ''; busy = false; }
 

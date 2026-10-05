@@ -119,13 +119,15 @@ createSuite('call_agent').run(async (s) => {
   s.eq('primer never doubled', withP(m1, 'X')[0].content.split('[O-AI RUNTIME]').length, 2);
   s.ok('input messages not mutated', !/RUNTIME/.test([{ role: 'system', content: 'a' }].map(x => x)[0].content));
 
-  const handler = extractBlock("ipcMain.handle('store-write', (_,d) => ");
+  const handler = extractBlock("ipcMain.handle('store-write', (e,d) => ");
   const keysSrc = SRC.slice(SRC.indexOf('const MAIN_OWNED_KEYS = ['), SRC.indexOf('];', SRC.indexOf('const MAIN_OWNED_KEYS = [')) + 2);
   const consentSrc = SRC.slice(SRC.indexOf('const MAIN_OWNED_CONSENT'), SRC.indexOf(';', SRC.indexOf('const MAIN_OWNED_CONSENT')) + 1);
   const mk = (cur) => {
     const box = { store: cur };
-    const ipcMain = { handle: (_n, fn) => { box.fn = fn; } };
-    eval('(function(ipcMain,box){ const readStore=()=>box.store; const writeStore=(x)=>{box.store=x;}; const log=()=>{}; const _encryptSecretsForDisk=(x)=>x;\n' + keysSrc + '\n' + consentSrc + '\n' + handler + ');})')(ipcMain, box);
+    const ipcMain = { handle: (n, fn) => { if (n === 'store-read') box.read = () => fn({ sender: { id: 1 } }); else box.fn = (_e, d) => fn({ sender: { id: 1 } }, d); } };
+    const snapSrc = SRC.slice(SRC.indexOf('const _rendererSnap = new Map();'), SRC.indexOf("ipcMain.handle('store-read'"));
+    const readHandler = extractBlock("ipcMain.handle('store-read',  (e) => ");
+    eval('(function(ipcMain,box){ const readStore=()=>box.store; const writeStore=(x)=>{box.store=x;}; const log=()=>{}; const _encryptSecretsForDisk=(x)=>x; const _decryptSecretsForRenderer=(x)=>JSON.parse(JSON.stringify(x||{}));\n' + keysSrc + '\n' + consentSrc + '\n' + snapSrc + '\n' + readHandler + ');\n' + handler + ');})')(ipcMain, box);
     return box;
   };
   const full = { onboardingDone: true, userName: 'S', projects: [{ id: 'p' }], aiProviders: { keys: { nvidia: 'enc:x' } }, reachMe: { ownerHandle: 'me' }, schedule: { jobs: [1] }, consent: { networkAccess: true, micTranscription: true } };
@@ -134,13 +136,92 @@ createSuite('call_agent').run(async (s) => {
   s.ok('partial pre-load write does NOT wipe the store', b1.store.onboardingDone === true && b1.store.projects.length === 1 && b1.store.userName === 'S' && b1.store.networkEnabled === true);
   s.ok('API keys survive any renderer write', b1.store.aiProviders.keys.nvidia === 'enc:x');
   const b2 = mk(JSON.parse(JSON.stringify(full)));
-  b2.fn(null, { onboardingDone: true, userName: 'S2', projects: [], reachMe: { ownerHandle: 'stale' }, schedule: { jobs: [] }, consent: { networkAccess: false, micTranscription: false } });
+  const seen = b2.read();
+  b2.fn(null, Object.assign({}, seen, { userName: 'S2', projects: [], reachMe: { ownerHandle: 'stale' }, schedule: { jobs: [] }, consent: { networkAccess: false, micTranscription: false } }));
   s.ok('full renderer write replaces renderer-owned data', b2.store.userName === 'S2' && b2.store.projects.length === 0);
   s.ok('stale renderer copy cannot revert Reach me / reminders', b2.store.reachMe.ownerHandle === 'me' && b2.store.schedule.jobs.length === 1);
   s.ok('main-owned consent flag kept, renderer consent flag applied', b2.store.consent.networkAccess === true && b2.store.consent.micTranscription === false);
   const b3 = mk(JSON.parse(JSON.stringify(full)));
   s.ok('non-object writes rejected', b3.fn(null, null) === false && b3.fn(null, [1, 2]) === false && b3.store.onboardingDone === true);
 
+  // ── review fixes (2026-10-05) ──
+  // three-way merge: main updates a key after the renderer read → a stale renderer write keeps it
+  const b4 = mk(JSON.parse(JSON.stringify(full)));
+  const snap4 = b4.read();
+  b4.store = Object.assign({}, b4.store, { studioAIs: [{ id: 'new-ai' }], mcpServers: [{ id: 'm' }] });
+  b4.store.projects = [{ id: 'p' }, { id: 'main-added' }];
+  b4.fn(null, Object.assign({}, snap4, { userName: 'S3' }));
+  s.ok('stale renderer write keeps keys main added after the read (Studio AIs, MCP)', b4.store.studioAIs && b4.store.studioAIs[0].id === 'new-ai' && b4.store.mcpServers.length === 1);
+  s.ok('stale renderer write keeps a key main CHANGED after the read', b4.store.projects.length === 2);
+  s.ok('the key the renderer did change is applied', b4.store.userName === 'S3');
+  const b5 = mk(JSON.parse(JSON.stringify(Object.assign({}, full, { aitKey: 'plain' }))));
+  const snap5 = b5.read(); delete snap5.aitKey;
+  b5.fn(null, snap5);
+  s.ok('a key the renderer deliberately removed is removed', !('aitKey' in b5.store));
+
+  // (the handler destructures its argument, so match from the arrow's body brace)
+  const _psStart = SRC.indexOf("ipcMain.handle('providers-set'"), _psBody = SRC.indexOf('=> {', _psStart) + 3;
+  let _pd = 0, _pe = -1; for (let i = _psBody; i < SRC.length; i++) { if (SRC[i] === '{') _pd++; else if (SRC[i] === '}') { _pd--; if (!_pd) { _pe = i + 1; break; } } }
+  const provSet = SRC.slice(_psStart, _pe);
+  const pbox = { cfg: { active: 'nvidia', keys: { nvidia: 'enc:saved' }, models: {} } };
+  eval('(function(pbox){ const ipcMain={handle:(_n,fn)=>{pbox.fn=fn;}}; const providersConfig=()=>pbox.cfg; const saveProvidersConfig=(c)=>{pbox.cfg=c;}; const cleanApiKey=(k)=>k.trim(); const _encSecret=(k)=>"enc:"+k; const _normModelId=(m)=>m; const AI_PROVIDERS={nvidia:{}}; const _degradedSeen=new Set(); const _emitBrainChanged=()=>{};\n' + provSet + ');})')(pbox);
+  pbox.fn(null, { provider: 'nvidia', key: '', model: 'nvidia/kimi-k3' });
+  s.ok('Save with a blank key box KEEPS the saved key (the "keys reset" bug)', pbox.cfg.keys.nvidia === 'enc:saved' && pbox.cfg.models.nvidia === 'nvidia/kimi-k3');
+  pbox.fn(null, { provider: 'nvidia', key: 'nvapi-new' });
+  s.ok('a typed key replaces the saved one', pbox.cfg.keys.nvidia === 'enc:nvapi-new');
+  pbox.fn(null, { provider: 'nvidia', clearKey: true });
+  s.ok('only an explicit Remove deletes the key', !pbox.cfg.keys.nvidia);
+  s.ok('blank Firebase / Search Console fields keep saved values', /typeof apiKey === 'string' && apiKey\.trim\(\)/.test(SRC) && /typeof clientId === 'string' && clientId\.trim\(\)/.test(SRC));
+  s.ok('UI served from a fixed port first (storage survives restarts)', /_httpServer\.listen\(47621, 'localhost'/.test(SRC));
+
+  // primer: tag-free unless the caller executes tags
+  const withP2 = eval('(function(){ const OAI_PRIMER_MARK="[O-AI RUNTIME]"; const _oaiPrimer=(l,t)=>OAI_PRIMER_MARK+(t?" TAGS [[ACTION:remind:WHEN|TEXT]]":" NOTAGS [[ACTION:remind:WHEN|TEXT]]"); ' + extractBlock('function _withOaiPrimer(') + '; return _withOaiPrimer; })()');
+  s.ok('extension/relay prompts get a primer without action tags', !/\[\[ACTION:/.test(withP2([{ role: 'system', content: 'You are a browser agent.' }], 'X')[0].content.split('\n\n')[0]));
+  s.ok('app chat prompt (which runs tags) gets them', /TAGS \[\[ACTION:remind/.test(withP2([{ role: 'system', content: 'Use [[ACTION:open:App]]' }], 'X')[0].content));
+
+  // call-agent hardening
+  s.ok('hedged yes is NOT consent', ['Okay, hold on', 'Sure, actually no', 'yes but change the subject', 'okay wait'].every(t => !CA.isYes(t)));
+  s.ok('clean yes is consent', ['yes', 'yes please', 'go ahead', 'ok send it', 'yeah, do it'].every(t => CA.isYes(t)));
+  const ses2 = CA.createCallSession({ passcodeHash: h.hash, passcodeSalt: h.salt });
+  s.eq('a request with digits is not a passcode attempt', ses2.hear('Remind me at 10:30 to call mom').kind, 'chat');
+  s.eq('"call me at 1045" is not a passcode attempt', ses2.hear('call me at 1045').kind, 'chat');
+  s.eq('explicit "my passcode is…" is', ses2.hear('my passcode is 4 7 1 9').kind, 'verify-ok');
+  const lo = CA.createCallSession({ passcodeHash: '', passcodeSalt: '', lockedOut: true });
+  s.ok('lockout across calls: chat-only with a clear greeting', lo.locked && /Too many wrong passcodes/.test(lo.greeting()) && lo.plan('[[ACTION:open:Notepad]]').run.length === 0);
+  s.ok('unverified prompt does not assert the caller is the owner', /NOT verified/.test(CA.systemPrompt({ verified: false, hasPasscode: true })));
+  s.ok('short display names never match the ring text', !IG.callerIsOwner('Mallory is calling you', 'x', 'Al') && !IG.callerIsOwner('Mallory is calling you', 'x', 'Lin'));
+  s.ok('display name must be a whole phrase', !IG.callerIsOwner('Sankalp Kulkarnis is calling', 'x', 'Sankalp Kulkarni'));
+  s.ok('outgoing calls and DMs never run during a live call', /if \(live \|\| answering\) return \{ ok: false, method: 'none', detail: 'you are on a call/.test(igSrc) && /if \(live \|\| answering\) return \{ ok: false, detail: 'you are on a call/.test(igSrc));
+  s.ok('the live call window is not in inFlight (closeAll cannot drop the call)', /L\.callWin = w;\s+\/\/ NOT in inFlight/.test(igSrc));
+  s.ok('live session exists before Accept (no lost "ready")', igSrc.indexOf('live = L;   // set before Accept') > 0 && igSrc.indexOf('live = L;   // set before Accept') < igSrc.indexOf('ACCEPT_SCRIPT).catch'));
+  s.ok('passcode failures persist across calls', /passFails/.test(SRC) && /lockedOut = fails\.length >= 5/.test(SRC));
+  s.ok('listener restarts when the owner changes', /const stale = st\.listening && !st\.inCall/.test(SRC));
+  s.ok('lookups over a call get a spoken answer from the brain', /fetch_url\|visit\|list_reminders/.test(SRC) && /followUp: true/.test(SRC));
+
+  // time parsing
+  const T = require('../core/scheduler/timeparse'); const now = new Date(2026, 9, 5, 14, 0);
+  const atq = (q) => { const r = T.parseIntent(q, now); return r ? new Date(r.when.at) : null; };
+  s.ok('negations / cancels / questions are not new reminders', ["Don't call me after 10pm", 'Cancel my reminder at 6pm', "Why didn't my reminder go off at 6?", 'What reminder did I set for tomorrow?'].every(q => T.parseIntent(q, now) === null));
+  s.ok('"don\'t let me forget…" still schedules', !!T.parseIntent("don't let me forget to call mom at 5", now));
+  const d1 = atq('remind me on October 7 at 3pm to pay rent');
+  s.ok('month-name date', d1 && d1.getMonth() === 9 && d1.getDate() === 7 && d1.getHours() === 15);
+  const d2 = atq('remind me on 7th of October to call dad');
+  s.ok('day-first date, default 9am', d2 && d2.getDate() === 7 && d2.getHours() === 9);
+  const d3 = atq('remind me on January 5 to plan');
+  s.ok('past month rolls to next year', d3 && d3.getFullYear() === 2027 && d3.getMonth() === 0);
+  const d4 = atq('remind me on the 3rd to file taxes');
+  s.ok('"the 3rd" after it passed → next month', d4 && d4.getMonth() === 10 && d4.getDate() === 3);
+  s.ok('ambiguous 10/12 is never guessed', T.parseIntent('remind me on 10/12 at 9am to file taxes', now) === null);
+  s.ok('impossible dates rejected', T.parseIntent('remind me on February 30 to x', now) === null);
+
+  // renderer fixes
+  const html = fs.readFileSync(path.join(__dirname, '..', 'src/index.html'), 'utf8');
+  s.ok('command results are escaped before innerHTML', /msg:esc\(r\.result\)\.replace/.test(html) && /return esc\(rr\.result\|\|rr\.url/.test(html));
+  s.ok('reminder tags parse only WHEN', /OAITime\.parseWhen\(_whenTxt,new Date\(\)/.test(html));
+  s.ok('agent tasks from a call refuse shell/delete steps', html.includes("window.__agentSource==='call' && /^(shell|cmd|run|"));
+  s.ok('demo-mode replies render as app HTML', html.includes('_localHtml ? reply.replace'));
+  s.ok('name learning needs explicit phrasing + a capitalised name', html.includes('you can call me|just call me)\\s+([A-Z]'));
+  s.ok('Remove key is an explicit action', html.includes('clearKey:true'));
   s.ok('single-instance lock', /requestSingleInstanceLock\(\)/.test(SRC) && /app\.on\('second-instance'/.test(SRC));
   s.ok('store written atomically with a backup', /renameSync\(tmp, STORE_FILE\)/.test(SRC) && /STORE_FILE \+ '\.bak'/.test(SRC));
   const auth = fs.readFileSync(path.join(__dirname, '..', 'auth.js'), 'utf8');

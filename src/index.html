@@ -1334,7 +1334,7 @@ html,body,.auth-inp,.auth-tab,.auth-submit,.ob-inp,.ob-btn,.finput,.tbtn,button,
           <div class="srow"><div class="sinfo"><div class="sname">API key</div><div class="sdesc" id="prov-keyhint">Encrypted with your OS keystore — never stored in plain text. <a id="prov-keylink" href="#">Get a key</a></div></div><input type="password" class="sinput" id="prov-key" placeholder="paste key (blank keeps current)" autocomplete="off" style="width:240px;"></div>
           <div class="srow"><div class="sinfo"><div class="sname">Model</div><div class="sdesc" id="prov-modelhint">The API model <b>id</b> — leave blank for the provider's default. ↻ loads the models your key can use.</div></div><div style="display:flex;gap:6px;align-items:center;"><input type="text" class="sinput" id="prov-model" placeholder="default model" autocomplete="off" list="prov-model-list" style="width:240px;"><datalist id="prov-model-list"></datalist><button class="tbtn icon-btn" id="prov-fetch-models" title="Load the models your key can actually use">↻</button></div></div>
           <div id="prov-chips" class="model-chips" style="display:none;"></div>
-          <div class="srow"><div class="sinfo"><div class="sname">Status</div><div class="sdesc" id="prov-status">Using the local model.</div></div><div style="display:flex;gap:8px;"><button class="tbtn" id="prov-test">Test</button><button class="tbtn pri" id="prov-save">Save</button></div></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Status</div><div class="sdesc" id="prov-status">Using the local model.</div></div><div style="display:flex;gap:8px;"><button class="tbtn" id="prov-remove" title="Delete the saved key for this provider">Remove key</button><button class="tbtn" id="prov-test">Test</button><button class="tbtn pri" id="prov-save">Save</button></div></div>
         </div>
         <div class="sgroup">
           <div class="sgroup-title">Remote compute</div>
@@ -1359,7 +1359,7 @@ html,body,.auth-inp,.auth-tab,.auth-submit,.ob-inp,.ob-btn,.finput,.tbtn,button,
         </div>
         <div class="sgroup">
           <div class="sgroup-title">When you call O-AI</div>
-          <div class="srow"><div class="sinfo"><div class="sname">Answer when I call the spare account</div><div class="sdesc" id="reach-answer-status">Call the spare account from your phone and talk to O-AI — ask questions, set reminders, or have it do things on this PC. O-AI only picks up calls from <b>your</b> account.</div></div><div class="tog" id="tog-reach-answer"></div></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Answer when I call the spare account</div><div class="sdesc" id="reach-answer-status">Call the spare account from your phone and talk to O-AI — ask questions, set reminders, or have it do things on this PC. O-AI only picks up calls from <b>your</b> account. Tip: make the spare account private and let only you message it.</div></div><div class="tog" id="tog-reach-answer"></div></div>
           <div class="srow"><div class="sinfo"><div class="sname">Your Instagram display name</div><div class="sdesc">The name shown when you call (e.g. "Sankalp Kulkarni"). Used with your username to recognise you.</div></div><input type="text" class="sinput" id="reach-owner-name" placeholder="Your name on Instagram" maxlength="60" autocomplete="off" style="width:220px;"/></div>
           <div class="srow"><div class="sinfo"><div class="sname">Call passcode</div><div class="sdesc" id="reach-pass-desc">4–8 digits you say on the call before O-AI does anything on your PC. Without one, calls are chat-only. Stored only as a hash.</div></div><div style="display:flex;gap:8px;align-items:center;"><input type="password" class="sinput" id="reach-passcode" placeholder="e.g. 4719" inputmode="numeric" maxlength="8" autocomplete="new-password" style="width:120px;"/><button class="tbtn" id="reach-pass-save">Set</button></div></div>
         </div>
@@ -2730,9 +2730,12 @@ async function handleCommand(txt){
       return{handled:true,msg:'Image gen needs Stable Diffusion WebUI running. Go to <strong>Image Gen</strong> tab for setup.'};
     }
     if(r.type==='imagegen_ask')return{handled:true,msg:'What image do you want me to create? Describe it in detail!'};
-    if(r.type==='multi')return{handled:true,msg:'Executed: '+r.results.map(function(rr){return rr.result||rr.url||rr.raw||rr.name||'done';}).join(', ')};
+    // Results are plain text from main (they can carry clipboard contents, typed queries, file
+    // and profile names) — escape them, or copied HTML like <img onerror=…> would run with the
+    // full window.oai bridge.
+    if(r.type==='multi')return{handled:true,msg:'Executed: '+r.results.map(function(rr){return esc(rr.result||rr.url||rr.raw||rr.name||'done');}).join(', ')};
     if(r.type==='app'||r.type==='cmd'){ try{ cursorState('acting'); cursorSay(r.type==='app'?('Opening '+(r.appName||r.result||'app')+'…'):'Running that command…', 3500); setTimeout(function(){cursorState('success'); setTimeout(function(){cursorState('idle');},1500);},600); }catch(_){} return{handled:true,msg:(r.result||'Done')}; }
-    if(r.ok&&r.result)return{handled:true,msg:r.result};
+    if(r.ok&&r.result)return{handled:true,msg:esc(r.result).replace(/\n/g,'<br>')};
   }catch(e){return null;}
   return null;
 }
@@ -3134,7 +3137,7 @@ async function sendMsg(){
     }
   }
 
-  let te=showTyping(), _live=null, _reasoning='', _replyOk=true;
+  let te=showTyping(), _live=null, _reasoning='', _replyOk=true, _localHtml=false;
   let reply='';
 
   if(aiReady()&&OAI){
@@ -3391,7 +3394,7 @@ ${actCtx}
     try{ trackConversation(txt, reply); }catch(_){}
   } else {
     await sleep(400+Math.random()*400);
-    reply=localReply(txt,webContextData);
+    reply=localReply(txt,webContextData); _localHtml=true;
   }
 
   reply=enforceIdentity(reply);
@@ -3402,7 +3405,9 @@ ${actCtx}
   // handlers; escape before the innerHTML sink so that can never execute with access to
   // window.oai.* (file write, shell exec, email — the full IPC bridge).
   // renderAiHtml escapes before formatting — prompt-injected HTML in a reply stays inert text.
-  const _replyEl = _live ? (_live.finish(renderAiHtml(reply), _reasoning), _live.el) : addMsg('ai',renderAiHtml(reply));
+  // localReply() is app-authored HTML whose dynamic parts are already esc()'d; model text is not.
+  const _replyEl = _live ? (_live.finish(renderAiHtml(reply), _reasoning), _live.el) : addMsg('ai', _localHtml ? reply.replace(/\n/g,'<br>') : renderAiHtml(reply));
+  if(_localHtml) reply = reply.replace(/<[^>]+>/g,'');
   try{ _hydrateReplyImages(_replyEl); }catch(_){}
   reply = reply.replace(/\[\[OAI_IMG:\d+\]\]/g,'(summary card)');
   if(window.setPetMood) setPetMood(_replyOk?'happy':'sad',_replyOk?3000:3500);
@@ -4343,6 +4348,12 @@ async function initProviders(){
       _loadModels(true);   // quietly refresh the id list now that a key exists
     } else notify('Could not save: '+((r&&r.error)||'unknown'),'var(--red-c)');
   });
+  $('prov-remove')&&$('prov-remove').addEventListener('click',async()=>{
+    const p=_prov(); if(!p||!cfg.has[p.id]){ notify('No saved key for '+(p?p.label:'this provider')+'.'); return; }
+    if(!confirm('Remove the saved '+p.label+' API key from this PC?'))return;
+    const r=await OAI.providersSet({provider:p.id, clearKey:true});
+    if(r&&r.ok){ cfg.has[p.id]=false; if(keyIn)keyIn.placeholder='paste key'; _refreshActiveOptions(); _status(); notify('Removed the '+p.label+' key.'); }
+  });
   $('prov-test')&&$('prov-test').addEventListener('click',async()=>{
     const p=_prov(); if(!p)return; if(stEl)stEl.textContent='Testing '+p.label+'…';
     const r=await OAI.providersTest({provider:p.id, key:keyIn.value, model:(modelIn.value||'').trim()});
@@ -5235,8 +5246,10 @@ async function learnFromAgentChat(userText){
     _ch=true;
   }
   // Extract name
-  var _nm=userText.match(/(?:my name is|i(?:'m| am) called|call me|i am) (\w+)/i);
-  if(_nm&&_nm[1]&&!DATA.userName){ DATA.userName=_nm[1]; try{setGreeting();}catch(_){} }
+  // Only explicit phrasing and a capitalised word — "I am going to bed" / "call me back later"
+  // used to set the user's name to "going" / "back".
+  var _nm=userText.match(/(?:my name is|i(?:'m| am) called|you can call me|just call me)\s+([A-Z][a-z\u00C0-\u024F]{1,20})\b(?!\s+(?:in|at|back|later|tomorrow|tonight|when|if))/);
+  if(_nm&&_nm[1]&&!DATA.userName&&!/^(Going|Back|Here|Busy|Fine|Good|Done|Ready|Sure|Not|Just|So|Very|Really|Tired|Home|Out|Off)$/i.test(_nm[1])){ DATA.userName=_nm[1]; try{setGreeting();}catch(_){} }
 
   var _pats=[
     // Identity
@@ -5421,19 +5434,27 @@ var _IDENTITY_LEAK_RX  = new RegExp('\\b(i am|i\'m|my name is|i(?:\'m| am) calle
 var _IDENTITY_BUILT_RX = new RegExp('\\b((?:was |have been )?(?:created|made|built|developed|trained|designed|powered|released))\\s+(?:and\\s+)?(?:released\\s+)?by\\s+(openai|anthropic|microsoft|google|meta(?:\\s+ai)?|mistral|deepmind|hugging\\s*face|cohere|01\\.ai|alibaba)\\b','i');
 var _IDENTITY_BASED_RX = new RegExp('\\b(?:based on|built on|running on|powered by|fine[- ]tuned from|derived from|a version of)\\s+(?:the\\s+)?(?:'+_AI_NAMES+')\\b','i');
 var _IDENTITY_NAME_RX  = new RegExp('\\b(?:as\\s+)?('+_AI_NAMES+')(?:[,.]|\\s+(?:here|assistant|ai|model|language\\s+model))\\b','i');
+var _SELF_RX = /\b(?:i|i'm|i\u2019m|i am|me|my|myself|this (?:assistant|model|ai))\b/i;
 function enforceIdentity(text){
   if(!text) return text;
-  // Split on sentence boundaries (., !, ?) — each sentence checked individually
-  var sentences = text.split(/(?<=[.!?])\s+/);
+  // Split on sentence boundaries, KEEPING the separators (newlines, list breaks, code fences
+  // survive). Only a sentence that is about the assistant ITSELF is rewritten — "Windows was made
+  // by Microsoft" is a fact, not an identity leak (it used to be replaced, wrecking the answer).
+  var parts = String(text).split(/((?<=[.!?])\s+)/);
   var changed = false;
-  var fixed = sentences.map(function(s){
-    if(_IDENTITY_LEAK_RX.test(s)||_IDENTITY_BUILT_RX.test(s)||_IDENTITY_BASED_RX.test(s)||_IDENTITY_NAME_RX.test(s)){
-      changed = true;
-      return 'I\'m O-AI — your personal AI assistant, built by the O-AI team, running locally on your computer.';
+  var line = (window.__oaiBrainKind==='cloud'||window.__oaiBrainKind==='remote')
+    ? 'I\'m O-AI — your personal AI assistant, built by the O-AI team.'
+    : 'I\'m O-AI — your personal AI assistant, built by the O-AI team, running locally on your computer.';
+  var fixed = parts.map(function(s, i){
+    if (i % 2 === 1) return s;                                  // a separator
+    var self = _SELF_RX.test(s);
+    if(_IDENTITY_LEAK_RX.test(s) || (self && (_IDENTITY_BUILT_RX.test(s)||_IDENTITY_BASED_RX.test(s)||_IDENTITY_NAME_RX.test(s)))){
+      changed = true; return line;
     }
     return s;
   });
-  var result = changed ? fixed.join(' ') : text;
+  // Never repeat the identity line back-to-back.
+  var result = changed ? fixed.join('').replace(new RegExp('('+line.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+')(\\s+\\1)+','g'),'$1') : text;
   // Final word-level sweep: replace any bare AI name that survived sentence-level check
   var _nameOnly = new RegExp('(?<![a-z])(?:'+_AI_NAMES+')(?![a-z])','gi');
   result = result.replace(_nameOnly, function(m){
@@ -5566,10 +5587,12 @@ async function executeAgentActions(text, project, opts) {
       else if (type === 'remind' || type === 'reminder' || type === 'call_me') {
         const _bar=param1.indexOf('|'); const _whenTxt=(_bar>=0?param1.slice(0,_bar):param1).trim(); const _what=(_bar>=0?param1.slice(_bar+1):'').trim();
         const _kind=type==='call_me'?'call':'remind';
-        const _it=(window.OAITime&&OAI.scheduleAdd)?OAITime.parseIntent((_kind==='call'?'call me ':'remind me ')+_whenTxt+(_what?' to '+_what:''),new Date()):null;
-        if(!_it||!_it.when){ outcome='Could not work out the time "'+_whenTxt+'" — nothing scheduled.'; executed.push({type:_kind,ok:false}); }
+        // Parse only WHEN — time words inside the reminder text ("…fails every day", "the 3pm
+        // meeting") must not change the schedule.
+        const _w=(window.OAITime&&OAI.scheduleAdd)?OAITime.parseWhen(_whenTxt,new Date(),{preferMorning:/\bwake\b/i.test(_what)}):null;
+        if(!_w){ outcome='Could not work out the time "'+_whenTxt+'" — nothing scheduled.'; executed.push({type:_kind,ok:false}); }
         else {
-          const r=await OAI.scheduleAdd({kind:_kind,text:_what||_it.text,at:_it.when.at,recurrence:_it.when.recurrence||null,source:'model'});
+          const r=await OAI.scheduleAdd({kind:_kind,text:_what||(_kind==='call'?'O-AI is calling you, as you asked.':'Your reminder'),at:_w.at,recurrence:_w.recurrence||null,source:'model'});
           outcome=(r&&r.ok)?((_kind==='call'?'Call':'Reminder')+' set for '+((r.job&&r.job.whenLabel)||'')+((r.job&&r.job.repeat)?' ('+r.job.repeat+')':'')+' — '+((r.job&&r.job.text)||_what)):('Could not schedule it: '+((r&&r.error)||'unknown'));
           executed.push({type:_kind,ok:!!(r&&r.ok)});
         }
@@ -5961,6 +5984,11 @@ async function executeAgentStep(step,num,total){
   step=expandStepTemplates(step); // replace {answer} placeholders before executing
   agentProgress(Math.round((num/total)*90),'Step '+num+'/'+total+': '+step.description);
   agentLog(num+'. '+step.description,'step');
+  // Tasks you started from a phone call never run commands or delete things — that needs you at the PC.
+  if(window.__agentSource==='call' && /^(shell|cmd|run|run_code|powershell|delete_file|remove_file|delete_folder|kill_process|empty_recycle_bin|registry|uninstall)$/i.test(String(step.type||''))){
+    agentLog('Skipped "'+step.type+'" — not allowed for a task started from a call. Do this one at the PC.','warn');
+    return {ok:false,error:'not allowed from a call'};
+  }
   try{
     if(step.type==='shell'||step.type==='cmd'){
       // Translate common macOS/Linux commands to Windows equivalents
@@ -7506,6 +7534,7 @@ async function runReactiveAgent(task, toolsPrompt, opts){
 // Handoff from the browser extension: open Agent mode, drop in the goal, and run it.
 function startAgentFromExternal(goal, source){
   goal=String(goal||'').trim(); if(!goal)return;
+  window.__agentSourceNext=source||'extension';
   var _src=source==='call'?'your call':(source==='phone'?'your phone':'the browser extension');
   navTo('v-agent');
   if(!agentActive){ try{setAgentMode(true);}catch(_){} }
@@ -7521,6 +7550,7 @@ async function runAgentTask(){
   var task=inp?inp.value.trim():'';
   if(!task){agentLog('Enter a task first','warn');return;}
   window.__agentT0=Date.now(); // for "tell me when it's done" on long tasks
+  window.__agentSource=window.__agentSourceNext||'user'; window.__agentSourceNext=null;
   // A task that is ONLY a placeholder ("something", "do it") can't be planned. Ask up front
   // rather than letting the planner invent an action around a meaningless word.
   if(isVagueValue(task)){

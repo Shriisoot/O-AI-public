@@ -17,6 +17,8 @@
   const DOW = { sunday: 0, sun: 0, monday: 1, mon: 1, tuesday: 2, tue: 2, tues: 2, wednesday: 3, wed: 3, thursday: 4, thu: 4, thur: 4, thurs: 4, friday: 5, fri: 5, saturday: 6, sat: 6 };
   const DOW_RX = 'sunday|monday|tuesday|wednesday|thursday|friday|saturday|sun|mon|tues|tue|wed|thurs|thur|thu|fri|sat';
   const PART_HOUR = { morning: 9, afternoon: 14, evening: 18, night: 21, tonight: 21 };
+  const MONTHS = { january: 0, jan: 0, february: 1, feb: 1, march: 2, mar: 2, april: 3, apr: 3, may: 4, june: 5, jun: 5, july: 6, jul: 6, august: 7, aug: 7, september: 8, sep: 8, sept: 8, october: 9, oct: 9, november: 10, nov: 10, december: 11, dec: 11 };
+  const MON_RX = 'january|february|march|april|may|june|july|august|september|october|november|december|sept|jan|feb|mar|apr|jun|jul|aug|sep|oct|nov|dec';
 
   function unitMs(u) {
     u = u.toLowerCase();
@@ -58,7 +60,7 @@
     const matched = [];
     const take = (m) => { matched.push(orig.substr(m.index, m[0].length).trim()); w = blank(w, m.index, m[0].length); rest = blank(rest, m.index, m[0].length); };
 
-    let recurrence = null, relMs = null, dayRef = null, dowRef = null, dowNext = false, part = null, clock = null;
+    let recurrence = null, relMs = null, dayRef = null, dowRef = null, dowNext = false, part = null, clock = null, dateRef = null;
 
     // ── recurrence ──
     let m = new RegExp('\\bevery\\s+' + AMOUNT + '?\\s*' + UNIT + '\\b', 'i').exec(w);
@@ -91,7 +93,18 @@
       if (m[3]) part = m[3].toLowerCase();
       take(m);
     }
-    if (!part && (m = /\b(in\s+the\s+)?(morning|afternoon|evening)\b/i.exec(w)) && (m[1] || dayRef != null || dowRef != null || recurrence)) { part = m[2].toLowerCase(); take(m); }
+    // ── calendar dates: "October 7", "Oct 7, 2027", "7th of October", "on the 7th" ──
+    if ((m = new RegExp('\\b(?:on\\s+)?(' + MON_RX + ')\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(\\d{4}))?(?![\\d:])', 'i').exec(w))) {
+      dateRef = { mo: MONTHS[m[1].toLowerCase()], d: Number(m[2]), y: m[3] ? Number(m[3]) : null }; take(m);
+    } else if ((m = new RegExp('\\b(?:on\\s+)?(?:the\\s+)?(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?(' + MON_RX + ')\\b(?:,?\\s+(\\d{4}))?', 'i').exec(w))) {
+      dateRef = { mo: MONTHS[m[2].toLowerCase()], d: Number(m[1]), y: m[3] ? Number(m[3]) : null }; take(m);
+    } else if ((m = /\b(?:on\s+)?the\s+(\d{1,2})(?:st|nd|rd|th)\b/i.exec(w))) {
+      dateRef = { mo: null, d: Number(m[1]), y: null }; take(m);
+    }
+    // "10/12" is 10 December in most of the world and October 12 in the US — never guess.
+    if (!dateRef && /\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b/.test(w)) return null;
+    if (dateRef && (dateRef.d < 1 || dateRef.d > 31)) return null;
+    if (!part && (m = /\b(in\s+the\s+)?(morning|afternoon|evening)\b/i.exec(w)) && (m[1] || dayRef != null || dowRef != null || dateRef || recurrence)) { part = m[2].toLowerCase(); take(m); }
 
     // ── clock time ──
     if ((m = /\b(?:(?:at|@|by|around)\s+)?(noon|midday|midnight)\b/i.exec(w))) { clock = { h: /midnight/i.test(m[1]) ? 0 : 12, m: 0, explicit: true }; take(m); }
@@ -112,7 +125,7 @@
       }
     }
 
-    if (relMs == null && dayRef == null && dowRef == null && !recurrence && !clock && !part) return null;
+    if (relMs == null && dayRef == null && dowRef == null && !dateRef && !recurrence && !clock && !part) return null;
 
     // ── resolve ──
     let when;
@@ -132,7 +145,21 @@
         if (part) return { h: PART_HOUR[part], m: 0 };
         return { h: 9, m: 0 };
       };
-      if (recurrence && recurrence.kind !== 'every') {
+      if (dateRef && !recurrence) {
+        const hm = hourFor(true);
+        const build = (y, mo) => { const d = new Date(y, mo, dateRef.d, hm.h, hm.m, 0, 0); return d.getMonth() === ((mo % 12) + 12) % 12 ? d : null; }; // rejects Feb 30 etc.
+        let cand = null;
+        if (dateRef.mo == null) {                                     // "the 7th": this month, else next
+          for (let k = 0; k < 13 && !cand; k++) { const c = build(now.getFullYear(), now.getMonth() + k); if (c && c.getTime() > now.getTime()) cand = c; }
+        } else if (dateRef.y != null) {
+          cand = build(dateRef.y, dateRef.mo);
+        } else {
+          cand = build(now.getFullYear(), dateRef.mo);
+          if (cand && cand.getTime() <= now.getTime()) cand = build(now.getFullYear() + 1, dateRef.mo);
+        }
+        if (!cand) return null;
+        when = cand;
+      } else if (recurrence && recurrence.kind !== 'every') {
         const hm = hourFor(true);
         let cand = at(now, hm.h, hm.m);
         const ok = (d) => recurrence.kind === 'daily' || (recurrence.kind === 'weekdays' ? d.getDay() >= 1 && d.getDay() <= 5 : d.getDay() === recurrence.dow);
@@ -179,6 +206,12 @@
     if (!t.trim()) return null;
     const isCall = CALL_RX.test(t), isRemind = REMIND_RX.test(t);
     if (!isCall && !isRemind) return null;
+    // "Don't call me after 10", "cancel my 6pm reminder", "why didn't my reminder go off?" —
+    // these are about reminders, not new ones. Leave them to the assistant (it can list/cancel).
+    const lead = t.replace(/^\s*(?:hey\s+|ok(?:ay)?\s+)?(?:o-?ai|bit)?[,\s]*(?:please\s+)?/i, '');
+    if (/^(?:don'?t(?!\s+let\s+me\s+forget)|do\s+not(?!\s+let\s+me\s+forget)|never|stop|no\s+more|cancel|delete|remove|clear|snooze|undo|move|change|reschedule|why|what|which|when|where|who|did|didn'?t|does|do\s+i|have\s+i|how|list|show|tell\s+me\s+(?:my|what|which|when))\b/i.test(lead)) return null;
+    if (/\b(?:cancel|delete|remove|clear|snooze|reschedule)\b[^.?!]*\b(?:reminders?|calls?|alarms?)\b/i.test(t)) return null;
+    if (/\?\s*$/.test(t) && !/^\s*(?:can|could|would|will)\s+you\b/i.test(lead)) return null;
     // "remind me what you said" / "remind me how to…" — a question, not a schedule.
     if (!isCall && /\bremind\s+me\s+(what|how|who|where|why|which|of\s+what)\b/i.test(t)) return null;
     const when = parseWhen(t, now, { preferMorning: /\bwake\s+me\b/i.test(t) });   // "wake me at 7" = 7 AM

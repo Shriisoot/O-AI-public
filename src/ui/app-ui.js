@@ -284,6 +284,7 @@
     set('tog-reach-answer', function (el) { el.classList.toggle('on', !!r.answerCalls); });
     set('reach-owner-name', function (el) { if (document.activeElement !== el) el.value = r.ownerName || ''; });
     set('reach-pass-desc', function (el) {
+      if (r.passLocked) { el.innerHTML = '<span class="status-line err">● Locked</span> — too many wrong passcodes on calls today. Set the passcode again here to unlock.'; return; }
       el.innerHTML = r.hasPasscode ? '<span class="status-line ok">● Passcode set</span> — say it on the call before O-AI does anything on your PC. Enter a new one to change it, or clear it to make calls chat-only.'
         : '4–8 digits you say on the call before O-AI does anything on your PC. Without one, calls are chat-only. Stored only as a hash.';
     });

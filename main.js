@@ -1298,6 +1298,7 @@ ipcMain.handle('reach-get', async () => {
   let listening = false; try { listening = igCaller().listenerStatus().listening; } catch (_) {}
   return { ok: true, enabled: !!c.enabled, ownerHandle: c.ownerHandle || '', ownerName: c.ownerName || '', quietStart: c.quietStart, quietEnd: c.quietEnd, awayCall: c.awayCall !== false, awayMinutes: c.awayMinutes || 10,
     answerCalls: !!c.answerCalls, hasPasscode: !!(c.callPasscodeHash && c.callPasscodeSalt), listening,
+    passLocked: ((c.passFails || []).filter(t => Date.now() - t < 86400000).length >= 5),
     linked, eligible: !!b.highEnd, brainLabel: b.label || 'No model', lastCall: (c.callHistory || []).slice(-1)[0] || null };
 });
 ipcMain.handle('reach-set', async (_, d) => {
@@ -1311,7 +1312,7 @@ ipcMain.handle('reach-set', async (_, d) => {
     const code = String(d.callPasscode).replace(/\s+/g, '');
     if (!code) { c.callPasscodeHash = ''; c.callPasscodeSalt = ''; }
     else if (!CallAgent.isValidPasscode(code)) return { ok: false, error: 'The call passcode must be 4 to 8 digits.' };
-    else { const h = CallAgent.hashPasscode(code); c.callPasscodeHash = h.hash; c.callPasscodeSalt = h.salt; }
+    else { const h = CallAgent.hashPasscode(code); c.callPasscodeHash = h.hash; c.callPasscodeSalt = h.salt; c.passFails = []; }
   }
   if (d.answerCalls != null) {
     if (d.answerCalls) {
@@ -1387,7 +1388,12 @@ async function _onOwnerCall(L) {
   const c = reachConfig(), st = readStore() || {};
   _toast('O-AI answered your call', 'You\'re talking to O-AI on Instagram.');
   _sendMain('reach-call-result', { jobId: null, result: { ok: true, method: 'answered', detail: 'answered your call' } });
-  const sess = CallAgent.createCallSession({ userName: st.userName || '', passcodeHash: c.callPasscodeHash, passcodeSalt: c.callPasscodeSalt });
+  // Failed passcode tries persist across calls (5 in 24h → actions off until the passcode is
+  // set again at the PC), so a caller can't hang up and redial for unlimited guesses.
+  const fails = (c.passFails || []).filter(t => Date.now() - t < 86400000);
+  const lockedOut = fails.length >= 5;
+  const sess = CallAgent.createCallSession({ userName: st.userName || '', passcodeHash: lockedOut ? '' : c.callPasscodeHash, passcodeSalt: lockedOut ? '' : c.callPasscodeSalt, lockedOut });
+  const _noteFail = () => { const c2 = reachConfig(); c2.passFails = (c2.passFails || []).filter(t => Date.now() - t < 86400000).concat(Date.now()).slice(-20); saveReachConfig(c2); };
   const history = [];
   let busyTurn = false;
   const brain = await _activeBrain();
@@ -1406,6 +1412,8 @@ async function _onOwnerCall(L) {
       const step = sess.hear(heard);
       if (step.kind === 'ignore') return;
       if (step.kind === 'end') { await _speakInto(L, step.say); return L.hangup(); }
+      if (step.kind === 'verify-fail' || step.kind === 'locked') _noteFail();
+      if (step.kind === 'verify-ok') { const c3 = reachConfig(); if ((c3.passFails || []).length) { c3.passFails = []; saveReachConfig(c3); } }
       if (step.kind === 'verify-ok' || step.kind === 'verify-fail' || step.kind === 'locked' || step.kind === 'confirm-no') { await _speakInto(L, step.say); return; }
       if (step.kind === 'confirm-yes') {
         await _speakInto(L, 'On it.');
@@ -1424,6 +1432,14 @@ async function _onOwnerCall(L) {
       if (plan.run.length) {
         await _speakInto(L, plan.speak);
         const out = await _runCallActions(plan.run);
+        // Lookups (a web page, the reminder list) need an actual answer, not "Page content from…":
+        // hand the result back to the brain once and speak its reply.
+        if (plan.run.some(a => /^(fetch_url|visit|list_reminders)$/.test(a.type))) {
+          history.push({ role: 'user', content: '(Result of what you just did — answer my question from it in one or two spoken sentences, no tags.)\n' + String(out).slice(0, 4000) });
+          const r2 = await llmChat([{ role: 'system', content: CallAgent.systemPrompt({ userName: st.userName || '', verified: false, hasPasscode: false, followUp: true }) }].concat(history.slice(-12)), 220);
+          const ans = r2 && r2.ok ? CallAgent.forSpeech(String(r2.content || '').replace(/\[\[ACTION:[^\]]*\]\]/g, ' ')) : '';
+          if (ans) { history.push({ role: 'assistant', content: ans }); return _speakInto(L, ans); }
+        }
         return _speakInto(L, CallAgent.summarizeOutcome(out));
       }
       return _speakInto(L, plan.speak);
@@ -1440,7 +1456,8 @@ async function _syncCallListener() {
     const ig = igCaller(), st = ig.listenerStatus();
     if (!want) { if (st.listening) ig.stopListener(); return { listening: false }; }
     if (!(await ig.status()).linked) { if (st.listening) ig.stopListener(); return { listening: false, reason: 'not linked' }; }
-    if (!st.listening) await ig.startListener({ ownerHandle: c.ownerHandle, ownerName: c.ownerName || '', onCall: _onOwnerCall });
+    const stale = st.listening && !st.inCall && (st.ownerHandle !== IGCall.cleanHandle(c.ownerHandle) || (st.ownerName || '') !== String(c.ownerName || '').trim());
+    if (!st.listening || stale) await ig.startListener({ ownerHandle: c.ownerHandle, ownerName: c.ownerName || '', onCall: _onOwnerCall });
     return { listening: true };
   } catch (e) { log('[call] listener sync failed: ' + e.message); return { listening: false, reason: e.message }; }
 }
@@ -1572,11 +1589,15 @@ function startLocalServer(callback) {
       }
     } catch(e) { res.statusCode = 500; res.end(String(e)); }
   });
-  _httpServer.listen(0, 'localhost', () => {
-    _httpPort = _httpServer.address().port;
-    log('Local server: http://127.0.0.1:' + _httpPort);
-    callback(_httpPort);
+  // Prefer a fixed port: the page origin includes the port, so a random port every launch gave
+  // the UI a brand-new origin each time — localStorage and the browser caches started empty on
+  // every restart. Falls back to a random port only if the preferred one is taken.
+  const _listened = () => { _httpPort = _httpServer.address().port; log('Local server: http://127.0.0.1:' + _httpPort); callback(_httpPort); };
+  _httpServer.once('error', (e) => {
+    if (e && e.code === 'EADDRINUSE') { log('[server] port 47621 busy — using a random port'); _httpServer.listen(0, 'localhost', _listened); }
+    else log('[server] ' + (e && e.message));
   });
+  _httpServer.listen(47621, 'localhost', _listened);
 }
 
 function createWindow() {
@@ -3472,16 +3493,38 @@ function _decryptSecretsForRenderer(obj) {
   }
   return out;
 }
-ipcMain.handle('store-read',  ()    => _decryptSecretsForRenderer(readStore()));
-ipcMain.handle('store-write', (_,d) => {
+// What each renderer last read, per top-level key (as a hash). A renderer write then applies
+// ONLY keys whose value differs from what that renderer read — everything it didn't touch keeps
+// the store's current value. Without this, the renderer's launch-time snapshot reverted every
+// key main updated since (Studio AIs, MCP servers, installed tools, global memory…).
+const _rendererSnap = new Map();   // webContents id → Map(key → hash)
+const _keyHash = (v) => { try { return require('crypto').createHash('sha1').update(JSON.stringify(v === undefined ? null : v)).digest('hex'); } catch (_) { return String(Math.random()); } };
+function _snapOf(id) { if (!_rendererSnap.has(id)) _rendererSnap.set(id, new Map()); return _rendererSnap.get(id); }
+ipcMain.handle('store-read',  (e) => {
+  const out = _decryptSecretsForRenderer(readStore());
+  try { const snap = new Map(); for (const k of Object.keys(out)) snap.set(k, _keyHash(out[k])); _rendererSnap.set(e.sender.id, snap); } catch (_) {}
+  return out;
+});
+ipcMain.handle('store-write', (e,d) => {
   const cur = readStore() || {};
   if (!d || typeof d !== 'object' || Array.isArray(d)) return false;
+  const snap = _snapOf(e && e.sender ? e.sender.id : 0);
   // A write that doesn't even carry onboardingDone while the store has it is a partial object
   // written before the renderer finished loading (that is exactly how "the app forgot
   // everything" happened). Layer it ON TOP of the store instead of replacing the store.
   const partial = cur.onboardingDone === true && d.onboardingDone === undefined;
   if (partial) log('[store] partial renderer write (' + Object.keys(d).slice(0, 6).join(',') + ') merged, not replaced');
-  const merged = partial ? Object.assign({}, cur, d) : Object.assign({}, d);
+  const plain = _decryptSecretsForRenderer(d);
+  const merged = Object.assign({}, cur);
+  for (const k of Object.keys(d)) {
+    const h = _keyHash(plain[k]);
+    if (snap.has(k) && snap.get(k) === h && k in cur) continue;   // renderer didn't change it → keep current
+    merged[k] = d[k]; snap.set(k, h);
+  }
+  if (!partial) {
+    // Keys the renderer read and has now dropped were deleted on purpose (e.g. a scrubbed field).
+    for (const k of Array.from(snap.keys())) if (!(k in d)) { delete merged[k]; snap.delete(k); }
+  }
   for (const k of MAIN_OWNED_KEYS) {
     if (cur[k] === undefined) delete merged[k]; else merged[k] = cur[k];
   }
@@ -5152,7 +5195,7 @@ async function callProvider(prov, key, model, messages, maxTokens, onToken, onRe
 // and the action tags it can emit. Local models already get the renderer's identity prompt and
 // have small context windows, so they don't get this (it's ~600 tokens).
 const OAI_PRIMER_MARK = '[O-AI RUNTIME]';
-function _oaiPrimer(brainLabel) {
+function _oaiPrimer(brainLabel, withTags) {
   const s = readStore() || {}, rc = reachConfig();
   const name = s.userName ? String(s.userName).slice(0, 40) : '';
   const jobs = _scheduler ? _scheduler.list().length : 0;
@@ -5164,7 +5207,8 @@ function _oaiPrimer(brainLabel) {
     + 'You are not a generic chatbot and never say you are "just a language model" or that you can\'t act on their computer.\n'
     + 'Now: ' + now.toLocaleString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' })
     + (name ? '. User: ' + name : '') + '. Reminders scheduled: ' + jobs + '. Reach me (calls): ' + (rc.enabled ? 'ON' : 'off') + '.\n'
-    + '\nWHAT O-AI CAN DO — explain any of these when asked "how do I…", and use the tags yourself in normal chat replies:\n'
+    + (withTags ? '\nWHAT O-AI CAN DO — explain any of these when asked "how do I…", and use the tags yourself in normal chat replies:\n'
+                : '\nWHAT O-AI CAN DO — explain any of these when asked "how do I…". In THIS conversation you cannot run actions yourself (no [[ACTION:…]] tags here) — tell the user how to do it in the O-AI app (e.g. "say: remind me at 6 to…"):\n')
     + '• Reminders — the user says "remind me at 6 to call mom", "remind me every weekday at 9 to stand up", or types /remind, /reminders. '
     + 'They ring on the PC even when the window is hidden. You set one with [[ACTION:remind:WHEN|TEXT]] (WHEN in plain words: "in 20 minutes", "tomorrow at 9am", "every day at 8pm"). '
     + 'List them with [[ACTION:list_reminders]]; cancel with [[ACTION:cancel_reminder:WORDS FROM ITS TEXT]].\n'
@@ -5183,8 +5227,13 @@ function _oaiPrimer(brainLabel) {
 function _withOaiPrimer(messages, brainLabel) {
   const list = Array.isArray(messages) ? messages.map(m => Object.assign({}, m)) : [];
   if (list.some(m => m && m.role === 'system' && String(m.content || '').includes(OAI_PRIMER_MARK))) return list;
+  // A caller that teaches action tags in its own system prompt (the app chat, the call agent)
+  // also executes them; everyone else (extension, phone relay, planners) gets the tag-free primer
+  // so the model never prints a tag that nothing will run.
+  const withTags = list.some(m => m && m.role === 'system' && /\[\[ACTION:/.test(String(m.content || '')));
   let primer = '';
-  try { primer = _oaiPrimer(brainLabel); } catch (_) { return list; }
+  try { primer = _oaiPrimer(brainLabel, withTags); } catch (_) { return list; }
+  if (!withTags) primer = primer.replace(/\s*\[\[ACTION:[^\]]*\]\]/g, '');
   const i = list.findIndex(m => m && m.role === 'system');
   if (i >= 0) list[i].content = primer + '\n\n' + String(list[i].content || '');
   else list.unshift({ role: 'system', content: primer });
@@ -5312,7 +5361,7 @@ ipcMain.handle('providers-get', () => {
   Object.keys(AI_PROVIDERS).forEach(p => { has[p] = !!(c.keys && c.keys[p]); });
   return { ok: true, active: c.active || 'local', has, models: c.models || {}, providers: Object.entries(AI_PROVIDERS).map(([id, p]) => ({ id, label: p.label, defaultModel: p.defaultModel, keyUrl: p.keyUrl, curated: id === 'nvidia' ? OAIModels.NVIDIA_MODELS : undefined })) };
 });
-ipcMain.handle('providers-set', (_, { active, provider, key, model }) => {
+ipcMain.handle('providers-set', (_, { active, provider, key, model, clearKey }) => {
   const c = providersConfig(); c.keys = c.keys || {}; c.models = c.models || {};
   if (active != null) c.active = active;
   if (provider) {
@@ -5320,7 +5369,10 @@ ipcMain.handle('providers-set', (_, { active, provider, key, model }) => {
     // (zero-width spaces, NBSP, stray newlines) — those silently produce 401s that look like a
     // "bad key" when the key is actually fine.
     if (key != null && String(key).length) { const k = cleanApiKey(String(key)); if (k) c.keys[provider] = _encSecret(k); }
-    if (key === '') delete c.keys[provider];
+    // A blank key box means "keep the saved key" (that's what the field promises). It used to
+    // DELETE the key — and after a restart the box is always blank, so picking a model + Save
+    // silently wiped the user's API key. Removing a key is now an explicit action.
+    if (clearKey === true) delete c.keys[provider];
     if (model != null) c.models[provider] = _normModelId(model, AI_PROVIDERS[provider]);
   }
   saveProvidersConfig(c);
@@ -5558,7 +5610,7 @@ async function _gscAccessToken() {
 ipcMain.handle('gsc-config-set', (_, { clientId, clientSecret }) => {
   try {
     const patch = {};
-    if (typeof clientId === 'string') patch.clientId = clientId.trim();
+    if (typeof clientId === 'string' && clientId.trim()) patch.clientId = clientId.trim();
     if (typeof clientSecret === 'string' && clientSecret.trim()) patch.clientSecretEnc = _gscEnc(clientSecret.trim());
     _gscSaveCfg(patch);
     return { ok: true };
@@ -5684,8 +5736,10 @@ async function _fbAccessToken(force) {
 ipcMain.handle('firebase-config-set', (_, { apiKey, projectId } = {}) => {
   try {
     const patch = {};
-    if (typeof apiKey === 'string') patch.apiKey = apiKey.trim();
-    if (typeof projectId === 'string') patch.projectId = projectId.trim();
+    // Blank = keep (the saved values are never sent back to the form, so after a restart the
+    // fields are empty — Save used to overwrite the saved config with '').
+    if (typeof apiKey === 'string' && apiKey.trim()) patch.apiKey = apiKey.trim();
+    if (typeof projectId === 'string' && projectId.trim()) patch.projectId = projectId.trim();
     _fbSaveCfg(patch);
     return { ok: true };
   } catch (e) { return { ok: false, error: e.message }; }
