@@ -1204,7 +1204,7 @@ const OAITime = require('./core/scheduler/timeparse');
 const { createScheduler } = require('./core/scheduler/scheduler');
 const IGCall = require('./core/calls/instagram-caller');
 const REACH_DEFAULTS = { enabled: false, ownerHandle: '', ownerName: '', quietStart: '23:00', quietEnd: '07:00', awayCall: true, awayMinutes: 10, callHistory: [],
-  answerCalls: false, callPasscodeHash: '', callPasscodeSalt: '' };
+  answerCalls: false, replyDms: false, replyDmsOnlyWhenNamed: true, callPasscodeHash: '', callPasscodeSalt: '' };
 function reachConfig() { const s = readStore() || {}; return Object.assign({}, REACH_DEFAULTS, s.reachMe || {}); }
 function saveReachConfig(c) { const s = readStore() || {}; s.reachMe = c; writeStore(s); flushStoreSync(); }
 let _scheduler = null, _igCaller = null;
@@ -1224,7 +1224,9 @@ function igCaller() {
     // The owner conversation's call id (from the call window's ig_thread_id) — lets the listener
     // verify an incoming call really is the owner's conversation, not just a matching name.
     getCallThreadId: (h) => ((reachConfig().callThreadIds || {})[h]) || '',
-    setCallThreadId: (h, id) => { const c = reachConfig(); if ((c.callThreadIds || {})[h] === id) return; c.callThreadIds = Object.assign({}, c.callThreadIds || {}, { [h]: id }); saveReachConfig(c); } });
+    setCallThreadId: (h, id) => { const c = reachConfig(); if ((c.callThreadIds || {})[h] === id) return; c.callThreadIds = Object.assign({}, c.callThreadIds || {}, { [h]: id }); saveReachConfig(c); },
+    // Instagram runs inside O-AI's own hidden browser; the app shows what's happening instead.
+    onProgress: (p) => { try { _sendMain('reach-progress', p); } catch (_) {} } });
   return _igCaller;
 }
 function _presence() {
@@ -1250,7 +1252,7 @@ async function _reachCall(message, opts) {
   const brain = await _activeBrain();
   if (!brain.highEnd) return { ok: false, method: 'none', detail: 'calling needs a frontier model active — ' + (brain.label || 'no model') + ' isn\'t one' };
   _toast('O-AI is calling you', 'On Instagram — ' + String(message).slice(0, 120));
-  const r = await igCaller().call({ to: c.ownerHandle, message, urgent: o.urgent, quietStart: c.quietStart, quietEnd: c.quietEnd, history: c.callHistory || [], test: !!o.test, show: !!o.test });
+  const r = await igCaller().call({ to: c.ownerHandle, message, urgent: o.urgent, quietStart: c.quietStart, quietEnd: c.quietEnd, history: c.callHistory || [], test: !!o.test });
   if (r.method && r.method !== 'none') { const c2 = reachConfig(); c2.callHistory = (c2.callHistory || []).concat(r.attemptedAt).slice(-20); saveReachConfig(c2); }
   log('[reach] ' + o.reason + ' → ' + r.method + ': ' + r.detail);
   return r;
@@ -1304,7 +1306,8 @@ ipcMain.handle('reach-get', async () => {
   let linked = false; try { linked = (await igCaller().status()).linked; } catch (_) {}
   let listening = false; try { listening = igCaller().listenerStatus().listening; } catch (_) {}
   return { ok: true, enabled: !!c.enabled, ownerHandle: c.ownerHandle || '', ownerName: c.ownerName || '', quietStart: c.quietStart, quietEnd: c.quietEnd, awayCall: c.awayCall !== false, awayMinutes: c.awayMinutes || 10,
-    answerCalls: !!c.answerCalls, hasPasscode: !!(c.callPasscodeHash && c.callPasscodeSalt), listening,
+    answerCalls: !!c.answerCalls, replyDms: !!c.replyDms, replyDmsOnlyWhenNamed: c.replyDmsOnlyWhenNamed !== false,
+    hasPasscode: !!(c.callPasscodeHash && c.callPasscodeSalt), listening,
     passLocked: ((c.passFails || []).filter(t => Date.now() - t < 86400000).length >= 5),
     linked, eligible: !!b.highEnd, brainLabel: b.label || 'No model', lastCall: (c.callHistory || []).slice(-1)[0] || null };
 });
@@ -1321,6 +1324,14 @@ ipcMain.handle('reach-set', async (_, d) => {
     else if (!CallAgent.isValidPasscode(code)) return { ok: false, error: 'The call passcode must be 4 to 8 digits.' };
     else { const h = CallAgent.hashPasscode(code); c.callPasscodeHash = h.hash; c.callPasscodeSalt = h.salt; c.passFails = []; }
   }
+  if (d.replyDms != null) {
+    if (d.replyDms) {
+      const b2 = await _activeBrain();
+      if (!b2.highEnd) return { ok: false, error: 'Replying to your messages needs a frontier brain active.' };
+    }
+    c.replyDms = !!d.replyDms;
+  }
+  if (d.replyDmsOnlyWhenNamed != null) c.replyDmsOnlyWhenNamed = !!d.replyDmsOnlyWhenNamed;
   if (d.answerCalls != null) {
     if (d.answerCalls) {
       const b = await _activeBrain();
@@ -1337,6 +1348,7 @@ ipcMain.handle('reach-set', async (_, d) => {
   }
   saveReachConfig(c);
   _syncCallListener().catch(() => {});
+  try { _syncDmWatcher(); } catch (_) {}
   return { ok: true };
 });
 ipcMain.handle('reach-link', async () => { try { return await igCaller().openLogin(); } catch (e) { return { ok: false, error: e.message }; } });
@@ -1455,6 +1467,61 @@ async function _onOwnerCall(L) {
   });
   L.on('end', (why) => { _sendMain('reach-call-result', { jobId: null, result: { ok: true, method: 'call-ended', detail: 'call ended' } }); log('[call] ended: ' + why); });
 }
+// ── O-AI replies to YOUR Instagram messages ────────────────────────────────────────────────
+// Only the OWNER's own conversation with the spare account is ever read or answered — a message
+// from anyone else is never seen by this loop and never gets a reply. Same gate as calls for
+// doing things on the PC: the call passcode. Off unless "Reply to my messages" is on.
+let _dmSession = null, _dmTimer = null, _dmBusy = false, _dmReplies = [];
+function _dmSess() {
+  const c = reachConfig();
+  if (!_dmSession || _dmSession.__h !== (c.callPasscodeHash || '')) {
+    const fails = (c.passFails || []).filter(t => Date.now() - t < 86400000);
+    _dmSession = CallAgent.createCallSession({ userName: (readStore() || {}).userName || '', passcodeHash: c.callPasscodeHash, passcodeSalt: c.callPasscodeSalt, lockedOut: fails.length >= 5 });
+    _dmSession.__h = c.callPasscodeHash || '';
+  }
+  return _dmSession;
+}
+async function _pollOwnerDms() {
+  const c = reachConfig();
+  if (_dmBusy || !c.enabled || !c.replyDms || !IGCall.isValidHandle(c.ownerHandle)) return;
+  const brain = await _activeBrain();
+  if (!brain.highEnd) return;                       // same capability bar as calls
+  if (_dmReplies.filter(t => Date.now() - t < 3600000).length >= 20) return;   // sane ceiling
+  _dmBusy = true;
+  try {
+    const r = await igCaller().ownerThread(c.ownerHandle, { limit: 6 });
+    if (!r || !r.ok || !r.messages || !r.messages.length) return;
+    const theirs = r.messages.filter(m => m && m.from === IGCall.cleanHandle(c.ownerHandle));
+    const last = theirs[theirs.length - 1];
+    if (!last || !last.text) return;
+    const key = require('crypto').createHash('sha1').update(last.text).digest('hex');
+    if (key === c.lastDmKey) return;                // already handled
+    const c1 = reachConfig(); c1.lastDmKey = key; saveReachConfig(c1);
+    if (!/\bo-?ai\b/i.test(last.text) && c.replyDmsOnlyWhenNamed !== false) return;   // "O-AI, …"
+    log('[ig-dm] message from the owner: ' + last.text.slice(0, 80));
+    const sess = _dmSess();
+    const step = sess.hear(last.text);
+    if (step.kind === 'end') return;
+    if (step.say && step.kind !== 'chat') { await igCaller().ownerThread(c.ownerHandle, { reply: step.say }); _dmReplies.push(Date.now()); return; }
+    const st = readStore() || {};
+    const msgs = [{ role: 'system', content: CallAgent.systemPrompt({ userName: st.userName || '', verified: sess.verified, hasPasscode: sess.hasPasscode, dm: true }) },
+      { role: 'user', content: last.text }];
+    const ai = await llmChat(msgs, 300);
+    if (!ai || !ai.ok) return;
+    const plan = sess.plan(String(ai.content || ''));
+    let say = plan.speak;
+    if (plan.confirm) { sess.setPending(plan.confirm); }
+    else if (plan.run.length) { const out = await _runCallActions(plan.run); say = (say ? say + ' ' : '') + CallAgent.summarizeOutcome(out); }
+    if (say) { await igCaller().ownerThread(c.ownerHandle, { reply: say }); _dmReplies.push(Date.now()); log('[ig-dm] replied'); }
+  } catch (e) { log('[ig-dm] ' + e.message); }
+  finally { _dmBusy = false; }
+}
+function _syncDmWatcher() {
+  const c = reachConfig();
+  const want = !!(c.enabled && c.replyDms && IGCall.isValidHandle(c.ownerHandle));
+  if (want && !_dmTimer) { _dmTimer = setInterval(() => { _pollOwnerDms().catch(() => {}); }, 60000); log('[ig-dm] watching your messages'); }
+  else if (!want && _dmTimer) { clearInterval(_dmTimer); _dmTimer = null; log('[ig-dm] stopped'); }
+}
 // Start/stop the listener to match the settings + link state + brain tier.
 async function _syncCallListener() {
   try {
@@ -1497,6 +1564,25 @@ ipcMain.handle('reach-escalate', async (_, d) => {
   return _reachCall(msg, { urgent: !!(d && d.urgent), reason: why });
 });
 ipcMain.handle('presence-status', () => Object.assign({ ok: true }, _presence()));
+// Call me right now (from chat: "call me", or the model's [[ACTION:call_me_now:…]]).
+ipcMain.handle('reach-call-now', async (_, d) => {
+  const msg = String((d && d.message) || 'Hi, it\'s O-AI — you asked me to call.').slice(0, 400);
+  return _reachCall(msg, { urgent: true, reason: 'asked in chat', test: true });
+});
+// What's in the spare account's inbox (read-only).
+ipcMain.handle('reach-inbox', async () => {
+  const c = reachConfig();
+  if (!c.enabled) return { ok: false, error: 'Reach me is off (Settings → Reach me)' };
+  try { return await igCaller().inbox(); } catch (e) { return { ok: false, error: e.message }; }
+});
+// The owner's own conversation with the spare account: read it, and optionally reply into it.
+ipcMain.handle('reach-dm', async (_, d) => {
+  const c = reachConfig();
+  if (!c.enabled) return { ok: false, error: 'Reach me is off (Settings → Reach me)' };
+  if (!IGCall.isValidHandle(c.ownerHandle)) return { ok: false, error: 'no Instagram username set for you' };
+  try { return await igCaller().ownerThread(c.ownerHandle, { limit: Number((d && d.limit)) || 8, reply: (d && d.reply) ? String(d.reply).slice(0, 900) : '' }); }
+  catch (e) { return { ok: false, error: e.message }; }
+});
 
 // ── PC scan state ─────────────────────────────────────────────────
 let activeScan = false;
@@ -3358,8 +3444,8 @@ app.whenReady().then(() => {
   try { startScheduler(); } catch (e) { log('[scheduler] start failed: ' + e.message); }
   // Answer-my-calls listener: start once the app settles, then re-check every 2 minutes (covers
   // signing in to the spare account later, or the brain changing tier).
-  setTimeout(() => { _syncCallListener().catch(() => {}); }, 8000);
-  setInterval(() => { _syncCallListener().catch(() => {}); }, 120000);
+  setTimeout(() => { _syncCallListener().catch(() => {}); try { _syncDmWatcher(); } catch (_) {} }, 8000);
+  setInterval(() => { _syncCallListener().catch(() => {}); try { _syncDmWatcher(); } catch (_) {} }, 120000);
   // Summon O-AI from anywhere: Ctrl+Shift+Space brings the window forward with the composer focused.
   try {
     globalShortcut.register('CommandOrControl+Shift+Space', () => {
@@ -5220,6 +5306,9 @@ function _oaiPrimer(brainLabel, withTags) {
     + '• Reminders — the user says "remind me at 6 to call mom", "remind me every weekday at 9 to stand up", or types /remind, /reminders. '
     + 'They ring on the PC even when the window is hidden. You set one with [[ACTION:remind:WHEN|TEXT]] (WHEN in plain words: "in 20 minutes", "tomorrow at 9am", "every day at 8pm"). '
     + 'List them with [[ACTION:list_reminders]]; cancel with [[ACTION:cancel_reminder:WORDS FROM ITS TEXT]].\n'
+    + '• Instagram (the spare account O-AI uses) — call the user now with [[ACTION:call_me_now:what to say]]; '
+    + 'read their spare account\'s inbox with [[ACTION:ig_messages]] (then tell them who messaged and roughly what about); '
+    + 'send a message into their own chat with [[ACTION:ig_dm:text]]. Never contact anyone except the user.\n'
     + '• Calls ("Reach me") — O-AI can phone the user on Instagram from a spare account they signed into, to read a reminder aloud, or when something needs them while they are away from the PC. '
     + 'The user can also call that spare account and talk to O-AI. Schedule a call with [[ACTION:call_me:WHEN|WHAT TO SAY]]. '
     + 'Setup: Settings → Reach me (their own Instagram username, sign in to the spare account, quiet hours, test call). Calls need a frontier brain like this one.\n'

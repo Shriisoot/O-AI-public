@@ -30,6 +30,11 @@ function fakeElectron(opt) {
             return { clicked: o.clickFound, via: o.clickFound ? 'svg[aria-label="Audio call"]' : null };
           }
           if (/insertText/.test(src)) return { typed: o.typed };
+          if (/direct\/t\/"\]/.test(src) || /a\[href\*="\/direct\/t\//.test(src)) {
+            return o.inboxRows ? { url: 'https://www.instagram.com/direct/inbox/', rows: o.inboxRows, empty: !o.inboxRows.length, body: 'Inbox' }
+                               : { url: 'https://www.instagram.com/direct/inbox/', rows: [], empty: true, body: 'Inbox' };
+          }
+          if (/message from/.test(src)) return o.dmMessages || [];
           // call window: lobby → "Start call" → ringing (o.lobbyStuck keeps the lobby up)
           if (/ready to call/.test(src)) return !!self.inLobby;
           if (/start call\|call\|join call/.test(src)) { if (!o.lobbyStuck) self.inLobby = false; return true; }
@@ -163,9 +168,45 @@ createSuite('calls').run(async (s) => {
   F = fakeElectron(); caller = C.createInstagramCaller(F.deps);
   r = await caller.call({ to: 'owner', message: 'x', test: true, history: [F.getClock() - 30000], ringMs: 1000, talkMs: 1000 });
   s.ok('a test call 30 s after the last one is allowed', r.ok);
-  F = fakeElectron(); caller = C.createInstagramCaller(F.deps);
+  F = fakeElectron(); const stages = [];
+  caller = C.createInstagramCaller(Object.assign({}, F.deps, { onProgress: (p) => stages.push(p.stage) }));
   r = await caller.call({ to: 'owner', message: 'x', show: true, ringMs: 1000, talkMs: 1000 });
-  s.ok('a test call is visible on screen', r.ok && F.windows[0].opts.show === true);
+  s.ok('no Instagram window is ever shown, even for a test call', r.ok && F.windows.every(w => w.opts.show !== true));
+  s.ok('the app is told what the call is doing instead', ['opening', 'dialing', 'ringing', 'speaking'].every(x => stages.includes(x)));
+
+  // ── incoming-call matchers (no regex escapes: they must survive string building) ──
+  const acc = new RegExp(C.ACCEPT_RX_SRC, 'i'), ring = new RegExp(C.RING_RX_SRC, 'i');
+  s.ok('Accept-like buttons match', ['Accept', 'Answer', 'Join call', 'Accept call', 'Pick up'].every(x => acc.test(x)));
+  s.ok('Decline / unrelated buttons never match', ['Decline', 'Reject', 'Cancel', 'Message', 'Rejoin', 'Answering machine info'].every(x => !acc.test(x)));
+  s.ok('ring phrases match', ['Sankalp Kulkarni is calling you', 'Incoming audio call', 'wants to video call', 'Ringing'].every(x => ring.test(x)));
+  s.ok('ordinary inbox text is not a ring', !ring.test('Sankalp Kulkarni sent a photo · 2h'));
+  s.ok('incoming probe reports what it saw (so a missed call is diagnosable)', /labels:labels/.test(C.INCOMING_PROBE) && /canAccept/.test(C.INCOMING_PROBE));
+
+  // ── reading the spare account ──
+  F = fakeElectron({ inboxRows: [{ href: '/direct/t/1/', text: 'Sankalp Kulkarni · hey are you up' }, { href: '/direct/t/2/', text: 'Ravi · sent a reel' }] });
+  caller = C.createInstagramCaller(F.deps);
+  let ib = await caller.inbox();
+  s.ok('inbox read: conversations returned', ib.ok && ib.rows.length === 2 && /Sankalp/.test(ib.rows[0].text));
+  s.ok('inbox window closed afterwards and never shown', F.windows.every(w => w.destroyed && w.opts.show !== true));
+  F = fakeElectron({ linked: false }); caller = C.createInstagramCaller(F.deps);
+  ib = await caller.inbox();
+  s.ok('inbox needs the spare account linked', !ib.ok && /not linked/.test(ib.error));
+  F = fakeElectron({ finalUrl: 'https://www.instagram.com/accounts/login/', inboxRows: [] }); caller = C.createInstagramCaller(F.deps);
+  ib = await caller.inbox();
+  s.ok('signed out → honest error, not an empty list', !ib.ok && /signed out/.test(ib.error));
+
+  // ── the owner's own thread: read + reply ──
+  F = fakeElectron({ dmMessages: [{ from: 'owner', mine: true, text: 'O-AI are you there' }] });
+  caller = C.createInstagramCaller(F.deps);
+  let ot = await caller.ownerThread('owner', { limit: 6 });
+  s.ok('owner thread read', ot.ok && ot.messages.length === 1 && /are you there/.test(ot.messages[0].text));
+  F = fakeElectron({ dmMessages: [{ from: 'owner', mine: true, text: 'hi' }] });
+  caller = C.createInstagramCaller(F.deps);
+  ot = await caller.ownerThread('owner', { reply: 'Yes — I am here.' });
+  s.ok('reply sent into the owner thread', ot.ok && ot.sent === true && F.windows[0].webContents.scripts.some(x => x.includes('Yes — I am here.')));
+  ot = await caller.ownerThread('not a handle', {});
+  s.ok('a bad username is refused before any window opens', !ot.ok && /invalid/.test(ot.error));
+  s.ok('the DM reader asks only for the owner\'s own thread', C.buildDmReadScript('owner', 5).includes('"owner"'));
   F = fakeElectron(); caller = C.createInstagramCaller(F.deps);
   r = await caller.call({ to: 'owner', message: 'x', ringMs: 1000, talkMs: 1000 });
   s.ok('"Start call" is pressed in the call lobby', r.ok && r.method === 'call' && F.windows.some(w => w.webContents.scripts.some(x => /start call\|call\|join call/.test(x))));

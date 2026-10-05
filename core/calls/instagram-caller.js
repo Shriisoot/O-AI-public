@@ -165,16 +165,25 @@ function buildLiveCallInjection(nonce) {
 }
 // Finds an incoming-call prompt in the inbox page: its text (who's calling) and whether an
 // Accept/Answer control is present. Instagram's markup changes — keep this broad and textual.
-const INCOMING_PROBE = '(function(){var rx=/calling you|is calling|incoming (audio |video )?call|wants to (video )?call/i;'
-  + 'var cands=[].slice.call(document.querySelectorAll(\'[role="dialog"],[role="alertdialog"],[aria-live],div[style*="position: fixed"]\'));'
-  + 'for(var i=0;i<cands.length;i++){var el=cands[i],t=(el.innerText||"").trim();if(!t||t.length>400||!rx.test(t))continue;'
-  + 'var btns=[].slice.call(el.querySelectorAll(\'button,[role="button"]\'));var acc=btns.find(function(b){var l=((b.getAttribute("aria-label")||"")+" "+(b.innerText||"")).trim();return /^(accept|answer|join|join call|accept call)\\b/i.test(l)||/\\b(accept|answer)\\b/i.test(b.getAttribute("aria-label")||"");});'
-  + 'return {ringing:true,text:t.slice(0,200),canAccept:!!acc};}return {ringing:false};})()';
-const ACCEPT_SCRIPT = '(function(){var rx=/calling you|is calling|incoming (audio |video )?call|wants to (video )?call/i;'
-  + 'var cands=[].slice.call(document.querySelectorAll(\'[role="dialog"],[role="alertdialog"],[aria-live],div[style*="position: fixed"]\'));'
-  + 'for(var i=0;i<cands.length;i++){var el=cands[i];if(!rx.test(el.innerText||""))continue;var btns=[].slice.call(el.querySelectorAll(\'button,[role="button"]\'));'
-  + 'var acc=btns.find(function(b){var l=((b.getAttribute("aria-label")||"")+" "+(b.innerText||"")).trim();return /^(accept|answer|join|join call|accept call)\\b/i.test(l)||/\\b(accept|answer)\\b/i.test(b.getAttribute("aria-label")||"");});'
-  + 'if(acc){acc.click();return true;}}return false;})()';
+const RING_RX_SRC = 'calling you|is calling|incoming (audio |video )?call|wants to (video )?call|ringing|joined the call|started a call';
+// Written without regex escapes on purpose: these go through several layers of string building
+// before they reach the page, and an escape that collapses silently turns the matcher into
+// something that matches nothing. Button labels are short, so anchoring on the start is enough.
+const ACCEPT_RX_SRC = '^(accept|answer|join call|join|accept call|answer call|pick up)([^a-z]|$)';
+const INCOMING_PROBE = '(function(){var RX=new RegExp(' + JSON.stringify(RING_RX_SRC) + ',"i"),AX=new RegExp(' + JSON.stringify(ACCEPT_RX_SRC) + ',"i");'
+  + 'function t(e){return ((e&&e.innerText)||"").replace(/\\s+/g," ").trim();}'
+  + 'function lab(e){return (((e.getAttribute&&e.getAttribute("aria-label"))||"")+" "+t(e)).replace(/\\s+/g," ").trim();}'
+  + 'var body=t(document.body),title=document.title||"";'
+  + 'var ringing=RX.test(body)||RX.test(title);'
+  + 'var btns=[].slice.call(document.querySelectorAll(\'button,[role="button"],a[role="link"],div[tabindex]\'));'
+  + 'var acc=null,labels=[];'
+  + 'for(var i=0;i<btns.length;i++){var l=lab(btns[i]);if(!l||l.length>60)continue;if(labels.length<25)labels.push(l);if(!acc&&AX.test(l))acc=l;}'
+  + 'var ringText="";if(ringing){var m=body.match(new RegExp("[^.!?\\\\n]{0,80}(?:"+' + JSON.stringify(RING_RX_SRC) + '+")[^.!?\\\\n]{0,40}","i"));ringText=m?m[0].trim():title;}'
+  + 'return {ringing:ringing,canAccept:!!acc,accept:acc||"",text:(ringText||body).slice(0,200),title:title.slice(0,80),url:location.href,labels:labels};})()';
+const ACCEPT_SCRIPT = '(function(){var AX=new RegExp(' + JSON.stringify(ACCEPT_RX_SRC) + ',"i");'
+  + 'var btns=[].slice.call(document.querySelectorAll(\'button,[role="button"],a[role="link"],div[tabindex]\'));'
+  + 'for(var i=0;i<btns.length;i++){var b=btns[i];var l=(((b.getAttribute("aria-label")||"")+" "+((b.innerText||""))).replace(/\\s+/g," ")).trim();'
+  + 'if(l&&l.length<=60&&AX.test(l)){b.click();return l;}}return false;})()';
 const HANGUP_SCRIPT = '(function(){var b=[].slice.call(document.querySelectorAll(\'button,[role="button"]\')).find(function(x){return /end call|hang up|leave call|^leave$/i.test((x.getAttribute("aria-label")||"")+" "+(x.innerText||""));});if(b){b.click();return true;}return false;})()';
 // Is this incoming call from the owner? Their username or (if set) their display name must
 // appear in the prompt. Unknown callers are never answered.
@@ -192,6 +201,33 @@ function callerIsOwner(promptText, ownerHandle, ownerName) {
   return false;
 }
 
+// ── Reading the spare account ───────────────────────────────────────────────────────────────
+// The inbox list: every conversation is a link to /direct/t/<id>/ whose text is the name plus a
+// snippet. Returned raw (not parsed into fields) because Instagram's markup shifts — the model
+// summarises it for the owner. Read-only: this never opens, marks or replies to anything.
+const INBOX_PROBE = '(function(){var seen={},out=[];'
+  + 'var as=[].slice.call(document.querySelectorAll(\'a[href*="/direct/t/"]\'));'
+  + 'for(var i=0;i<as.length&&out.length<25;i++){var a=as[i];var h=a.getAttribute("href")||"";'
+  + 'var t=(a.innerText||"").replace(/\\s+/g," ").trim();if(!t||seen[h])continue;seen[h]=1;'
+  + 'out.push({href:h,text:t.slice(0,240)});}'
+  + 'return {url:location.href,rows:out,empty:out.length===0,body:(document.body&&document.body.innerText||"").replace(/\\s+/g," ").slice(0,200)};})()';
+// Messages in an open thread. Instagram labels each bubble's controls "…message from <username>",
+// which is how the sender is identified (verified live, Oct 2026). Only the owner's own thread is
+// ever read, and only the last few messages.
+function buildDmReadScript(ownerHandle, limit) {
+  return '(function(){var H=' + JSON.stringify(cleanHandle(ownerHandle)) + ',N=' + (Number(limit) || 8) + ';'
+    + 'var labs=[].slice.call(document.querySelectorAll(\'[aria-label*="message from" i]\'));'
+    + 'var out=[],seen=[];'
+    + 'for(var i=0;i<labs.length;i++){var m=/message from ([^"]+)$/i.exec(labs[i].getAttribute("aria-label")||"");if(!m)continue;'
+    + 'var who=String(m[1]).trim().toLowerCase();var el=labs[i];'
+    + 'for(var k=0;k<8&&el&&el!==document.body;k++){if((el.innerText||"").trim().length>0&&el.getAttribute&&el.getAttribute("role")==="row")break;el=el.parentElement;}'
+    + 'if(!el)continue;var txt=(el.innerText||"").replace(/\\s+/g," ").trim();'
+    + 'txt=txt.replace(/\\b(React to message from|Reply to message from|See more options for message from|Forward)\\b[^|]*/gi," ").replace(/\\s+/g," ").trim();'
+    + 'if(!txt||seen.indexOf(el)>=0)continue;seen.push(el);'
+    + 'out.push({from:who,mine:who!==H?null:true,text:txt.slice(0,400)});}'
+    + 'return out.slice(-N);})()';
+}
+
 // ── ELECTRON part ──────────────────────────────────────────────────────
 function createInstagramCaller(deps) {
   const { BrowserWindow, session, ipcMain } = deps || {};
@@ -203,12 +239,14 @@ function createInstagramCaller(deps) {
   const setThreadUrl = (h, u) => { _threadMem[h] = u; try { if (deps && deps.setThreadUrl) deps.setThreadUrl(h, u); } catch (_) {} };
   // The owner conversation's call id (ig_thread_id) — used to verify an incoming call is really the owner.
   const setCallThreadId = (h, id) => { try { if (deps && deps.setCallThreadId) deps.setCallThreadId(h, id); } catch (_) {} };
+  const progress = (stage, detail) => { try { if (deps && deps.onProgress) deps.onProgress({ stage, detail: detail || '' }); } catch (_) {} };
   const now = (deps && deps.now) || Date.now;
   const sleep = (deps && deps.sleep) || ((ms) => new Promise(r => setTimeout(r, ms)));
   const PRELOAD = path.join(__dirname, 'ig-call-preload.js');
   let ses = null, loginWin = null, currentInjection = '', inFlight = new Set(), busy = false;
   // Incoming-call listener state.
   let listenWin = null, listenTimer = null, listenOpts = null, liveNonce = '', live = null, answering = false;
+  const _listenNote = (m) => { log('[ig-listen] ' + m); try { if (deps && deps.onListenNote) deps.onListenNote(String(m)); } catch (_) {} };
   const history = [];
 
   function getSession() {
@@ -289,14 +327,16 @@ function createInstagramCaller(deps) {
   }
   async function openThread(to, opts) {
     const o = opts || {};
-    const show = !!o.show;
-    const win = track(new BrowserWindow(Object.assign(winOpts(show), show ? { width: 900, height: 720, title: 'O-AI · calling you on Instagram' } : {})));
+    // Always hidden: O-AI does Instagram inside its own browser, never a window in your face.
+    // What's happening is reported through onProgress → the app's Reach me panel.
+    const win = track(new BrowserWindow(winOpts(false)));
     let child = null;
     win.webContents.setWindowOpenHandler(({ url }) => IG_ORIGIN_RX.test(url)
-      ? { action: 'allow', overrideBrowserWindowOptions: Object.assign(winOpts(show), show ? { width: 720, height: 640, title: 'O-AI · Instagram call' } : {}) } : { action: 'deny' });
+      ? { action: 'allow', overrideBrowserWindowOptions: winOpts(false) } : { action: 'deny' });
     win.webContents.on('did-create-window', (w) => { child = track(w); log('[ig-call] call window opened: ' + String(w.webContents.getURL() || '').slice(0, 120)); });
     const isLogin = (u) => /\/accounts\/login/.test(String(u || ''));
     const handle = cleanHandle(to);
+    progress('opening', 'Opening your chat on Instagram…');
     // 1) The remembered thread link, if we have one (fast path).
     const known = getThreadUrl(handle);
     if (known && isThreadUrl(known)) {
@@ -366,8 +406,9 @@ function createInstagramCaller(deps) {
     currentInjection = buildAudioInjection(wav || '', { gapMs: 1500 });
     let thread = null;
     try {
-      thread = await openThread(to, { show: !!o.show });
+      thread = await openThread(to);
       if (thread.error) return { ok: false, method: 'none', detail: thread.error, attemptedAt };
+      progress('dialing', 'Starting the call…');
       const click = await waitFor(async () => { const r = await thread.win.webContents.executeJavaScript(buildClickScript()); return r && r.clicked ? r : null; }, 15000, 1000);
       if (click) {
         log('[ig-call] call button via ' + click.via);
@@ -401,8 +442,10 @@ function createInstagramCaller(deps) {
                        : { ok: false, method: 'none', detail: 'Instagram didn\'t start the call (stuck on "Ready to call?")', attemptedAt };
         }
         log('[ig-call] ringing');
+        progress('ringing', 'Ringing your phone — pick up on Instagram.');
         // Record what the call screen says (ringing / "can't call" / mic prompt) — the honest outcome.
         for (const t of [4000, 12000]) setTimeout(() => { try { if (!callWin.isDestroyed()) callWin.webContents.executeJavaScript(CALL_STATE_PROBE).then(st => log('[ig-call] call screen @' + (t / 1000) + 's: ' + JSON.stringify(st).slice(0, 300))).catch(() => {}); } catch (_) {} }, t);
+        progress('speaking', 'Connected — speaking your message.');
         const hangupAt = now() + o.ringMs + o.talkMs;
         await waitFor(() => (callWin.isDestroyed() || now() >= hangupAt) ? true : null, o.ringMs + o.talkMs + 2000, 1000);
         // DM the text too when the voice could not be synthesized, so the message still lands.
@@ -479,13 +522,21 @@ function createInstagramCaller(deps) {
   async function pollIncoming() {
     if (!listenOpts || !listenWin || listenWin.isDestroyed() || live || answering || busy) return;
     let probe = null;
-    try { probe = await listenWin.webContents.executeJavaScript(INCOMING_PROBE); } catch (_) { return; }
-    if (!probe || !probe.ringing) return;
+    try { probe = await listenWin.webContents.executeJavaScript(INCOMING_PROBE); } catch (e) { _listenNote('probe failed: ' + e.message); return; }
+    if (!probe) return;
+    // Heartbeat: once a minute, record that the watcher is alive and what the page looks like, so
+    // "it never picked up" can be diagnosed from the log instead of guessed at.
+    if (now() - (pollIncoming._beat || 0) > 60000) {
+      pollIncoming._beat = now();
+      _listenNote('watching ' + String(probe.url || '').slice(0, 60) + ' · title="' + probe.title + '" · ringing=' + probe.ringing + ' · buttons=' + JSON.stringify((probe.labels || []).slice(0, 8)));
+    }
+    if (!probe.ringing) return;
+    _listenNote('INCOMING: "' + probe.text + '" · accept control: ' + (probe.accept || 'NONE FOUND'));
     if (!callerIsOwner(probe.text, listenOpts.ownerHandle, listenOpts.ownerName)) {
-      if (!pollIncoming._warned || now() - pollIncoming._warned > 60000) { pollIncoming._warned = now(); log('[ig-listen] ignoring a call that is not from the owner'); }
+      if (!pollIncoming._warned || now() - pollIncoming._warned > 60000) { pollIncoming._warned = now(); _listenNote('ignoring a call that is not from @' + listenOpts.ownerHandle + ' (ring text: "' + probe.text + '")'); }
       return;
     }
-    if (!probe.canAccept) return;
+    if (!probe.canAccept) { _listenNote('the owner is calling but no Accept control was found — buttons on screen: ' + JSON.stringify((probe.labels || []).slice(0, 12))); return; }
     answering = true;
     const L = makeLive(null);
     live = L;   // set before Accept: WebRTC can attach (and post 'live') within milliseconds
@@ -497,8 +548,8 @@ function createInstagramCaller(deps) {
       };
       listenWin.webContents.once('did-create-window', onChild);
       const clicked = await listenWin.webContents.executeJavaScript(ACCEPT_SCRIPT).catch(() => false);
-      if (!clicked) { try { listenWin.webContents.removeListener('did-create-window', onChild); } catch (_) {} live = null; return; }
-      log('[ig-listen] answered a call from the owner');
+      if (!clicked) { _listenNote('clicking Accept did not work'); try { listenWin.webContents.removeListener('did-create-window', onChild); } catch (_) {} live = null; return; }
+      _listenNote('answered a call from the owner (via "' + clicked + '")');
       // Give WebRTC a moment to attach the remote audio; if it never does, hang up cleanly.
       setTimeout(() => { if (live === L && !L.ready) { log('[ig-listen] no audio from the call'); L.end('no audio'); } }, 20000);
       setTimeout(() => { if (live === L) L.hangup(); }, 15 * 60000); // hard cap: 15-minute calls
@@ -531,9 +582,53 @@ function createInstagramCaller(deps) {
   }
   function listenerStatus() { return { listening: !!listenOpts, inCall: !!live, ownerHandle: listenOpts ? listenOpts.ownerHandle : '', ownerName: listenOpts ? listenOpts.ownerName : '' }; }
 
+  // What's in the spare account's inbox right now (read-only, nothing is opened or marked read).
+  async function inbox() {
+    if (!(await status()).linked) return { ok: false, error: 'spare account not linked' };
+    if (live || answering) return { ok: false, error: 'O-AI is on a call right now' };
+    const win = track(new BrowserWindow(winOpts(false)));
+    try {
+      win.loadURL('https://www.instagram.com/direct/inbox/').catch(() => {});
+      const r = await waitFor(async () => {
+        if (/\/accounts\/login/.test(win.webContents.getURL())) return { login: true };
+        const p = await win.webContents.executeJavaScript(INBOX_PROBE).catch(() => null);
+        return p && !p.empty ? p : null;
+      }, 25000, 1200);
+      if (r && r.login) return { ok: false, error: 'the spare account is signed out — sign in again in Settings → Reach me' };
+      if (!r) return { ok: false, error: 'couldn\'t read the inbox (Instagram didn\'t load the conversation list)' };
+      log('[ig-inbox] read ' + r.rows.length + ' conversations');
+      return { ok: true, rows: r.rows };
+    } catch (e) { return { ok: false, error: String((e && e.message) || e).slice(0, 200) }; }
+    finally { try { if (!win.isDestroyed()) win.destroy(); } catch (_) {} }
+  }
+
+  // The last messages in the OWNER's own thread, and (optionally) a reply sent into it.
+  // Only ever the owner's thread — O-AI never reads or answers anyone else's conversation.
+  async function ownerThread(ownerHandle, opts) {
+    const o = opts || {};
+    const to = cleanHandle(ownerHandle);
+    if (!isValidHandle(to)) return { ok: false, error: 'invalid Instagram username' };
+    if (!(await status()).linked) return { ok: false, error: 'spare account not linked' };
+    if (live || answering) return { ok: false, error: 'O-AI is on a call right now' };
+    if (busy) return { ok: false, error: 'O-AI is already using Instagram' };
+    busy = true;
+    try {
+      const thread = await openThread(to);
+      if (thread.error) return { ok: false, error: thread.error };
+      const msgs = await waitFor(async () => {
+        const r = await thread.win.webContents.executeJavaScript(buildDmReadScript(to, o.limit || 8)).catch(() => null);
+        return (r && r.length) ? r : null;
+      }, 15000, 1200) || [];
+      let sent = false;
+      if (o.reply) sent = await sendDm(thread.win, String(o.reply).slice(0, 900)).catch(() => false);
+      return { ok: true, messages: msgs, sent };
+    } catch (e) { return { ok: false, error: String((e && e.message) || e).slice(0, 200) }; }
+    finally { closeAll(); busy = false; }
+  }
+
   function cancel() { closeAll(); currentInjection = ''; busy = false; }
 
-  return { openLogin, status, unlink, call, dm, cancel, startListener, stopListener, listenerStatus, history: () => history.slice() };
+  return { openLogin, status, unlink, call, dm, cancel, inbox, ownerThread, startListener, stopListener, listenerStatus, history: () => history.slice() };
 }
 
 module.exports = {
@@ -541,5 +636,6 @@ module.exports = {
   buildAudioInjection, CALL_BUTTON_SELECTORS, buildClickScript, COMPOSER_SELECTORS, buildTypeScript,
   buildLiveCallInjection, INCOMING_PROBE, ACCEPT_SCRIPT, HANGUP_SCRIPT, callerIsOwner,
   MESSAGE_BTN_PROBE, MESSAGE_CLICK, EXPAND_CLICK, CALL_STATE_PROBE, isThreadUrl, START_CALL_CLICK, LOBBY_PROBE, callThreadId,
+  INBOX_PROBE, buildDmReadScript, RING_RX_SRC, ACCEPT_RX_SRC,
   createInstagramCaller,
 };

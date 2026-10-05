@@ -1360,6 +1360,8 @@ html,body,.auth-inp,.auth-tab,.auth-submit,.ob-inp,.ob-btn,.finput,.tbtn,button,
         <div class="sgroup">
           <div class="sgroup-title">When you call O-AI</div>
           <div class="srow"><div class="sinfo"><div class="sname">Answer when I call the spare account</div><div class="sdesc" id="reach-answer-status">Call the spare account from your phone and talk to O-AI — ask questions, set reminders, or have it do things on this PC. O-AI only picks up calls from <b>your</b> account. Tip: make the spare account private and let only you message it.</div></div><div class="tog" id="tog-reach-answer"></div></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Reply to my Instagram messages</div><div class="sdesc" id="reach-dm-status">Message the spare account and O-AI answers you there — ask it anything, or give it a task (same passcode rule as calls). It only ever reads and answers <b>your own</b> conversation, never anyone else's.</div></div><div class="tog" id="tog-reach-dm"></div></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Only when I say “O-AI”</div><div class="sdesc">On: O-AI answers only messages that mention it, so your normal notes to yourself are left alone.</div></div><div class="tog on" id="tog-reach-dm-named"></div></div>
           <div class="srow"><div class="sinfo"><div class="sname">Your Instagram display name</div><div class="sdesc">The name shown when you call (e.g. "Sankalp Kulkarni"). Used with your username to recognise you.</div></div><input type="text" class="sinput" id="reach-owner-name" placeholder="Your name on Instagram" maxlength="60" autocomplete="off" style="width:220px;"/></div>
           <div class="srow"><div class="sinfo"><div class="sname">Call passcode</div><div class="sdesc" id="reach-pass-desc">4–8 digits you say on the call before O-AI does anything on your PC. Without one, calls are chat-only. Stored only as a hash.</div></div><div style="display:flex;gap:8px;align-items:center;"><input type="password" class="sinput" id="reach-passcode" placeholder="e.g. 4719" inputmode="numeric" maxlength="8" autocomplete="new-password" style="width:120px;"/><button class="tbtn" id="reach-pass-save">Set</button></div></div>
         </div>
@@ -3036,6 +3038,18 @@ async function sendMsg(){
     if(p.autoName&&txt){ p.name=txt.replace(/\s+/g,' ').trim().slice(0,44)+(txt.length>44?'\u2026':''); delete p.autoName; try{renderSidebarProjs();updateChatHdr(p);}catch(_){} }
     if(OAI)try{OAI.writeStore(DATA);}catch{}}
   if(OAI)try{OAI.setTrayStatus('processing');}catch{}
+
+  // "Call me (now)" with no time — ring immediately rather than scheduling anything.
+  if(/^\s*(?:hey\s+|ok(?:ay)?\s+)?(?:o-?ai[,\s]+)?(?:please\s+)?(?:can you\s+|could you\s+)?(?:call|ring|phone)\s+me(?:\s+(?:now|right now|immediately|please))?\s*[.!]?\s*$/i.test(txt) && OAI && OAI.reachCallNow){
+    addMsg('ai','Calling you on Instagram now…');
+    const _cr=await OAI.reachCallNow({message:'Hi, it\'s O-AI — you asked me to call.'}).catch(function(e){return {ok:false,detail:e.message};});
+    const _cm=(_cr&&_cr.ok)?(_cr.method==='dm'?'I couldn\'t start the call, so I sent you a message on Instagram instead.':'Calling you now — pick up on Instagram.')
+      :('I couldn\'t call you — '+((_cr&&_cr.detail)||'Reach me isn\'t set up')+'.');
+    addMsg('ai',esc(_cm));
+    if(p){p.messages.push({role:'assistant',content:_cm});if(OAI)try{OAI.writeStore(DATA);}catch{}}
+    sending=false;if(OAI)try{OAI.setTrayStatus('idle');}catch{}
+    _endTurn(!!(_cr&&_cr.ok)); return;
+  }
 
   // ── Reminders & calls ("remind me at 6 to…", "call me in 20 minutes", "wake me at 7").
   // Parsed on-device — no model needed — and handed to the main-process scheduler, which fires
@@ -5504,6 +5518,8 @@ async function executeAgentActions(text, project, opts) {
       else if (type==='summary_image')               _cLabel = 'Building your summary card…';
       else if (type==='remind'||type==='reminder')   _cLabel = 'Setting that reminder…';
       else if (type==='call_me')                     _cLabel = 'Scheduling the call…';
+      else if (type==='call_me_now'||type==='ring_me') _cLabel = 'Calling you now…';
+      else if (type==='ig_messages')                 _cLabel = 'Checking your Instagram…';
       if (_cLabel) cursorSay(_cLabel, 3000);
     } catch(_){}
 
@@ -5596,6 +5612,23 @@ async function executeAgentActions(text, project, opts) {
           outcome=(r&&r.ok)?((_kind==='call'?'Call':'Reminder')+' set for '+((r.job&&r.job.whenLabel)||'')+((r.job&&r.job.repeat)?' ('+r.job.repeat+')':'')+' — '+((r.job&&r.job.text)||_what)):('Could not schedule it: '+((r&&r.error)||'unknown'));
           executed.push({type:_kind,ok:!!(r&&r.ok)});
         }
+      }
+      else if (type === 'call_me_now' || type === 'ring_me') {
+        const r=OAI.reachCallNow?await OAI.reachCallNow({message:param1||'Hi, it\'s O-AI — you asked me to call.'}):null;
+        outcome=(r&&r.ok)?('Calling you on Instagram now'+(r.method==='dm'?' (couldn\'t start the call, so I messaged you instead)':'')+'.')
+          :('I couldn\'t call you: '+((r&&r.detail)||'Reach me isn\'t set up')+'.');
+        executed.push({type:'call_me_now',ok:!!(r&&r.ok)});
+      }
+      else if (type === 'ig_messages' || type === 'instagram_messages') {
+        const r=OAI.reachInbox?await OAI.reachInbox():null;
+        if(r&&r.ok&&r.rows&&r.rows.length) outcome='Conversations in your spare account\'s inbox (newest first):\n'+r.rows.slice(0,15).map(function(x,i){return (i+1)+'. '+x.text;}).join('\n');
+        else outcome='I couldn\'t read the inbox: '+((r&&r.error)||'no conversations found')+'.';
+        executed.push({type:'ig_messages',ok:!!(r&&r.ok)});
+      }
+      else if (type === 'ig_dm' || type === 'message_me') {
+        const r=OAI.reachDm?await OAI.reachDm({reply:param1}):null;
+        outcome=(r&&r.ok&&r.sent)?'Sent that to you on Instagram.':('I couldn\'t message you: '+((r&&r.error)||'the message box didn\'t open')+'.');
+        executed.push({type:'ig_dm',ok:!!(r&&r.ok&&r.sent)});
       }
       else if (type === 'list_reminders') {
         const r=OAI.scheduleList?await OAI.scheduleList():null; const js=(r&&r.jobs)||[];

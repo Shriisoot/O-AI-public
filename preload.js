@@ -257,6 +257,10 @@ contextBridge.exposeInMainWorld('oai', {
   reachUnlink:   () => ipcRenderer.invoke('reach-unlink'),
   reachTest:     () => ipcRenderer.invoke('reach-test'),
   reachEscalate: o  => ipcRenderer.invoke('reach-escalate', o || {}),
+  reachCallNow:  o  => ipcRenderer.invoke('reach-call-now', o || {}),      // "call me now"
+  reachInbox:    () => ipcRenderer.invoke('reach-inbox'),                   // what's in the spare account
+  reachDm:       o  => ipcRenderer.invoke('reach-dm', o || {}),             // your own thread: read / reply
+  onReachProgress: cb => { const h=(_,d)=>{ try{ cb(d); }catch(_){} }; ipcRenderer.on('reach-progress', h); return () => ipcRenderer.removeListener('reach-progress', h); },
   onReachResult: cb => { const h=(_,d)=>{ try{ cb(d); }catch(_){} }; ipcRenderer.on('reach-call-result', h); return () => ipcRenderer.removeListener('reach-call-result', h); },
   presenceStatus: () => ipcRenderer.invoke('presence-status'),
   // The owner is on a call with O-AI: run the action tags it asked for, report back.

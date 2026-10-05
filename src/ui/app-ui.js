@@ -282,6 +282,8 @@
       if (r.lastCall) el.textContent = 'Last call attempt: ' + new Date(r.lastCall).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) + '.';
     });
     set('tog-reach-answer', function (el) { el.classList.toggle('on', !!r.answerCalls); });
+    set('tog-reach-dm', function (el) { el.classList.toggle('on', !!r.replyDms); });
+    set('tog-reach-dm-named', function (el) { el.classList.toggle('on', r.replyDmsOnlyWhenNamed !== false); });
     set('reach-owner-name', function (el) { if (document.activeElement !== el) el.value = r.ownerName || ''; });
     set('reach-pass-desc', function (el) {
       if (r.passLocked) { el.innerHTML = '<span class="status-line err">● Locked</span> — too many wrong passcodes on calls today. Set the passcode again here to unlock.'; return; }
@@ -355,6 +357,15 @@
       var r = await saveReach({ answerCalls: want });
       if (r && r.ok) notify(want ? 'O-AI will answer when you call the spare account.' : 'O-AI won’t answer calls.');
     });
+    var td = $('tog-reach-dm');
+    if (td) td.addEventListener('click', async function () {
+      var want = !td.classList.contains('on');
+      if (want && !(($('reach-handle') || {}).value || '').trim()) { reachStatus('Add your Instagram username first.', 'warn'); return; }
+      var r = await saveReach({ replyDms: want });
+      if (r && r.ok) notify(want ? 'O-AI will answer your Instagram messages.' : 'O-AI won’t answer messages.');
+    });
+    var tdn = $('tog-reach-dm-named');
+    if (tdn) tdn.addEventListener('click', function () { tdn.classList.toggle('on'); saveReach({ replyDmsOnlyWhenNamed: tdn.classList.contains('on') }); });
     var on2 = $('reach-owner-name'); if (on2) on2.addEventListener('change', function () { saveReach({ ownerName: on2.value }); });
     var ps = $('reach-pass-save');
     if (ps) ps.addEventListener('click', async function () {
@@ -448,6 +459,14 @@
     safe(wirePaletteKeys);
     safe(wireComposer);
     if (OAI && OAI.onBrainChanged) OAI.onBrainChanged(paintBrain);
+    // Instagram runs in O-AI's own hidden browser; this is how you see what a call is doing.
+    if (OAI && OAI.onReachProgress) OAI.onReachProgress(function (p) {
+      if (!p || !p.detail) return;
+      var el = $('reach-status'); if (el) el.innerHTML = '<span class="status-line' + (p.stage === 'ringing' || p.stage === 'speaking' ? ' ok' : '') + '">' + esc(p.detail) + '</span>';
+      if (p.stage === 'ringing' || p.stage === 'speaking') notify(p.detail);
+      var c = window.OAICompanion && OAICompanion.current;
+      if (c) { c.setState(p.stage === 'speaking' ? 'speaking' : 'thinking'); if (p.stage === 'ringing') c.say(p.detail, 5000); }
+    });
     // Ctrl+Shift+Space from anywhere → window comes forward with the composer focused.
     if (OAI && OAI.onQuickAsk) OAI.onQuickAsk(function () {
       var a = App(); if (a && a.focusComposer) a.focusComposer();
