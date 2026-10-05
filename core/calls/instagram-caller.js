@@ -129,8 +129,11 @@ const LOBBY_PROBE = '(function(){var t=(document.body&&document.body.innerText||
 function callScreenState(text) {
   const t = String(text || '').replace(/\s+/g, ' ').trim();
   if (!t) return 'unknown';
+  // Checked first: a call that was declined or failed can otherwise look like "not ringing any
+  // more", which used to be treated as "answered" — the message was then spoken to nobody.
+  if (/declin|unavailable|no answer|didn'?t answer|call ended|call failed|couldn'?t (?:complete|connect)|not available|is busy|missed call|try again later/i.test(t)) return 'ended';
+  if (/calling\s*[….]|ringing|waiting for|ready to call|connecting/i.test(t)) return 'ringing';
   if (/\b\d+\s+people\b|\bin call\b|\bcall started\b|\b\d{1,2}:\d{2}\b/i.test(t)) return 'connected';
-  if (/calling\s*[….]|ringing|waiting for|ready to call/i.test(t)) return 'ringing';
   return 'unknown';
 }
 function callThreadId(u) { const m = /[?&]ig_thread_id=(\d+)/.exec(String(u || '')); return m ? m[1] : ''; }
@@ -237,6 +240,21 @@ function buildDmReadScript(ownerHandle, limit) {
     + 'if(!txt||seen.indexOf(el)>=0)continue;seen.push(el);'
     + 'out.push({from:who,mine:who!==H?null:true,text:txt.slice(0,400)});}'
     + 'return out.slice(-N);})()';
+}
+
+// Which of the messages now on screen are new? Keyed by sequence, not by text, so repeating
+// "yes" (or "O-AI") is a new message — and a burst that arrived between polls is never dropped.
+// prev/cur are arrays of "from|text" keys, oldest first.
+function newOwnerMessages(prev, cur) {
+  const p = Array.isArray(prev) ? prev : [], c = Array.isArray(cur) ? cur : [];
+  if (!c.length) return [];
+  if (!p.length) return [];                         // first look: adopt the history, answer nothing
+  for (let L = Math.min(p.length, c.length); L > 0; L--) {
+    let same = true;
+    for (let i = 0; i < L; i++) if (p[p.length - L + i] !== c[i]) { same = false; break; }
+    if (same) return c.slice(L);
+  }
+  return c.slice(-1);                               // no overlap (the view jumped) — only the newest
 }
 
 // ── ELECTRON part ──────────────────────────────────────────────────────
@@ -489,12 +507,12 @@ function createInstagramCaller(deps) {
             if (L.ready) return 'yes';
             const st = await callWin.webContents.executeJavaScript(CALL_STATE_PROBE).catch(() => null);
             const state = callScreenState(st && st.text);
+            if (state === 'ended') return 'gone';            // declined / failed — never "answered"
             if (state === 'ringing') { sawRinging = true; return null; }
             if (state === 'connected') { L.markReady('call screen'); return 'yes'; }
-            if (sawRinging && state === 'unknown' && st && String(st.text || '').trim()) { L.markReady('ringing ended'); return 'yes'; }
-            return null;
+            return null;                                      // only positive evidence counts
           }, o.ringMs, 1500);
-          if (answered !== 'yes') { progress('unanswered', 'You didn\'t pick up.'); L.end('no answer'); return { ok: false, method: 'none', detail: 'you didn\'t pick up', attemptedAt }; }
+          if (answered !== 'yes') { const why = answered === 'gone' ? 'the call didn\'t connect' : 'you didn\'t pick up'; progress('unanswered', why[0].toUpperCase() + why.slice(1) + '.'); L.end(why); return { ok: false, method: 'none', detail: why, attemptedAt }; }
           handedOff = true;
           progress('talking', 'You picked up — talking with you now.');
           return { ok: true, method: 'call', detail: 'you picked up — O-AI is talking with you', attemptedAt, live: true };
@@ -659,10 +677,13 @@ function createInstagramCaller(deps) {
   async function inbox() {
     if (live || answering) return { ok: false, error: 'O-AI is on a call right now' };
     if (busy) return { ok: false, error: 'O-AI is already using Instagram' };
+    // Checked BEFORE claiming the slot: an early return here used to leave busy stuck on,
+    // which blocked every later call, message and the watcher until the app was restarted.
+    let linked = false;
+    try { linked = (await status()).linked; } catch (e) { return { ok: false, error: e.message }; }
+    if (!linked) return { ok: false, error: 'spare account not linked' };
+    if (busy || live || answering) return { ok: false, error: 'O-AI is already using Instagram' };
     busy = true;
-    try {
-      if (!(await status()).linked) return { ok: false, error: 'spare account not linked' };
-    } catch (e) { busy = false; return { ok: false, error: e.message }; }
     const win = track(new BrowserWindow(winOpts(false)));
     try {
       win.loadURL('https://www.instagram.com/direct/inbox/').catch(() => {});
@@ -707,7 +728,7 @@ function createInstagramCaller(deps) {
   // One hidden window stays on the owner's own conversation and polls the DOM, so a reply takes
   // seconds instead of a full open-navigate-read-close round trip every minute. Only ever this
   // one thread: messages from anyone else are never loaded, let alone answered.
-  let dmWin = null, dmTimer = null, dmOpts = null, dmSeen = '', dmBusyTurn = false, dmIdleSince = 0;
+  let dmWin = null, dmTimer = null, dmOpts = null, dmSeenKeys = [], dmBusyTurn = false, dmIdleSince = 0;
   function dmWatchStatus() { return { watching: !!dmOpts, handle: dmOpts ? dmOpts.handle : '', ready: !!(dmWin && !dmWin.isDestroyed()) }; }
   async function startDmWatch(o) {
     stopDmWatch();
@@ -715,7 +736,7 @@ function createInstagramCaller(deps) {
     if (!isValidHandle(handle)) return { ok: false, error: 'invalid Instagram username' };
     if (!(await status()).linked) return { ok: false, error: 'spare account not linked' };
     dmOpts = { handle, onMessage: (o && o.onMessage) || (() => {}), fast: 8000, slow: 30000 };
-    dmSeen = String((o && o.lastKey) || '');
+    dmSeenKeys = [];          // the first look adopts whatever is on screen and answers nothing
     dmIdleSince = now();
     dmWin = new BrowserWindow(winOpts(false));
     dmWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -738,23 +759,29 @@ function createInstagramCaller(deps) {
   }
   async function _pollDm() {
     if (!dmOpts || !dmWin || dmWin.isDestroyed() || dmBusyTurn || live || answering) { _scheduleDmPoll(dmOpts ? dmOpts.slow : 30000); return; }
-    let msgs = null;
-    try { msgs = await dmWin.webContents.executeJavaScript(buildDmReadScript(dmOpts.handle, 6)); } catch (_) {}
-    // The thread can drift (reload, navigation) — put it back without tearing anything down.
-    if (!msgs) {
-      const u = String(dmWin.webContents.getURL() || '');
-      if (!isThreadUrl(u)) { await navigateToThread(dmWin, dmOpts.handle).catch(() => ({})); }
-      _scheduleDmPoll(dmOpts.slow); return;
+    // Where the window actually IS, checked every time: an expired session quietly parks it on
+    // the login page, where the reader goes on returning an empty list forever.
+    if (!isThreadUrl(String(dmWin.webContents.getURL() || ''))) {
+      const nav = await navigateToThread(dmWin, dmOpts.handle).catch(() => ({ error: 'could not reopen the chat' }));
+      if (nav.error) { log('[ig-dm] lost your chat (' + nav.error + ') — stopping so it can be started again'); stopDmWatch(); return; }
+      dmSeenKeys = []; _scheduleDmPoll(dmOpts.fast); return;
     }
-    const theirs = msgs.filter((m) => m && m.from === dmOpts.handle);
-    const last = theirs[theirs.length - 1];
-    const idle = now() - dmIdleSince;
-    if (!last || !last.text) { _scheduleDmPoll(idle > 120000 ? dmOpts.slow : dmOpts.fast); return; }
-    const key = String(last.text).slice(0, 300);
-    if (key === dmSeen) { _scheduleDmPoll(idle > 120000 ? dmOpts.slow : dmOpts.fast); return; }
-    dmSeen = key; dmIdleSince = now();
+    let msgs = null;
+    try { msgs = await dmWin.webContents.executeJavaScript(buildDmReadScript(dmOpts.handle, 12)); } catch (_) {}
+    const idle = () => (now() - dmIdleSince > 120000 ? dmOpts.slow : dmOpts.fast);
+    if (!msgs || !msgs.length) { _scheduleDmPoll(idle()); return; }
+    const keys = msgs.map((m) => String((m && m.from) || '') + '|' + String((m && m.text) || '').slice(0, 300));
+    const tail = newOwnerMessages(dmSeenKeys, keys);
+    dmSeenKeys = keys.slice(-16);
+    if (!tail.length) { _scheduleDmPoll(idle()); return; }
+    // Everything that arrived since the last look, in order — a wake word sent on its own line
+    // and the question after it are one turn, not a dropped message plus an unanswered one.
+    const fresh = msgs.slice(msgs.length - tail.length).filter((m) => m && m.from === dmOpts.handle);
+    const text = fresh.map((m) => String(m.text || '').trim()).filter(Boolean).join('\n');
+    if (!text) { _scheduleDmPoll(idle()); return; }
+    dmIdleSince = now();
     dmBusyTurn = true;
-    try { await dmOpts.onMessage(String(last.text), { key }); }
+    try { await dmOpts.onMessage(text, { count: fresh.length }); }
     catch (e) { log('[ig-dm] handler failed: ' + e.message); }
     finally { dmBusyTurn = false; _scheduleDmPoll(dmOpts.fast); }
   }
@@ -780,6 +807,6 @@ module.exports = {
   buildAudioInjection, CALL_BUTTON_SELECTORS, buildClickScript, COMPOSER_SELECTORS, buildTypeScript,
   buildLiveCallInjection, INCOMING_PROBE, ACCEPT_SCRIPT, HANGUP_SCRIPT, callerIsOwner,
   MESSAGE_BTN_PROBE, MESSAGE_CLICK, EXPAND_CLICK, CALL_STATE_PROBE, isThreadUrl, START_CALL_CLICK, LOBBY_PROBE, callThreadId,
-  INBOX_PROBE, buildDmReadScript, RING_RX_SRC, ACCEPT_RX_SRC, callScreenState,
+  INBOX_PROBE, buildDmReadScript, RING_RX_SRC, ACCEPT_RX_SRC, callScreenState, newOwnerMessages,
   createInstagramCaller,
 };

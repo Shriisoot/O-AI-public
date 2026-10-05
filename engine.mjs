@@ -124,7 +124,14 @@ async function chatInner(messages, maxTokens, onToken) {
     const outTok = Math.min(maxTokens || 768, Math.max(128, Math.floor(actualCtx * 0.45)));
     const CPT = 2.5;
     const budget = Math.max(400, Math.floor((actualCtx - outTok - 96) * CPT));
-    const sysFit = String(sys || '').slice(0, Math.min(2500, Math.floor(budget * 0.25)));
+    // Keep the opening rules AND the latest additions (memory, where you are, the identity lock
+    // and the brevity rule are all appended last) — drop the middle instead of the whole tail.
+    const sysCap = Math.max(1200, Math.floor(budget * 0.35));
+    let sysFit = String(sys || '');
+    if (sysFit.length > sysCap) {
+      const head = Math.floor(sysCap * 0.55), tail = Math.max(200, sysCap - head - 40);
+      sysFit = sysFit.slice(0, head) + '\n…\n' + sysFit.slice(-tail);
+    }
     let left = budget - sysFit.length;
     const histBudget = Math.floor(budget * 0.4);
     let hUsed = 0; const keptTurns = [];

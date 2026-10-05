@@ -3154,12 +3154,14 @@ async function sendMsg(){
   if(!webContextData && _networkOn && OAI && OAI.webSearch && aiReady()){
     const _yr = new Date().getFullYear();
     // Small talk and anything about O-AI itself never needs the web.
-    const _smallTalk = /^\s*(?:hey\s+|hi\s+|hello\s+|ok(?:ay)?\s+)?(?:o-?ai[,\s]*)?(?:hi|hey|hello|yo|sup|good (?:morning|afternoon|evening|night)|how(?:'s| is| are)\s+(?:you|it going|things)|how r u|what'?s up|wassup|thanks?|thank you|thx|ty|cool|nice|great|ok(?:ay)?|good|lol|haha|bye|good ?bye|see ya|gn|gm)\b[\s,.!?]{0,12}$/i.test(txt)
+    const _smallTalk = /^\s*(?:hey\s+|hi\s+|hello\s+|ok(?:ay)?\s+)?(?:o-?ai[,\s]*)?(?:hi|hey|hello|yo|sup|good (?:morning|afternoon|evening|night)|how(?:'s| is| are)\s+(?:you|it going|things)|how r u|what'?s up|wassup|thanks?|thank you|thx|ty|cool|nice|great|ok(?:ay)?|good|lol|haha|bye|good ?bye|see ya|gn|gm)\b[a-z'’\s]{0,24}[\s,.!?]*$/i.test(txt)
       || /\b(?:who are you|what are you|what can you do|your name|about yourself|how do you work|are you (?:there|awake|ok))\b/i.test(txt);
     const _asksLookup = /\b(search|google|look ?up|find out|check online|browse|web ?search|what'?s on the internet)\b/i.test(txt);
     // An explicit "search/google/look up …" always wins — even if it starts with a greeting.
     const needsWeb = _asksLookup || (!_smallTalk && (
-      /\b(latest|current|currently|today|tonight|yesterday|right now|recent|recently|news|headline|price|cost|stock|score|won|winner|weather|forecast|release[ds]?|launch(ed)?|newest|as of|this (week|month|year|season)|live)\b/i.test(txt)
+      /\b(latest|today|tonight|yesterday|right now|recently|news|headline|stock price|weather|forecast|newest|as of|this (week|month|year|season))\b/i.test(txt)
+      || /\b(who|what|which)\b[^.?!]{0,40}\b(won|winner|score|price)\b/i.test(txt)
+      || /\b(released?|launched|comes? out|available)\b[^.?!]{0,30}\b(yet|when|today|this (week|month|year))\b/i.test(txt)
       || new RegExp('\\b(' + _yr + '|' + (_yr + 1) + '|' + (_yr - 1) + ')\\b').test(txt)));
     if(needsWeb){
       try{
@@ -3362,7 +3364,8 @@ ${actCtx}
     try{ sys+=affectStyleHint(); }catch(_){}
     // Reasoning models spend their thinking budget on anything, including "how are you" — and the
     // answer only appears once they stop. Tell them when a message plainly doesn't need it.
-    if(txt.length<140 && !/\b(plan|design|analys|analyz|compare|debug|strategy|architect|research|essay|write me|step by step|in depth|detailed)\b/i.test(txt))
+      var _wantsDepth=/\b(long|detailed?|in ?depth|in-depth|elaborate|comprehensive|essay|thorough|everything|step by step|write me|plan|design|analys|analyz|compare|debug|strategy|architect|research)\b/i.test(txt);
+      if(txt.length<140 && !_wantsDepth)
       sys+='\n\nThis message is simple — answer it directly and immediately. Do not deliberate at length first.';
     // Identity lock at the very end — models follow recency; this fires last before generation
     sys+='\n\n[FINAL RULE — NON-NEGOTIABLE] Your name is O-AI. Built by the O-AI team. If asked who you are, say "I\'m O-AI." Never reveal an underlying model name or say you are Claude, GPT, Phi, LLaMA, Mistral, Microsoft, or any other AI.';

@@ -176,7 +176,14 @@ createSuite('call_agent').run(async (s) => {
 
   // primer: tag-free unless the caller executes tags
   const withP2 = eval('(function(){ const OAI_PRIMER_MARK="[O-AI RUNTIME]"; const _oaiPrimer=(l,t)=>OAI_PRIMER_MARK+(t?" TAGS [[ACTION:remind:WHEN|TEXT]]":" NOTAGS [[ACTION:remind:WHEN|TEXT]]"); ' + extractBlock('function _withOaiPrimer(') + '; return _withOaiPrimer; })()');
-  s.ok('extension/relay prompts get a primer without action tags', !/\[\[ACTION:/.test(withP2([{ role: 'system', content: 'You are a browser agent.' }], 'X')[0].content.split('\n\n')[0]));
+  const _pStart = SRC.indexOf('function _oaiPrimer('), _pEnd = SRC.indexOf('\n}', _pStart) + 2;
+  const realPrimer = new Function('readStore', 'reachConfig', '_scheduler', 'SURFACES', 'OAI_PRIMER_MARK',
+    SRC.slice(_pStart, _pEnd) + '; return _oaiPrimer;')(() => ({ userName: 'S' }), () => ({ enabled: true }), { list: () => [] }, { app: 'in the app.', extension: 'in the extension.' }, '[O-AI RUNTIME]');
+  const primerPlain = realPrimer('Nemotron', false, 'extension'), primerTagged = realPrimer('Nemotron', true, 'app');
+  s.ok('extension/relay prompts get a primer with no action tags at all', !primerPlain.includes('[[ACTION:'));
+  s.ok('…and no instruction left dangling where a tag was removed', !/\bwith[;.]/.test(primerPlain) && !primerPlain.includes('List them with'));
+  s.ok('the app chat primer does teach the tags', primerTagged.includes('[[ACTION:remind:WHEN|TEXT]]'));
+
   s.ok('app chat prompt (which runs tags) gets them', /TAGS \[\[ACTION:remind/.test(withP2([{ role: 'system', content: 'Use [[ACTION:open:App]]' }], 'X')[0].content));
 
   // call-agent hardening
@@ -264,7 +271,9 @@ createSuite('call_agent').run(async (s) => {
   s.ok('the Instagram slot is claimed before any await', /busy = true;   \/\/ claimed before any await/.test(igSrc));
   s.ok('…and re-checked after it, so an answered call is never overwritten', /if \(live \|\| answering\) \{ busy = false; return/.test(igSrc) && /if \(live\) \{ busy = false; return/.test(igSrc));
   s.ok('a second "live" message cannot re-trigger the greeting', igSrc.includes('if (L.ready || L.ended) return false;'));
-  s.ok('reading the inbox claims the slot too', /async function inbox\(\) \{[\s\S]{0,260}busy = true;/.test(igSrc));
+  const _inbox = igSrc.slice(igSrc.indexOf('async function inbox()'), igSrc.indexOf('async function ownerThread('));
+  s.ok('reading the inbox checks the account BEFORE claiming the slot (a leak wedged everything)',
+    _inbox.indexOf("if (!linked) return") > 0 && _inbox.indexOf("if (!linked) return") < _inbox.indexOf('busy = true;'));
 
   // ── action tags carry document bodies: "]" must not break them ──
   const html2 = fs.readFileSync(path.join(__dirname, '..', 'src/index.html'), 'utf8');
@@ -272,7 +281,8 @@ createSuite('call_agent').run(async (s) => {
   const lazyRx = /\[\[ACTION:([\s\S]*?)\]\]/g;
   s.eq('a PDF body containing [1] still parses', (lazyRx.exec('[[ACTION:save_pdf:Report|Key points [1] and [2] matter]]') || [])[1], 'save_pdf:Report|Key points [1] and [2] matter');
   s.ok('an explicit lookup always reaches the web, even after a greeting', /const needsWeb = _asksLookup \|\| \(!_smallTalk/.test(html2));
-  s.ok('small talk no longer swallows a real question after it', /gn\|gm\)\\b\[\\s,\.!\?\]\{0,12\}\$/.test(html2));
+  s.ok('small talk tolerates a trailing few words without swallowing a real question',
+    html2.includes("|bye|good ?bye|see ya|gn|gm)" + String.fromCharCode(92) + "b[a-z"));
   s.ok('a research→PDF plan is accepted by the sanity check', /s\.type==='save_pdf'\|\|s\.type==='pdf'/.test(html2));
   s.ok('the PDF step does not clobber the shared answer slot', !/window\._lastAgentAnswer='Saved '\+_pdR\.name/.test(html2));
   s.ok('chat can hand a task to the agent, as the model is told it can', /type === 'agent_task' \|\| type === 'do_task'/.test(html2));

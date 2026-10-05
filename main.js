@@ -1445,6 +1445,7 @@ async function _runCall(L, opts) {
   let busyTurn = false;
   const brain = await _activeBrain();
   // The app shows the call as it happens, so there's a record of what was actually said.
+  _voiceWarned = false;                  // each call gets its own chance to report a silent voice
   getKokoroTTS().catch(() => {});        // the voice is needed the second they pick up
   getWhisperPipeline().catch(() => {});   // …and hearing them, right after
   const _turn = (role, text) => { const t = String(text || '').trim(); if (t) _sendMain('call-turn', { role, text: t.slice(0, 1200), outgoing: !!o.outgoing }); };
@@ -1550,7 +1551,6 @@ async function _onOwnerDm(text, meta) {
   const engaged = Number(c.dmEngagedUntil || 0) > Date.now();
   // "Only when I say O-AI" means only to START talking — not every single message.
   if (c.replyDmsOnlyWhenNamed !== false && !named && !engaged) return;
-  const c1 = reachConfig(); c1.lastDmKey = (meta && meta.key) || text.slice(0, 300); saveReachConfig(c1);
   log('[ig-dm] from the owner: ' + text.slice(0, 80));
   _sendMain('call-turn', { role: 'user', text: text.slice(0, 1200), dm: true });
 
@@ -1585,7 +1585,7 @@ async function _syncDmWatcher() {
     if (!want) { if (st.watching) ig.stopDmWatch(); return; }
     if (st.watching && st.handle === IGCall.cleanHandle(c.ownerHandle) && st.ready) return;
     if (ig.listenerStatus().inCall || ig.isBusy()) return;      // don't fight a call for the session
-    const r = await ig.startDmWatch({ ownerHandle: c.ownerHandle, onMessage: _onOwnerDm, lastKey: c.lastDmKey || '' });
+    const r = await ig.startDmWatch({ ownerHandle: c.ownerHandle, onMessage: _onOwnerDm });
     if (!r || !r.ok) log('[ig-dm] not watching: ' + ((r && r.error) || 'unknown'));
   } catch (e) { log('[ig-dm] watcher sync failed: ' + e.message); }
 }
@@ -4441,11 +4441,22 @@ async function launchDirectInternal(appName) {
 }
 
 // ── IPC: Smart command ────────────────────────────────────────────
+// Is this phrased as a question or a remark rather than an order? Media control runs before the
+// command parser, so without this "what's the difference between youtube and vimeo?" opened
+// YouTube (twice) as a side effect of asking.
+function _looksLikeOrder(text) {
+  const t = String(text || '').trim();
+  if (!t) return false;
+  if (/\?\s*$/.test(t)) return false;
+  if (/^\s*(?:who|what|why|when|where|which|how|whose|whom|can|could|would|should|will|is|are|was|were|do|does|did|am|may|might|shall|if|whether|tell me|explain|i think|i wonder|i'?m|i am|my |there'?s|it'?s)/i.test(t)) return false;
+  return true;
+}
 ipcMain.handle('run-command', async(_,text) => {
   // Try media command first (applies to the whole raw text, not per-chunk)
-  const mediaResult = await mediactrl.handleMediaCommand(text, getTracker());
+  const mediaResult = _looksLikeOrder(text) ? await mediactrl.handleMediaCommand(text, getTracker()) : null;
   if (mediaResult) {
-    if (mediaResult.url) shell.openExternal(mediaResult.url);
+    // handleMediaCommand already launches what it opened — opening the URL again gave two tabs.
+    if (mediaResult.url && !mediaResult.opened) shell.openExternal(mediaResult.url);
     return { type:'media', ...mediaResult };
   }
   return await parseSingleCommand(text);
@@ -5424,6 +5435,10 @@ function _oaiPrimer(brainLabel, withTags, surface) {
   const name = s.userName ? String(s.userName).slice(0, 40) : '';
   const jobs = _scheduler ? _scheduler.list().length : 0;
   const now = new Date();
+  // Only a surface that actually RUNS action tags is taught them. The others get the same facts
+  // written as plain capability descriptions — regex-stripping the tags out of one shared string
+  // left dangling instructions ("List them with; cancel with.") on every extension/phone request.
+  const T = (tagged, plain) => (withTags ? tagged : plain);
   return OAI_PRIMER_MARK + ' Read this first.\n'
     + 'You are O-AI — the personal AI assistant app on the user\'s Windows PC, created by Sankalp Kulkarni. '
     + 'Right now your thinking runs on ' + (brainLabel || 'a cloud model') + ', which the user connected themselves in Settings → Brain, '
@@ -5433,19 +5448,23 @@ function _oaiPrimer(brainLabel, withTags, surface) {
     + ' Always know which of these you are on, and say so honestly if asked. The user is the same person everywhere, and your memory and reminders are shared across all of them.\n'
     + 'Now: ' + now.toLocaleString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' })
     + (name ? '. User: ' + name : '') + '. Reminders scheduled: ' + jobs + '. Reach me (calls): ' + (rc.enabled ? 'ON' : 'off') + '.\n'
-    + (withTags ? '\nWHAT O-AI CAN DO — explain any of these when asked "how do I…", and use the tags yourself in normal chat replies:\n'
-                : '\nWHAT O-AI CAN DO — explain any of these when asked "how do I…". In THIS conversation you cannot run actions yourself (no [[ACTION:…]] tags here) — tell the user how to do it in the O-AI app (e.g. "say: remind me at 6 to…"):\n')
+    + T('\nWHAT O-AI CAN DO — explain any of these when asked "how do I…", and use the tags yourself in normal chat replies:\n',
+        '\nWHAT O-AI CAN DO — explain any of these when asked "how do I…". You cannot run these yourself in THIS conversation: tell the user how to do it in the O-AI app (for example: "say: remind me at 6 to…"), and never claim you have done it.\n')
     + '• Reminders — the user says "remind me at 6 to call mom", "remind me every weekday at 9 to stand up", or types /remind, /reminders. '
-    + 'They ring on the PC even when the window is hidden. You set one with [[ACTION:remind:WHEN|TEXT]] (WHEN in plain words: "in 20 minutes", "tomorrow at 9am", "every day at 8pm"). '
-    + 'List them with [[ACTION:list_reminders]]; cancel with [[ACTION:cancel_reminder:WORDS FROM ITS TEXT]].\n'
-    + '• Instagram (the spare account O-AI uses) — call the user now with [[ACTION:call_me_now:what to say]]; '
-    + 'read their spare account\'s inbox with [[ACTION:ig_messages]] (then tell them who messaged and roughly what about); '
-    + 'send a message into their own chat with [[ACTION:ig_dm:text]]. Never contact anyone except the user.\n'
+    + 'They ring on the PC even when the window is hidden. '
+    + T('You set one with [[ACTION:remind:WHEN|TEXT]] (WHEN in plain words: "in 20 minutes", "tomorrow at 9am", "every day at 8pm"). List them with [[ACTION:list_reminders]]; cancel with [[ACTION:cancel_reminder:WORDS FROM ITS TEXT]].\n',
+        'They can also be listed and cancelled the same way.\n')
+    + '• Instagram (the spare account O-AI uses) — '
+    + T('call the user now with [[ACTION:call_me_now:what to say]]; read their spare account\'s inbox with [[ACTION:ig_messages]] (then tell them who messaged and roughly what about); send a message into their own chat with [[ACTION:ig_dm:text]]. Never contact anyone except the user.\n',
+        'O-AI can call the user, read their spare account\'s inbox and message them there. It only ever contacts the user, never anyone else.\n')
     + '• Calls ("Reach me") — O-AI can phone the user on Instagram from a spare account they signed into, to read a reminder aloud, or when something needs them while they are away from the PC. '
-    + 'The user can also call that spare account and talk to O-AI. Schedule a call with [[ACTION:call_me:WHEN|WHAT TO SAY]]. '
+    + 'The user can also call that spare account and talk to O-AI. '
+    + T('Schedule a call with [[ACTION:call_me:WHEN|WHAT TO SAY]]. ', '')
     + 'Setup: Settings → Reach me (their own Instagram username, sign in to the spare account, quiet hours, test call). Calls need a frontier brain like this one.\n'
-    + '• On the PC — open apps and websites, read/write files, run commands, read web pages, send email ([[ACTION:mail:to@x.com|Subject|Body]]), control mouse and keyboard (if allowed in Privacy). '
-    + 'Save a document to their Desktop as a PDF with [[ACTION:save_pdf:Title|the full text]]. For "research X and save it as a PDF", use [[ACTION:agent_task:research X thoroughly and save the write-up to my Desktop as a PDF]] — the agent researches the web and writes the file. '
+    + '• On the PC — open apps and websites, read/write files, run commands, read web pages, send email'
+    + T(' ([[ACTION:mail:to@x.com|Subject|Body]])', '') + ', control mouse and keyboard (if allowed in Privacy). '
+    + T('Save a document to their Desktop as a PDF with [[ACTION:save_pdf:Title|the full text]]. For "research X and save it as a PDF", use [[ACTION:agent_task:research X thoroughly and save the write-up to my Desktop as a PDF]] — the agent researches the web and writes the file. ',
+        'O-AI can also research a topic and save the write-up to their Desktop as a PDF. ')
     + 'Agent mode runs multi-step tasks; the app hands clear tasks to it automatically.\n'
     + '• Also: voice chat (wake word "O-AI", natural offline voice), Memory (facts O-AI learned), Models (local offline brains), O-AI Studio (build custom AIs), O-Code (coding), Tools & MCP, Co-Work, '
     + 'the Chrome extension (same brain), the phone app link, Ctrl+Shift+Space to summon O-AI anywhere, Ctrl+K for search and commands.\n'
@@ -5463,7 +5482,6 @@ function _withOaiPrimer(messages, brainLabel, surface) {
   const withTags = list.some(m => m && m.role === 'system' && /\[\[ACTION:/.test(String(m.content || '')));
   let primer = '';
   try { primer = _oaiPrimer(brainLabel, withTags, surface); } catch (_) { return list; }
-  if (!withTags) primer = primer.replace(/\s*\[\[ACTION:[^\]]*\]\]/g, '');
   const i = list.findIndex(m => m && m.role === 'system');
   if (i >= 0) list[i].content = primer + '\n\n' + String(list[i].content || '');
   else list.unshift({ role: 'system', content: primer });
