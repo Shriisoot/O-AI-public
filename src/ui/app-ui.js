@@ -198,7 +198,7 @@
   }
   function onReachResult(d) {
     var r = (d && d.result) || {};
-    if (r.method === 'answered') { var c = window.OAICompanion && OAICompanion.current; if (c) { c.setState('speaking'); c.say('On a call with you.', 4000); } notify('O-AI answered your call.'); return; }
+    if (r.method === 'answered') { var c = window.OAICompanion && OAICompanion.current; if (c) { c.setState('speaking'); c.say('On a call with you.', 4000); } notify(r.outgoing ? 'You picked up — O-AI is on the call.' : 'O-AI answered your call.'); return; }
     if (r.method === 'call-ended') { var c2 = window.OAICompanion && OAICompanion.current; if (c2) c2.setState('idle'); return; }
     if (r.ok) notify(r.method === 'call' ? 'Called you on Instagram.' : 'Sent you a message on Instagram.');
     else if (r.detail) notify('Couldn’t reach you on Instagram — ' + r.detail + '.', 'var(--warn)');

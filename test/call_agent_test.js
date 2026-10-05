@@ -223,6 +223,50 @@ createSuite('call_agent').run(async (s) => {
   s.ok('demo-mode replies render as app HTML', html.includes('_localHtml ? reply.replace'));
   s.ok('name learning needs explicit phrasing + a capitalised name', html.includes('you can call me|just call me)\\s+([A-Z]'));
   s.ok('Remove key is an explicit action', html.includes('clearKey:true'));
+  // ── review round 2 (2026-10-05): a question must never be executed as a command ──
+  // Live-extract the exact guard parseSingleCommand builds and run real messages through it.
+  const _isQSrc = (SRC.match(/const _isQuestion = ([\s\S]*?);\n/) || [])[1];
+  s.ok('parseSingleCommand builds a question guard', !!_isQSrc);
+  const isQ = eval('(function(text){ return ' + _isQSrc + '; })');
+  ['why does shutdown take 5 min on this laptop?', 'what is the best screenshot tool for windows?',
+   'should i turn off the volume normalization at 100 percent?', 'how do I close an app?', 'will this work?',
+   'can you explain shutdown timers'].forEach((q) => s.ok('treated as a question: ' + JSON.stringify(q.slice(0, 38)), isQ(q)));
+  ['shutdown in 5 min', 'take a screenshot', 'set volume to 30', 'open notepad', 'close spotify'].forEach((c) =>
+    s.ok('still an order: ' + JSON.stringify(c), !isQ(c)));
+  s.ok('the shutdown matcher is anchored and question-guarded', /const shutM = _isQ \? null : t\.match\(\/\^\(\?:please/.test(SRC));
+  s.ok('the screenshot matcher is anchored and question-guarded', /if \(!_isQ && \/\^\(\?:please[\s\S]{0,160}screenshot\|screen capture\|screen shot/.test(SRC));
+  s.ok('the volume matcher is anchored and question-guarded', /const volM = _isQ \? null : t\.match/.test(SRC));
+  s.ok('typo-correction never invents a destructive verb', /const DESTRUCTIVE = \['kill', 'close', 'delete'/.test(SRC) && /!DESTRUCTIVE\.includes\(String\(f\.match\)\.toLowerCase\(\)\)/.test(SRC));
+  s.ok('typo-correction skips questions and ordinary English openers', /words\.length <= 6 && !_isQuestion/.test(SRC) && /COMMON_ENGLISH = \[/.test(SRC) && /!COMMON_ENGLISH\.includes\(w0\)/.test(SRC));
+
+  // ── a call is announced only when it is genuinely live ──
+  s.ok('nothing claims "answered" before pickup', /let _announced = false;/.test(SRC) && /const _announce = \(\) => \{/.test(SRC));
+  s.ok('…the announcement happens in the ready handler', /L\.on\('ready', async \(\) => \{\s*\n\s*_announce\(\);/.test(SRC));
+  s.ok('…and the duplicate outgoing toast is gone', !/if \(o\.outgoing\) _toast\('O-AI is calling you'/.test(SRC));
+  s.ok('the transcript only ends a call that actually started', /if \(_announced\) _sendMain\('call-turn', \{ role: 'end'/.test(SRC));
+  const appui = fs.readFileSync(path.join(__dirname, '..', 'src/ui/app-ui.js'), 'utf8');
+  s.ok('the notification says which way the call went', /r\.outgoing \? 'You picked up/.test(appui));
+
+  // ── Instagram: "yes" to a read-back actually runs the action ──
+  s.ok('a confirmed action over DM is executed', /if \(step\.kind === 'confirm-yes'\) \{[\s\S]{0,240}_runCallActions\(step\.actions\)[\s\S]{0,200}ownerThread\(c\.ownerHandle, \{ reply:/.test(SRC));
+
+  // ── call-session races ──
+  s.ok('the Instagram slot is claimed before any await', /busy = true;   \/\/ claimed before any await/.test(igSrc));
+  s.ok('…and re-checked after it, so an answered call is never overwritten', /if \(live \|\| answering\) \{ busy = false; return/.test(igSrc) && /if \(live\) \{ busy = false; return/.test(igSrc));
+  s.ok('a second "live" message cannot re-trigger the greeting', /if \(t === 'live'\) \{ if \(live\.ready\) return;/.test(igSrc));
+  s.ok('reading the inbox claims the slot too', /async function inbox\(\) \{[\s\S]{0,260}busy = true;/.test(igSrc));
+
+  // ── action tags carry document bodies: "]" must not break them ──
+  const html2 = fs.readFileSync(path.join(__dirname, '..', 'src/index.html'), 'utf8');
+  s.ok('the action parser stops at ]] instead of the first ]', /const actionRx = \/\\\[\\\[ACTION:\(\[\\s\\S\]\*\?\)\\\]\\\]\/g;/.test(html2));
+  const lazyRx = /\[\[ACTION:([\s\S]*?)\]\]/g;
+  s.eq('a PDF body containing [1] still parses', (lazyRx.exec('[[ACTION:save_pdf:Report|Key points [1] and [2] matter]]') || [])[1], 'save_pdf:Report|Key points [1] and [2] matter');
+  s.ok('an explicit lookup always reaches the web, even after a greeting', /const needsWeb = _asksLookup \|\| \(!_smallTalk/.test(html2));
+  s.ok('small talk no longer swallows a real question after it', /gn\|gm\)\\b\[\\s,\.!\?\]\{0,12\}\$/.test(html2));
+  s.ok('a research→PDF plan is accepted by the sanity check', /s\.type==='save_pdf'\|\|s\.type==='pdf'/.test(html2));
+  s.ok('the PDF step does not clobber the shared answer slot', !/window\._lastAgentAnswer='Saved '\+_pdR\.name/.test(html2));
+  s.ok('chat can hand a task to the agent, as the model is told it can', /type === 'agent_task' \|\| type === 'do_task'/.test(html2));
+
   s.ok('single-instance lock', /requestSingleInstanceLock\(\)/.test(SRC) && /app\.on\('second-instance'/.test(SRC));
   s.ok('store written atomically with a backup', /renameSync\(tmp, STORE_FILE\)/.test(SRC) && /STORE_FILE \+ '\.bak'/.test(SRC));
   const auth = fs.readFileSync(path.join(__dirname, '..', 'auth.js'), 'utf8');

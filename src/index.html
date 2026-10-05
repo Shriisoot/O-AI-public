@@ -2932,7 +2932,7 @@ function createLiveReply(){
     let parts={thinking:'',answer:text,open:false};
     try{ if(window.OAIMarkdown) parts=OAIMarkdown.splitReasoning(text); }catch(_){}
     // Action tags are instructions for O-AI, not prose — hide them (and a half-streamed one).
-    let ans=parts.answer.replace(/\[\[ACTION:[^\]]*\]\]/g,'').replace(/\[\[[^\]]*$/,'');
+    let ans=parts.answer.replace(/\[\[ACTION:[\s\S]*?\]\]/g,'').replace(/\[\[(?![\s\S]*\]\])[\s\S]*$/,'');
     // Mid-stream tool blobs are hidden too, so nothing flashes on screen before the final render.
     if(window.OAIToolCalls&&/[{<]\s*"?(?:tool|function|name)\b/i.test(ans)){
       try{ ans=OAIToolCalls.parseToolCalls(ans).clean; }catch(_){}
@@ -3154,12 +3154,13 @@ async function sendMsg(){
   if(!webContextData && _networkOn && OAI && OAI.webSearch && aiReady()){
     const _yr = new Date().getFullYear();
     // Small talk and anything about O-AI itself never needs the web.
-    const _smallTalk = /^\s*(?:hey\s+|hi\s+|hello\s+|ok(?:ay)?\s+)?(?:o-?ai[,\s]*)?(?:hi|hey|hello|yo|sup|good (?:morning|afternoon|evening|night)|how(?:'s| is| are)\s+(?:you|it going|things)|how r u|what'?s up|wassup|thanks?|thank you|thx|ty|cool|nice|great|ok(?:ay)?|good|lol|haha|bye|good ?bye|see ya|gn|gm)\b[\s\S]{0,40}$/i.test(txt)
+    const _smallTalk = /^\s*(?:hey\s+|hi\s+|hello\s+|ok(?:ay)?\s+)?(?:o-?ai[,\s]*)?(?:hi|hey|hello|yo|sup|good (?:morning|afternoon|evening|night)|how(?:'s| is| are)\s+(?:you|it going|things)|how r u|what'?s up|wassup|thanks?|thank you|thx|ty|cool|nice|great|ok(?:ay)?|good|lol|haha|bye|good ?bye|see ya|gn|gm)\b[\s,.!?]{0,12}$/i.test(txt)
       || /\b(?:who are you|what are you|what can you do|your name|about yourself|how do you work|are you (?:there|awake|ok))\b/i.test(txt);
     const _asksLookup = /\b(search|google|look ?up|find out|check online|browse|web ?search|what'?s on the internet)\b/i.test(txt);
-    const needsWeb = !_smallTalk && (_asksLookup
-      || /\b(latest|current|currently|today|tonight|yesterday|right now|recent|recently|news|headline|price|cost|stock|score|won|winner|weather|forecast|release[ds]?|launch(ed)?|newest|as of|this (week|month|year|season)|live)\b/i.test(txt)
-      || new RegExp('\\b(' + _yr + '|' + (_yr + 1) + '|' + (_yr - 1) + ')\\b').test(txt));
+    // An explicit "search/google/look up …" always wins — even if it starts with a greeting.
+    const needsWeb = _asksLookup || (!_smallTalk && (
+      /\b(latest|current|currently|today|tonight|yesterday|right now|recent|recently|news|headline|price|cost|stock|score|won|winner|weather|forecast|release[ds]?|launch(ed)?|newest|as of|this (week|month|year|season)|live)\b/i.test(txt)
+      || new RegExp('\\b(' + _yr + '|' + (_yr + 1) + '|' + (_yr - 1) + ')\\b').test(txt)));
     if(needsWeb){
       try{
         // Hard ceiling: the web may add context, never make you wait for an answer.
@@ -5517,7 +5518,7 @@ async function executeAgentActions(text, project, opts) {
   // so nothing here may block on confirm()/prompt(), and destructive ops are refused outright
   // (core/calls/call-agent.js already filters them — this is the second lock).
   const _fromCall = !!(opts && opts.fromCall);
-  const actionRx = /\[\[ACTION:([^\]]+)\]\]/g;
+  const actionRx = /\[\[ACTION:([\s\S]*?)\]\]/g;   // lazy: stops at the first ]], so a "]" inside the argument is fine
   let match;
   let result = text;
   const executed = [];
@@ -5659,6 +5660,12 @@ async function executeAgentActions(text, project, opts) {
         const r=OAI.reachDm?await OAI.reachDm({reply:param1}):null;
         outcome=(r&&r.ok&&r.sent)?'Sent that to you on Instagram.':('I couldn\'t message you: '+((r&&r.error)||'the message box didn\'t open')+'.');
         executed.push({type:'ig_dm',ok:!!(r&&r.ok&&r.sent)});
+      }
+      else if (type === 'agent_task' || type === 'do_task') {
+        const _goal=String(param1||'').trim();
+        if(!_goal){ outcome='There was no task to start.'; }
+        else if(typeof startAgentFromExternal==='function'){ startAgentFromExternal(_goal,'chat'); outcome='Started that in Agent mode — watch it in the Agent tab.'; executed.push({type:'agent_task',ok:true}); }
+        else { outcome='I couldn\'t start the agent.'; executed.push({type:'agent_task',ok:false}); }
       }
       else if (type === 'save_pdf' || type === 'pdf') {
         const _bar2=param1.indexOf('|');
@@ -6846,7 +6853,7 @@ async function executeAgentStep(step,num,total){
       if(!_pdText){ agentLog('Nothing to put in the PDF yet — research or write something first.','warn'); return{ok:false,error:'no content'}; }
       if(!OAI.savePdf){ agentLog('PDF saving is not available in this build.','warn'); return{ok:false,error:'no pdf support'}; }
       var _pdR=await OAI.savePdf({title:_pdTitle,text:_pdText});
-      if(_pdR&&_pdR.ok){ agentLog('Saved '+_pdR.name+' to your Desktop','ok'); window._lastAgentAnswer='Saved '+_pdR.name+' to your Desktop.'; return{ok:true,result:'Saved '+_pdR.name+' to your Desktop',path:_pdR.path}; }
+      if(_pdR&&_pdR.ok){ agentLog('Saved '+_pdR.name+' to your Desktop','ok'); return{ok:true,result:'Saved '+_pdR.name+' to your Desktop',path:_pdR.path}; }
       agentLog('Could not save the PDF: '+((_pdR&&_pdR.error)||'unknown'),'err');
       return{ok:false,error:(_pdR&&_pdR.error)||'could not save'};
 
@@ -8926,7 +8933,7 @@ async function runAgentTask(){
 
       // ── File tasks: must actually create/write the file ──
       if(/\b(txt|file|desktop|save|write)\b/i.test(tl)&&!/\b(open|launch|app|url)\b/i.test(tl)){
-        var hasFile=steps.some(function(s){return s.type==='create_file'||s.type==='shell'||s.type==='write_and_open'||s.type==='run_code'||s.type==='analyse_browser_history'||s.type==='deep_research';});
+        var hasFile=steps.some(function(s){return s.type==='create_file'||s.type==='save_pdf'||s.type==='pdf'||s.type==='shell'||s.type==='write_and_open'||s.type==='run_code'||s.type==='analyse_browser_history'||s.type==='deep_research';});
         if(!hasFile&&steps.length>1) return false;
       }
 

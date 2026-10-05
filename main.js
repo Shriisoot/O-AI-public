@@ -1419,9 +1419,8 @@ async function _speakInto(L, text) {
 async function _runCall(L, opts) {
   const o = opts || {};
   const c = reachConfig(), st = readStore() || {};
-  if (o.outgoing) _toast('O-AI is calling you', String(o.opening || '').slice(0, 120));
-  else _toast('O-AI answered your call', 'You\'re talking to O-AI on Instagram.');
-  _sendMain('reach-call-result', { jobId: null, result: { ok: true, method: 'answered', detail: o.outgoing ? 'you picked up' : 'answered your call' } });
+  // (_reachCall already toasted "O-AI is calling you" for an outgoing call — don't repeat it.)
+  if (!o.outgoing) _toast('O-AI answered your call', 'You\'re talking to O-AI on Instagram.');
   // Failed passcode tries persist across calls (5 in 24h → actions off until the passcode is
   // set again at the PC), so a caller can't hang up and redial for unlimited guesses.
   const fails = (c.passFails || []).filter(t => Date.now() - t < 86400000);
@@ -1433,8 +1432,15 @@ async function _runCall(L, opts) {
   const brain = await _activeBrain();
   // The app shows the call as it happens, so there's a record of what was actually said.
   const _turn = (role, text) => { const t = String(text || '').trim(); if (t) _sendMain('call-turn', { role, text: t.slice(0, 1200), outgoing: !!o.outgoing }); };
-  _sendMain('call-turn', { role: 'start', text: o.outgoing ? 'O-AI called you' : 'You called O-AI', outgoing: !!o.outgoing });
+  // Announced once, only when audio is actually flowing (i.e. they really picked up).
+  let _announced = false;
+  const _announce = () => {
+    if (_announced) return; _announced = true;
+    _sendMain('reach-call-result', { jobId: null, result: { ok: true, method: 'answered', detail: o.outgoing ? 'you picked up' : 'answered your call', outgoing: !!o.outgoing } });
+    _sendMain('call-turn', { role: 'start', text: o.outgoing ? 'O-AI called you' : 'You called O-AI', outgoing: !!o.outgoing });
+  };
   L.on('ready', async () => {
+    _announce();
     getWhisperPipeline().catch(() => {}); // warm STT while greeting
     if (!brain.highEnd) { await _speakInto(L, 'Hi, it\'s O-AI. Calls need a frontier brain, and a smaller one is active right now, so I can\'t talk properly. Pick one in Settings, Brain. Bye for now.'); return L.hangup(); }
     // O-AI speaks ONCE — what it rang about, or its greeting — then listens. It never loops.
@@ -1494,7 +1500,7 @@ async function _runCall(L, opts) {
     } catch (e) { log('[call] turn failed: ' + e.message); }
     finally { busyTurn = false; }
   });
-  L.on('end', (why) => { _sendMain('call-turn', { role: 'end', text: 'Call ended' }); _sendMain('reach-call-result', { jobId: null, result: { ok: true, method: 'call-ended', detail: 'call ended' } }); log('[call] ended: ' + why); });
+  L.on('end', (why) => { if (_announced) _sendMain('call-turn', { role: 'end', text: 'Call ended' }); _sendMain('reach-call-result', { jobId: null, result: { ok: true, method: 'call-ended', detail: 'call ended' } }); log('[call] ended: ' + why); });
 }
 const _onOwnerCall = (L) => _runCall(L, {});
 // ── O-AI replies to YOUR Instagram messages ────────────────────────────────────────────────
@@ -1532,6 +1538,11 @@ async function _pollOwnerDms() {
     const sess = _dmSess();
     const step = sess.hear(last.text);
     if (step.kind === 'end') return;
+    if (step.kind === 'confirm-yes') {       // they said yes to the read-back — actually do it
+      const out = await _runCallActions(step.actions);
+      await igCaller().ownerThread(c.ownerHandle, { reply: CallAgent.summarizeOutcome(out) });
+      _dmReplies.push(Date.now()); return;
+    }
     if (step.say && step.kind !== 'chat') { await igCaller().ownerThread(c.ownerHandle, { reply: step.say }); _dmReplies.push(Date.now()); return; }
     const st = readStore() || {};
     const msgs = [{ role: 'system', content: CallAgent.systemPrompt({ userName: st.userName || '', verified: sess.verified, hasPasscode: sess.hasPasscode, dm: true }) },
@@ -4475,14 +4486,24 @@ async function parseSingleCommand(text) {
   }
 
   // Fuzzy-correct a typoed leading verb, e.g. "opn google" → "open google"
+  // Is this phrased as a question / statement rather than an order? Then it is for the model,
+  // not for the command parser.
+  const _isQuestion = /\?\s*$/.test(String(text).trim())
+    || /^\s*(?:who|what|why|when|where|which|how|whose|whom|can|could|would|should|will|is|are|was|were|do|does|did|am|may|might|shall|if|whether|tell me|explain|i think|i wonder|i'?m|i am|my )\b/i.test(String(text).trim());
+  const _isQ = _isQuestion;   // short alias used by the guards below
   let textForParsing = text;
   {
     const words = text.trim().split(/\s+/);
-    if (words.length > 1) {
+    // Typo-correcting the first word turned ordinary English into destructive orders:
+    // "will this work?" → "kill this work?" (taskkill), "code review this" → "close review this".
+    // Only correct what already looks like a short imperative, and never INTO a destructive verb.
+    const DESTRUCTIVE = ['kill', 'close', 'delete', 'remove', 'terminate', 'stop', 'end', 'quit', 'shutdown', 'uninstall', 'format', 'wipe'];
+    const COMMON_ENGLISH = ['will', 'would', 'could', 'should', 'how', 'why', 'what', 'when', 'where', 'which', 'who', 'code', 'love', 'plan', 'news', 'note', 'so', 'do', 'does', 'let', 'see', 'great', 'good', 'hello', 'hey', 'this', 'that', 'the', 'is', 'are', 'can', 'may', 'need', 'want', 'like', 'know', 'think', 'help'];
+    if (words.length > 1 && words.length <= 6 && !_isQuestion) {
       const w0 = words[0].toLowerCase().replace(/[^a-z]/g,'');
-      if (w0 && !ALL_AGENT_VERBS.includes(w0)) {
+      if (w0 && !ALL_AGENT_VERBS.includes(w0) && !COMMON_ENGLISH.includes(w0)) {
         const f = fuzzyPick(w0, ALL_AGENT_VERBS);
-        if (f) { words[0] = f.match; textForParsing = words.join(' '); }
+        if (f && !DESTRUCTIVE.includes(String(f.match).toLowerCase())) { words[0] = f.match; textForParsing = words.join(' '); }
       }
     }
   }
@@ -4628,7 +4649,7 @@ async function parseSingleCommand(text) {
   }
 
   // Screenshot
-  if (/screenshot|screen capture/.test(t)) {
+  if (!_isQ && /^(?:please\s+|hey\s+|o-?ai[,\s]+)*(?:can you\s+|could you\s+)?(?:take|grab|capture|get|do|make)?\s*(?:a|the|my)?\s*(?:screenshot|screen capture|screen shot)/i.test(t)) {
     const dest = path.join(HOME, 'Desktop', 'oai-shot-'+Date.now()+'.png');
     return new Promise(resolve => {
       const cmd = PLT==='darwin'?`screencapture -x "${dest}"`:PLT==='win32'?`start "" "snippingtool"`:`import -window root "${dest}"`;
@@ -4637,7 +4658,7 @@ async function parseSingleCommand(text) {
   }
 
   // Volume
-  const volM = t.match(/(?:set|change|turn).*?volume.*?(\d+)/i);
+  const volM = _isQ ? null : t.match(/^(?:please\s+|hey\s+|o-?ai[,\s]+)*(?:can you\s+|could you\s+)?(?:set|change|turn)[^?]{0,30}?volume[^?]{0,20}?(\d+)/i);
   if (volM) {
     const v = parseInt(volM[1]);
     const cmd = PLT==='darwin'?`osascript -e "set volume output volume ${v}"`:PLT==='win32'?`nircmd.exe setsysvolume ${Math.round(v/100*65535)}`:'';
@@ -4681,8 +4702,8 @@ async function parseSingleCommand(text) {
     return new Promise(resolve => exec(cmd, err => resolve({ type:'cmd', ok:!err, result:'Putting PC to sleep…' })));
   }
 
-  // Shutdown (with optional delay)
-  const shutM = t.match(/shutdown.*?(\d+)\s*min/i);
+  // Shutdown (with optional delay) — must be an instruction, not a sentence mentioning shutdown.
+  const shutM = _isQ ? null : t.match(/^(?:please\s+|hey\s+|o-?ai[,\s]+)*(?:can you\s+|could you\s+)?shut\s*down\b[^?]*?(\d+)\s*min/i);
   if (shutM) {
     const secs = parseInt(shutM[1]) * 60;
     const cmd = PLT==='win32'?`shutdown /s /t ${secs}`:`sleep ${secs} && shutdown now`;

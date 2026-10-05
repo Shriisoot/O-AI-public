@@ -275,7 +275,7 @@ function createInstagramCaller(deps) {
       try {
         if (!ses || !e.sender || e.sender.session !== ses || !live) return;
         const t = d && d.t;
-        if (t === 'live') { live.wc = e.sender; live.ready = true; live._emit('ready'); }
+        if (t === 'live') { if (live.ready) return; live.wc = e.sender; live.ready = true; live._emit('ready'); }
         else if (t === 'utt' && d.pcm) { if (!live.wc) live.wc = e.sender; live._emit('utterance', new Float32Array(d.pcm)); }
         else if (t === 'said') live._emit('said');
         else if (t === 'ended') live.end('remote hung up');
@@ -400,8 +400,9 @@ function createInstagramCaller(deps) {
     if (blocked) return { ok: false, method: 'none', detail: blocked, attemptedAt };
     if (live || answering) return { ok: false, method: 'none', detail: 'you are on a call with O-AI right now', attemptedAt };
     if (busy) return { ok: false, method: 'none', detail: 'another call is in progress', attemptedAt };
-    if (!(await status()).linked) return { ok: false, method: 'none', detail: 'spare account not linked', attemptedAt };
-    busy = true;   // history is recorded only once the call button was actually pressed
+    busy = true;   // claimed before any await; history is recorded only once the call button is pressed
+    if (!(await status()).linked) { busy = false; return { ok: false, method: 'none', detail: 'spare account not linked', attemptedAt }; }
+    if (live || answering) { busy = false; return { ok: false, method: 'none', detail: 'you are on a call with O-AI right now', attemptedAt }; }
     // A call O-AI places is a real two-way conversation: O-AI says its piece when you pick up,
     // then listens and answers like it does on a call you make. (It used to inject one recorded
     // line on a loop — which is exactly what "it repeats the same sentence" was.)
@@ -411,6 +412,7 @@ function createInstagramCaller(deps) {
       liveNonce = require('crypto').randomBytes(16).toString('hex');
       currentInjection = buildLiveCallInjection(liveNonce);
       L = makeLive(null);
+      if (live) { busy = false; return { ok: false, method: 'none', detail: 'you are on a call with O-AI right now', attemptedAt }; }
       live = L;                       // before anything opens, so an early "ready" is never lost
       try { deps.onOutgoingCall(L, { message, to }); } catch (e) { log('[ig-call] onOutgoingCall failed: ' + e.message); }
     } else {
@@ -613,8 +615,12 @@ function createInstagramCaller(deps) {
 
   // What's in the spare account's inbox right now (read-only, nothing is opened or marked read).
   async function inbox() {
-    if (!(await status()).linked) return { ok: false, error: 'spare account not linked' };
     if (live || answering) return { ok: false, error: 'O-AI is on a call right now' };
+    if (busy) return { ok: false, error: 'O-AI is already using Instagram' };
+    busy = true;
+    try {
+      if (!(await status()).linked) return { ok: false, error: 'spare account not linked' };
+    } catch (e) { busy = false; return { ok: false, error: e.message }; }
     const win = track(new BrowserWindow(winOpts(false)));
     try {
       win.loadURL('https://www.instagram.com/direct/inbox/').catch(() => {});
@@ -628,7 +634,7 @@ function createInstagramCaller(deps) {
       log('[ig-inbox] read ' + r.rows.length + ' conversations');
       return { ok: true, rows: r.rows };
     } catch (e) { return { ok: false, error: String((e && e.message) || e).slice(0, 200) }; }
-    finally { try { if (!win.isDestroyed()) win.destroy(); } catch (_) {} }
+    finally { try { if (!win.isDestroyed()) win.destroy(); } catch (_) {} busy = false; }
   }
 
   // The last messages in the OWNER's own thread, and (optionally) a reply sent into it.
