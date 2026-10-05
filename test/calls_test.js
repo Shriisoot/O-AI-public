@@ -174,6 +174,29 @@ createSuite('calls').run(async (s) => {
   s.ok('no Instagram window is ever shown, even for a test call', r.ok && F.windows.every(w => w.opts.show !== true));
   s.ok('the app is told what the call is doing instead', ['opening', 'dialing', 'ringing', 'speaking'].every(x => stages.includes(x)));
 
+  // ── a call O-AI places is a conversation, not a recording on a loop ──
+  F = fakeElectron(); let outInfo = null;
+  caller = C.createInstagramCaller(Object.assign({}, F.deps, {
+    onOutgoingCall: (L, info) => { outInfo = info; F.ipc.handlers['ig-call-live']({ sender: { session: F.ses, isDestroyed: () => false } }, { t: 'live' }); },
+  }));
+  r = await caller.call({ to: 'owner', message: 'Time to leave for the airport', ringMs: 5000, talkMs: 5000 });
+  s.ok('picked up → handed to the conversation, reported honestly', r.ok && r.live === true && /picked up/.test(r.detail));
+  s.ok('the conversation gets what the call was about', outInfo && outInfo.message === 'Time to leave for the airport');
+  const ev = { sender: { session: F.ses } }; F.ipc.handlers['ig-call-injection'](ev);
+  s.ok('the live two-way voice is used, not the looping recording', /__oaiLive/.test(ev.returnValue) && !/__oaiVoiceMic/.test(ev.returnValue));
+  s.ok('the call window is kept alive for the conversation', F.windows.some(w => !w.destroyed));
+
+  F = fakeElectron();
+  caller = C.createInstagramCaller(Object.assign({}, F.deps, { onOutgoingCall: () => {} }));   // never answers
+  r = await caller.call({ to: 'owner', message: 'x', ringMs: 3000, talkMs: 3000 });
+  s.ok('no answer is reported as no answer, not as "called"', !r.ok && /didn't pick up/.test(r.detail));
+  s.ok('…and everything is cleaned up afterwards', F.windows.every(w => w.destroyed));
+
+  F = fakeElectron(); caller = C.createInstagramCaller(F.deps);   // no conversation handler
+  r = await caller.call({ to: 'owner', message: 'Standup in 5', ringMs: 1000, talkMs: 1000 });
+  const ev2 = { sender: { session: F.ses } }; F.ipc.handlers['ig-call-injection'](ev2);
+  s.ok('without a conversation handler it still delivers the spoken message', r.ok && r.method === 'call');
+
   // ── incoming-call matchers (no regex escapes: they must survive string building) ──
   const acc = new RegExp(C.ACCEPT_RX_SRC, 'i'), ring = new RegExp(C.RING_RX_SRC, 'i');
   s.ok('Accept-like buttons match', ['Accept', 'Answer', 'Join call', 'Accept call', 'Pick up'].every(x => acc.test(x)));

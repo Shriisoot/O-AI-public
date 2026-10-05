@@ -269,7 +269,7 @@ function createInstagramCaller(deps) {
         e.returnValue = !ours ? '' : (currentInjection || (listenOpts ? buildLiveCallInjection(liveNonce) : ''));
       } catch (_) { e.returnValue = ''; }
     });
-    ipcMain.on('ig-call-nonce', (e) => { try { e.returnValue = (ses && e.sender && e.sender.session === ses && listenOpts) ? liveNonce : ''; } catch (_) { e.returnValue = ''; } });
+    ipcMain.on('ig-call-nonce', (e) => { try { e.returnValue = (ses && e.sender && e.sender.session === ses && liveNonce) ? liveNonce : ''; } catch (_) { e.returnValue = ''; } });
     // Messages from the live injection (already nonce-checked by the preload).
     ipcMain.on('ig-call-live', (e, d) => {
       try {
@@ -293,6 +293,7 @@ function createInstagramCaller(deps) {
     webPreferences: { partition: PARTITION, contextIsolation: true, sandbox: true, nodeIntegration: false },
   });
   function track(win) { inFlight.add(win); win.on('closed', () => inFlight.delete(win)); return win; }
+  function untrack(win) { try { inFlight.delete(win); } catch (_) {} return win; }
   function closeAll() { for (const w of Array.from(inFlight)) { try { if (!w.isDestroyed()) w.destroy(); } catch (_) {} } inFlight.clear(); }
 
   async function status() {
@@ -401,9 +402,21 @@ function createInstagramCaller(deps) {
     if (busy) return { ok: false, method: 'none', detail: 'another call is in progress', attemptedAt };
     if (!(await status()).linked) return { ok: false, method: 'none', detail: 'spare account not linked', attemptedAt };
     busy = true;   // history is recorded only once the call button was actually pressed
-    let wav = null;
-    try { wav = await synthWav(message); } catch (_) { wav = null; }
-    currentInjection = buildAudioInjection(wav || '', { gapMs: 1500 });
+    // A call O-AI places is a real two-way conversation: O-AI says its piece when you pick up,
+    // then listens and answers like it does on a call you make. (It used to inject one recorded
+    // line on a loop — which is exactly what "it repeats the same sentence" was.)
+    const conversational = o.conversational !== false && typeof (deps && deps.onOutgoingCall) === 'function';
+    let L = null, handedOff = false, wav = null;
+    if (conversational) {
+      liveNonce = require('crypto').randomBytes(16).toString('hex');
+      currentInjection = buildLiveCallInjection(liveNonce);
+      L = makeLive(null);
+      live = L;                       // before anything opens, so an early "ready" is never lost
+      try { deps.onOutgoingCall(L, { message, to }); } catch (e) { log('[ig-call] onOutgoingCall failed: ' + e.message); }
+    } else {
+      try { wav = await synthWav(message); } catch (_) { wav = null; }
+      currentInjection = buildAudioInjection(wav || '', { gapMs: 1500 });
+    }
     let thread = null;
     try {
       thread = await openThread(to);
@@ -445,6 +458,17 @@ function createInstagramCaller(deps) {
         progress('ringing', 'Ringing your phone — pick up on Instagram.');
         // Record what the call screen says (ringing / "can't call" / mic prompt) — the honest outcome.
         for (const t of [4000, 12000]) setTimeout(() => { try { if (!callWin.isDestroyed()) callWin.webContents.executeJavaScript(CALL_STATE_PROBE).then(st => log('[ig-call] call screen @' + (t / 1000) + 's: ' + JSON.stringify(st).slice(0, 300))).catch(() => {}); } catch (_) {} }, t);
+        if (conversational) {
+          L.callWin = untrack(callWin);          // the live call outlives this function; closeAll must not take it
+          callWin.on('closed', () => L.end('call window closed'));
+          L.on('end', () => { currentInjection = ''; closeAll(); busy = false; });
+          setTimeout(() => { if (live === L && !L.ended) L.hangup(); }, 15 * 60000);   // hard cap
+          const answered = await waitFor(() => (L.ready ? 'yes' : (L.ended ? 'gone' : null)), o.ringMs, 1000);
+          if (answered !== 'yes') { progress('unanswered', 'You didn\'t pick up.'); L.end('no answer'); return { ok: false, method: 'none', detail: 'you didn\'t pick up', attemptedAt }; }
+          handedOff = true;
+          progress('talking', 'You picked up — talking with you now.');
+          return { ok: true, method: 'call', detail: 'you picked up — O-AI is talking with you', attemptedAt, live: true };
+        }
         progress('speaking', 'Connected — speaking your message.');
         const hangupAt = now() + o.ringMs + o.talkMs;
         await waitFor(() => (callWin.isDestroyed() || now() >= hangupAt) ? true : null, o.ringMs + o.talkMs + 2000, 1000);
@@ -458,9 +482,14 @@ function createInstagramCaller(deps) {
     } catch (e) {
       return { ok: false, method: 'none', detail: String((e && e.message) || e).slice(0, 200), attemptedAt };
     } finally {
-      currentInjection = '';
-      closeAll();
-      busy = false;
+      // A handed-off conversation cleans itself up when the call ends (L.on('end') above).
+      if (!handedOff) {
+        if (L && !L.ended) { try { L.end('call did not connect'); } catch (_) {} }
+        live = (live === L) ? null : live;
+        currentInjection = '';
+        closeAll();
+        busy = false;
+      }
     }
   }
 

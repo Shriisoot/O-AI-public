@@ -51,22 +51,26 @@ function isNo(t) { return NO_RX.test(String(t || '').trim()); }
 
 // Action tags the model may emit during a call, and what each needs.
 const CALL_ACTIONS = {
-  remind: 'ok', reminder: 'ok', call_me: 'ok', list_reminders: 'ok', cancel_reminder: 'ok',
+  remind: 'ok', reminder: 'ok', call_me: 'ok', call_me_now: 'ok', ring_me: 'ok', list_reminders: 'ok', cancel_reminder: 'ok',
+  ig_messages: 'ok', ig_dm: 'ok', save_pdf: 'ok', pdf: 'ok',
   open: 'ok', launch: 'ok', fetch_url: 'ok', visit: 'ok', create_folder: 'ok',
   mail: 'confirm', email: 'confirm', send_email: 'confirm', agent_task: 'confirm', create_file: 'confirm', write_file: 'confirm',
   run: 'never', shell: 'never', cmd: 'never', delete_file: 'never',
 };
+const { parseToolCalls } = require('./toolcalls');
 const TAG_RX = /\[\[ACTION:([^\]]+)\]\]/g;
 function extractActions(reply) {
   const actions = [], refused = [];
-  String(reply || '').replace(TAG_RX, (m, inner) => {
+  const parsed = parseToolCalls(reply);
+  const src = parsed.clean + (parsed.tags.length ? ' ' + parsed.tags.join(' ') : '');
+  String(src).replace(TAG_RX, (m, inner) => {
     const type = String(inner.split(':')[0] || '').toLowerCase();
     const need = CALL_ACTIONS[type];
     if (need === 'never' || !need) refused.push({ tag: m, type });
     else actions.push({ tag: m, type, confirm: need === 'confirm' });
     return '';
   });
-  const spoken = forSpeech(String(reply || '').replace(TAG_RX, ' '));
+  const spoken = forSpeech(String(parsed.clean).replace(TAG_RX, ' '));
   return { actions, refused, spoken, needsConfirm: actions.some(a => a.confirm) };
 }
 // Speech-safe text: no markdown, no URLs read out character by character, bounded length.
@@ -182,4 +186,4 @@ function createCallSession(opts) {
   return api;
 }
 
-module.exports = { normalizeSpokenCode, isValidPasscode, hashPasscode, checkPasscode, isEnd, isYes, isNo, extractActions, forSpeech, describeForConfirm, summarizeOutcome, systemPrompt, createCallSession, CALL_ACTIONS, MAX_TRIES };
+module.exports = { parseToolCalls, normalizeSpokenCode, isValidPasscode, hashPasscode, checkPasscode, isEnd, isYes, isNo, extractActions, forSpeech, describeForConfirm, summarizeOutcome, systemPrompt, createCallSession, CALL_ACTIONS, MAX_TRIES };

@@ -257,6 +257,7 @@ contextBridge.exposeInMainWorld('oai', {
   reachUnlink:   () => ipcRenderer.invoke('reach-unlink'),
   reachTest:     () => ipcRenderer.invoke('reach-test'),
   reachEscalate: o  => ipcRenderer.invoke('reach-escalate', o || {}),
+  savePdf:       o  => ipcRenderer.invoke('save-pdf', o || {}),            // write a PDF to the Desktop
   reachCallNow:  o  => ipcRenderer.invoke('reach-call-now', o || {}),      // "call me now"
   reachInbox:    () => ipcRenderer.invoke('reach-inbox'),                   // what's in the spare account
   reachDm:       o  => ipcRenderer.invoke('reach-dm', o || {}),             // your own thread: read / reply

@@ -2919,7 +2919,12 @@ function createLiveReply(){
     let parts={thinking:'',answer:text,open:false};
     try{ if(window.OAIMarkdown) parts=OAIMarkdown.splitReasoning(text); }catch(_){}
     // Action tags are instructions for O-AI, not prose — hide them (and a half-streamed one).
-    const ans=parts.answer.replace(/\[\[ACTION:[^\]]*\]\]/g,'').replace(/\[\[[^\]]*$/,'');
+    let ans=parts.answer.replace(/\[\[ACTION:[^\]]*\]\]/g,'').replace(/\[\[[^\]]*$/,'');
+    // Mid-stream tool blobs are hidden too, so nothing flashes on screen before the final render.
+    if(window.OAIToolCalls&&/[{<]\s*"?(?:tool|function|name)\b/i.test(ans)){
+      try{ ans=OAIToolCalls.parseToolCalls(ans).clean; }catch(_){}
+      ans=ans.replace(/<tool_call>[\s\S]*$/i,'').replace(/\{[^{}]*$/,'');
+    }
     bubble.innerHTML=renderAiHtml(ans);
     const th=(reason+(parts.thinking?'\n'+parts.thinking:'')).trim();
     if(th){ think.hidden=false; tb.textContent=th; think.classList.toggle('live', !ans.trim()||parts.open); }
@@ -3135,14 +3140,18 @@ async function sendMsg(){
   // whichever is answering gets the same live web context.
   if(!webContextData && _networkOn && OAI && OAI.webSearch && aiReady()){
     const _yr = new Date().getFullYear();
-    const needsWeb =
-      /\b(latest|current|currently|today|tonight|yesterday|now|right now|recent|recently|news|headline|price|cost|stock|score|won|winner|weather|forecast|release[ds]?|launch(ed)?|version|update[ds]?|newest|as of|this (week|month|year|season)|live)\b/i.test(txt)
-      || new RegExp('\\b(' + _yr + '|' + (_yr + 1) + '|' + (_yr - 1) + ')\\b').test(txt)
-      || /\b(who|what|when|where|which|how much|how many)\b.*\?/i.test(txt)
-      || (/\?$/.test(txt.trim()) && txt.length < 160);
+    // Small talk and anything about O-AI itself never needs the web.
+    const _smallTalk = /^\s*(?:hey\s+|hi\s+|hello\s+|ok(?:ay)?\s+)?(?:o-?ai[,\s]*)?(?:hi|hey|hello|yo|sup|good (?:morning|afternoon|evening|night)|how(?:'s| is| are)\s+(?:you|it going|things)|how r u|what'?s up|wassup|thanks?|thank you|thx|ty|cool|nice|great|ok(?:ay)?|good|lol|haha|bye|good ?bye|see ya|gn|gm)\b[\s\S]{0,40}$/i.test(txt)
+      || /\b(?:who are you|what are you|what can you do|your name|about yourself|how do you work|are you (?:there|awake|ok))\b/i.test(txt);
+    const _asksLookup = /\b(search|google|look ?up|find out|check online|browse|web ?search|what'?s on the internet)\b/i.test(txt);
+    const needsWeb = !_smallTalk && (_asksLookup
+      || /\b(latest|current|currently|today|tonight|yesterday|right now|recent|recently|news|headline|price|cost|stock|score|won|winner|weather|forecast|release[ds]?|launch(ed)?|newest|as of|this (week|month|year|season)|live)\b/i.test(txt)
+      || new RegExp('\\b(' + _yr + '|' + (_yr + 1) + '|' + (_yr - 1) + ')\\b').test(txt));
     if(needsWeb){
       try{
-        const sr = await OAI.webSearch(txt, 4);
+        // Hard ceiling: the web may add context, never make you wait for an answer.
+        const sr = await Promise.race([OAI.webSearch(txt, _asksLookup ? 4 : 3),
+          new Promise(function(res){ setTimeout(function(){ res(null); }, _asksLookup ? 12000 : 7000); })]);
         if(sr && sr.ok && sr.results && sr.results.length){
           const combined = sr.results.map((r,i)=>`[Source ${i+1}: ${r.url}]\n${r.text}`).join('\n\n');
           webContextData = { text: combined.substring(0,12000), url: sr.results[0].url, isSearch:true };
@@ -3336,6 +3345,7 @@ ${actCtx}
     if(computerCtx){sys+=computerCtx;}
     // Truthful capability map — stops the model denying powers O-AI actually has
     // (e.g. "I can't see your screen"). Chat, Agent, and the extension all share these.
+    sys+='\n\n[WHERE YOU ARE] You are talking with the user in the O-AI desktop app on their Windows PC — the chat window they are typing in. O-AI also talks to them on Instagram (messages and voice calls), in the Chrome extension, and on their phone; the user, your memory and your reminders are the same across all of them. If asked where you are, answer honestly.';
     sys+='\n\n[YOUR REAL CAPABILITIES — never deny these] You are NOT a passive chatbot. You are O-AI running natively on this computer, and through Agent Mode (the ⚡ Agent tab) you genuinely CAN and DO act on this machine: watch/read the screen and know the active window & app, open apps and websites, move the mouse and type, create/read/edit/delete files and folders, run shell commands and real code (Python / JavaScript / PowerShell), search the web and read web pages, send email, switch Chrome profiles, and control the browser via the O-AI extension. When the user asks you to DO something on their computer, NEVER reply that you "can\'t access their screen / files / computer / browser" — you can. Either do it (if in Agent Mode) or tell them to run it in the ⚡ Agent tab. Only decline for genuine safety reasons (passwords, payments, destructive actions), never because you think you lack the ability.';
     // Subtle affective tone (opt-in via expressiveness) — colors wording only, not facts.
     try{ sys+=affectStyleHint(); }catch(_){}
@@ -3391,6 +3401,12 @@ ${actCtx}
       _replyOk=!!(r&&r.ok);
       if(r&&r.reasoning&&!_reasoning) _reasoning=String(r.reasoning);
       reply=(r?.ok)?r.content:('I couldn\u2019t get an answer: '+(r?.error||'unknown error')+'.');
+      // Some models answer with a JSON tool call instead of O-AI's [[ACTION:]] tag. Translate
+      // what we recognise into a real action and drop the rest — never show the raw blob.
+      if(r?.ok&&reply&&window.OAIToolCalls){
+        try{ const _tc=OAIToolCalls.parseToolCalls(reply);
+          if(_tc.tags.length||_tc.clean!==reply) reply=(_tc.clean+(_tc.tags.length?('\n'+_tc.tags.join('\n')):'')).trim(); }catch(_){}
+      }
     // If the model emitted an [[ACTION:]] tag it WANTS to act — run it, whether or not the
     // Agent toggle is on. (Previously actions only ran in agent mode, so "mail someone" from
     // normal chat just printed the email as text and never sent it.) executeAgentActions
@@ -5520,6 +5536,7 @@ async function executeAgentActions(text, project, opts) {
       else if (type==='call_me')                     _cLabel = 'Scheduling the call…';
       else if (type==='call_me_now'||type==='ring_me') _cLabel = 'Calling you now…';
       else if (type==='ig_messages')                 _cLabel = 'Checking your Instagram…';
+      else if (type==='save_pdf'||type==='pdf')      _cLabel = 'Saving the PDF…';
       if (_cLabel) cursorSay(_cLabel, 3000);
     } catch(_){}
 
@@ -5629,6 +5646,15 @@ async function executeAgentActions(text, project, opts) {
         const r=OAI.reachDm?await OAI.reachDm({reply:param1}):null;
         outcome=(r&&r.ok&&r.sent)?'Sent that to you on Instagram.':('I couldn\'t message you: '+((r&&r.error)||'the message box didn\'t open')+'.');
         executed.push({type:'ig_dm',ok:!!(r&&r.ok&&r.sent)});
+      }
+      else if (type === 'save_pdf' || type === 'pdf') {
+        const _bar2=param1.indexOf('|');
+        const _ttl=(_bar2>=0?param1.slice(0,_bar2):param1).trim()||'Document';
+        let _txt=(_bar2>=0?param1.slice(_bar2+1):'').trim();
+        if(!_txt||/^\{(answer|research)\}$/i.test(_txt)) _txt=String(window._lastResearchSummary||window._lastAgentAnswer||'').trim();
+        const r=(OAI.savePdf&&_txt)?await OAI.savePdf({title:_ttl,text:_txt}):null;
+        outcome=(r&&r.ok)?('Saved to your Desktop as '+r.name+'.'):('I couldn\'t save the PDF: '+((r&&r.error)||'there was no text to put in it')+'.');
+        executed.push({type:'save_pdf',ok:!!(r&&r.ok)});
       }
       else if (type === 'list_reminders') {
         const r=OAI.scheduleList?await OAI.scheduleList():null; const js=(r&&r.jobs)||[];
@@ -6005,8 +6031,9 @@ var _agentAnswerStore={};
 // Replace {answer} / {answer_0} etc. in step fields with the last user answer
 function expandStepTemplates(step){
   var ans=window._lastAgentAnswer||'';
-  if(!ans) return step;
-  function sub(v){ return typeof v==='string'?v.replace(/\{answer\}/gi,ans).replace(/\{user_answer\}/gi,ans):v; }
+  var res=window._lastResearchSummary||'';
+  if(!ans&&!res) return step;
+  function sub(v){ return typeof v==='string'?v.replace(/\{answer\}/gi,ans).replace(/\{user_answer\}/gi,ans).replace(/\{research\}/gi,res).replace(/\{summary\}/gi,res||ans):v; }
   var out={}; Object.keys(step).forEach(function(k){out[k]=sub(step[k]);}); return out;
 }
 
@@ -6797,6 +6824,18 @@ async function executeAgentStep(step,num,total){
         } else agentLog('No results found for: '+wq,'warn');
       }catch(e){ agentLog('Search error: '+e.message,'err'); }
       return{ok:false};
+
+    } else if(step.type==='save_pdf'||step.type==='pdf'){
+      // Whatever the previous step produced (research summary / answer) → a real PDF on the Desktop.
+      var _pdTitle=String(step.title||step.name||step.topic||'Document').trim()||'Document';
+      var _pdText=String(step.text||step.content||step.body||'').trim();
+      if(!_pdText||/^\{(answer|research|summary)\}$/i.test(_pdText)) _pdText=String(window._lastResearchSummary||window._lastAgentAnswer||'').trim();
+      if(!_pdText){ agentLog('Nothing to put in the PDF yet — research or write something first.','warn'); return{ok:false,error:'no content'}; }
+      if(!OAI.savePdf){ agentLog('PDF saving is not available in this build.','warn'); return{ok:false,error:'no pdf support'}; }
+      var _pdR=await OAI.savePdf({title:_pdTitle,text:_pdText});
+      if(_pdR&&_pdR.ok){ agentLog('Saved '+_pdR.name+' to your Desktop','ok'); window._lastAgentAnswer='Saved '+_pdR.name+' to your Desktop.'; return{ok:true,result:'Saved '+_pdR.name+' to your Desktop',path:_pdR.path}; }
+      agentLog('Could not save the PDF: '+((_pdR&&_pdR.error)||'unknown'),'err');
+      return{ok:false,error:(_pdR&&_pdR.error)||'could not save'};
 
     } else if(step.type==='deep_research'||step.type==='research'){
       // Multi-query research: runs 3-5 web searches on related angles, then summarizes with LLM
@@ -8148,6 +8187,7 @@ async function runAgentTask(){
       '• search_and_click: {query, target?, incognito?} — search DuckDuckGo/Google for the query, find the best result matching the target site/domain, and open it in Chrome (incognito by default). Use whenever user says "search for X on google and click the result" or "find X site via search in private window". Do NOT use open_url for this — search_and_click actually searches and picks the right result.\n'+
       '• save_website: {url} — save the user\'s own website URL so O-AI remembers it forever. Use when user tells you their website.\n'+
       '• play_youtube: {query} — search YouTube for a song/video AND automatically click the first result to start playing it. Use whenever the user says "play [song/video] on YouTube", "play [song] by [artist]", or "open YouTube and play X". DO NOT use open_url for YouTube playback.\n\n'+
+      '• save_pdf: {title, text?} — write a document to the user\'s Desktop as a PDF. Leave text out (or use "{research}") to save whatever the previous research/answer step produced. Use for "save it as a pdf", "make a pdf on my desktop", "write this up as a pdf".\n'+
       'RESEARCH:\n'+
       '• read_website: {url, goal?} — fetch the readable TEXT of a specific web page and summarise it. Use whenever the user names a website/URL/domain and wants you to READ it, get info from it, or summarise it (e.g. "read my website example.com", "what does mysite.com say about me", "get info from this link"). DO NOT use open_url for this — open_url just opens a browser; read_website actually reads the content and tells the user what it says.\n'+
       '• deep_research: {topic, queries?, minutes?} — run multiple web searches on a topic and produce a comprehensive summary. queries is optional array of search strings; minutes (1-10) controls depth. Use when user says "research X" or "learn about X".\n'+
@@ -8212,6 +8252,7 @@ async function runAgentTask(){
       '18. SOCIAL MEDIA: Check [USER\'S SAVED SOCIAL ACCOUNTS] first. If the account is saved, use open_social: {platform:"instagram"} directly. If NOT saved yet, use ask_user to get the username, then save_account to remember it, then open_social. NEVER just open the homepage — always go to the user\'s own profile.\n'+
       '19. LEARNING ACCOUNTS: When the user tells you their username for any platform (instagram, linkedin, twitter, etc.), ALWAYS use save_account to store it so you never have to ask again.\n'+
       '20. INCOGNITO: When user says "open in incognito/private/secret window" — use open_incognito: {url} step.\n'+
+      '20b. RESEARCH → PDF: "research X and save it on my desktop as a pdf" is TWO steps: deep_research {topic:"X"} then save_pdf {title:"X", text:"{research}"}. Never claim a file was written without a save_pdf step.\n'+
       '21. USER WEBSITE: Check [USER\'S WEBSITE] in the context. If the user says "open my website" or "show me my site", use open_url with that URL. If no website saved, use ask_user to get it then save_website.\n'+
       '22. DRAWING & IMAGES: NEVER try to click/drag inside Paint for art tasks. Instead use a shell step with PowerShell System.Drawing to programmatically create the image and save to Desktop. See Example 27 for the exact pattern.\n'+
       '23. RESEARCH: When user says "research X", "learn about X", or "find information about X" — use deep_research: {topic:"X", minutes:5} step. This automatically runs multiple searches and produces a summary.\n'+
@@ -11117,6 +11158,7 @@ window.OAIApp = {
 <!-- O-AI Cursor — see src/cursor.html + main.js createCursorWindow(). -->
 
 <!-- New UI layer: shared modules + the glue that wires them into this window. -->
+<script src="/core/calls/toolcalls.js"></script>
 <script src="/core/models/catalog.js"></script>
 <script src="/core/scheduler/timeparse.js"></script>
 <script src="/src/ui/markdown.js"></script>

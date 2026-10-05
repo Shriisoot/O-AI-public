@@ -111,7 +111,7 @@ createSuite('call_agent').run(async (s) => {
 
   // ── main.js: primer + store guard (live-extracted) ──
   s.ok('every cloud request gets the O-AI primer', /callProvider\(prov, key, model, _withOaiPrimer\(messages/.test(SRC));
-  s.ok('remote worker requests get the primer', /messages: _withOaiPrimer\(messages, 'a remote O-AI worker'\)/.test(SRC));
+  s.ok('remote worker requests get the primer', /messages: _withOaiPrimer\(messages, 'a remote O-AI worker', surface\)/.test(SRC));
   const withP = eval('(function(){ const OAI_PRIMER_MARK="[O-AI RUNTIME]"; const _oaiPrimer=(l)=>OAI_PRIMER_MARK+" brain="+l; ' + extractBlock('function _withOaiPrimer(') + '; return _withOaiPrimer; })()');
   const m1 = withP([{ role: 'system', content: 'Be nice.' }, { role: 'user', content: 'hi' }], 'Nemotron');
   s.ok('primer prepended to the system prompt', /^\[O-AI RUNTIME\] brain=Nemotron\n\nBe nice\.$/.test(m1[0].content) && m1.length === 2);

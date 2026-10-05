@@ -1226,7 +1226,9 @@ function igCaller() {
     getCallThreadId: (h) => ((reachConfig().callThreadIds || {})[h]) || '',
     setCallThreadId: (h, id) => { const c = reachConfig(); if ((c.callThreadIds || {})[h] === id) return; c.callThreadIds = Object.assign({}, c.callThreadIds || {}, { [h]: id }); saveReachConfig(c); },
     // Instagram runs inside O-AI's own hidden browser; the app shows what's happening instead.
-    onProgress: (p) => { try { _sendMain('reach-progress', p); } catch (_) {} } });
+    onProgress: (p) => { try { _sendMain('reach-progress', p); } catch (_) {} },
+    // A call O-AI places becomes the same two-way conversation as a call you make to it.
+    onOutgoingCall: (L, info) => { _runCall(L, { outgoing: true, opening: (info && info.message) || '' }).catch((e) => log('[call] ' + e.message)); } });
   return _igCaller;
 }
 function _presence() {
@@ -1403,10 +1405,14 @@ async function _speakInto(L, text) {
     if (wav) await L.say(Buffer.from(wav).toString('base64'));
   } catch (e) { log('[call] tts failed: ' + e.message); }
 }
-async function _onOwnerCall(L) {
+// One conversation on a call, in either direction: a call you made to O-AI, or a call O-AI
+// placed to you (where it opens with what it rang about and then talks with you normally).
+async function _runCall(L, opts) {
+  const o = opts || {};
   const c = reachConfig(), st = readStore() || {};
-  _toast('O-AI answered your call', 'You\'re talking to O-AI on Instagram.');
-  _sendMain('reach-call-result', { jobId: null, result: { ok: true, method: 'answered', detail: 'answered your call' } });
+  if (o.outgoing) _toast('O-AI is calling you', String(o.opening || '').slice(0, 120));
+  else _toast('O-AI answered your call', 'You\'re talking to O-AI on Instagram.');
+  _sendMain('reach-call-result', { jobId: null, result: { ok: true, method: 'answered', detail: o.outgoing ? 'you picked up' : 'answered your call' } });
   // Failed passcode tries persist across calls (5 in 24h → actions off until the passcode is
   // set again at the PC), so a caller can't hang up and redial for unlimited guesses.
   const fails = (c.passFails || []).filter(t => Date.now() - t < 86400000);
@@ -1419,7 +1425,14 @@ async function _onOwnerCall(L) {
   L.on('ready', async () => {
     getWhisperPipeline().catch(() => {}); // warm STT while greeting
     if (!brain.highEnd) { await _speakInto(L, 'Hi, it\'s O-AI. Calls need a frontier brain, and a smaller one is active right now, so I can\'t talk properly. Pick one in Settings, Brain. Bye for now.'); return L.hangup(); }
-    await _speakInto(L, sess.greeting());
+    // O-AI speaks ONCE — what it rang about, or its greeting — then listens. It never loops.
+    if (o.outgoing) {
+      const opening = String(o.opening || '').trim();
+      await _speakInto(L, (opening ? opening + ' ' : '') + (sess.hasPasscode && !sess.verified ? 'Say your passcode if you want me to do anything on your PC.' : 'Anything you need?'));
+      history.push({ role: 'assistant', content: opening || 'I called you.' });
+    } else {
+      await _speakInto(L, sess.greeting());
+    }
   });
   L.on('utterance', async (pcm) => {
     if (busyTurn || L.ended) return;           // half-duplex: one turn at a time
@@ -1442,7 +1455,7 @@ async function _onOwnerCall(L) {
       }
       history.push({ role: 'user', content: heard });
       const msgs = [{ role: 'system', content: CallAgent.systemPrompt({ userName: st.userName || '', verified: sess.verified, hasPasscode: sess.hasPasscode }) }].concat(history.slice(-12));
-      const r = await llmChat(msgs, 300);
+      const r = await llmChat(msgs, 300, null, null, 'call');
       const reply = r && r.ok ? String(r.content || '') : '';
       if (!reply) return _speakInto(L, 'Sorry, I lost my train of thought — can you say that again?');
       history.push({ role: 'assistant', content: reply });
@@ -1455,7 +1468,7 @@ async function _onOwnerCall(L) {
         // hand the result back to the brain once and speak its reply.
         if (plan.run.some(a => /^(fetch_url|visit|list_reminders)$/.test(a.type))) {
           history.push({ role: 'user', content: '(Result of what you just did — answer my question from it in one or two spoken sentences, no tags.)\n' + String(out).slice(0, 4000) });
-          const r2 = await llmChat([{ role: 'system', content: CallAgent.systemPrompt({ userName: st.userName || '', verified: false, hasPasscode: false, followUp: true }) }].concat(history.slice(-12)), 220);
+          const r2 = await llmChat([{ role: 'system', content: CallAgent.systemPrompt({ userName: st.userName || '', verified: false, hasPasscode: false, followUp: true }) }].concat(history.slice(-12)), 220, null, null, 'call');
           const ans = r2 && r2.ok ? CallAgent.forSpeech(String(r2.content || '').replace(/\[\[ACTION:[^\]]*\]\]/g, ' ')) : '';
           if (ans) { history.push({ role: 'assistant', content: ans }); return _speakInto(L, ans); }
         }
@@ -1467,6 +1480,7 @@ async function _onOwnerCall(L) {
   });
   L.on('end', (why) => { _sendMain('reach-call-result', { jobId: null, result: { ok: true, method: 'call-ended', detail: 'call ended' } }); log('[call] ended: ' + why); });
 }
+const _onOwnerCall = (L) => _runCall(L, {});
 // ── O-AI replies to YOUR Instagram messages ────────────────────────────────────────────────
 // Only the OWNER's own conversation with the spare account is ever read or answered — a message
 // from anyone else is never seen by this loop and never gets a reply. Same gate as calls for
@@ -1506,7 +1520,7 @@ async function _pollOwnerDms() {
     const st = readStore() || {};
     const msgs = [{ role: 'system', content: CallAgent.systemPrompt({ userName: st.userName || '', verified: sess.verified, hasPasscode: sess.hasPasscode, dm: true }) },
       { role: 'user', content: last.text }];
-    const ai = await llmChat(msgs, 300);
+    const ai = await llmChat(msgs, 300, null, null, 'instagram');
     if (!ai || !ai.ok) return;
     const plan = sess.plan(String(ai.content || ''));
     let say = plan.speak;
@@ -1562,6 +1576,49 @@ ipcMain.handle('reach-escalate', async (_, d) => {
   const why = 'escalation: ' + String((d && d.reason) || '').slice(0, 60);
   if (d && d.prefer === 'dm' && !d.urgent) return _reachNotify(msg, why);
   return _reachCall(msg, { urgent: !!(d && d.urgent), reason: why });
+});
+// ── Save a document as a PDF on the Desktop ────────────────────────────────────────────────
+// "research X and save it on my desktop as a pdf" — the research step produces the text, this
+// turns it into a real PDF. Rendered in an offscreen window with JavaScript disabled, and the
+// filename is sanitised, so the only thing that can ever be written is a .pdf in the Desktop
+// folder (never an arbitrary path the model picked).
+function _pdfHtml(title, body) {
+  const esc = (x) => String(x).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+  const blocks = String(body).split(/\n{2,}/).map((raw) => {
+    const t = raw.trim(); if (!t) return '';
+    if (/^#{1,6}\s/.test(t)) { const lvl = Math.min(3, (t.match(/^#+/) || ['#'])[0].length); return '<h' + (lvl + 1) + '>' + esc(t.replace(/^#+\s*/, '')) + '</h' + (lvl + 1) + '>'; }
+    if (/^\s*[-*•]\s/.test(t)) return '<ul>' + t.split(/\n/).filter((l) => l.trim()).map((l) => '<li>' + esc(l.replace(/^\s*[-*•]\s*/, '')) + '</li>').join('') + '</ul>';
+    if (/^\s*\d+[.)]\s/.test(t)) return '<ol>' + t.split(/\n/).filter((l) => l.trim()).map((l) => '<li>' + esc(l.replace(/^\s*\d+[.)]\s*/, '')) + '</li>').join('') + '</ol>';
+    return '<p>' + esc(t).replace(/\n/g, '<br>') + '</p>';
+  }).join('\n');
+  const when = new Date().toLocaleString(undefined, { dateStyle: 'long', timeStyle: 'short' });
+  return '<!doctype html><html><head><meta charset="utf-8"><title>' + esc(title) + '</title><style>'
+    + '@page{margin:18mm 16mm;}'
+    + 'body{font:11.5pt/1.65 "Segoe UI",system-ui,sans-serif;color:#15150f;margin:0;}'
+    + 'h1{font-size:21pt;line-height:1.2;letter-spacing:-.02em;margin:0 0 4pt;}'
+    + '.meta{font:9pt/1.4 "Cascadia Mono",Consolas,monospace;color:#6a6a60;letter-spacing:.04em;margin:0 0 16pt;padding-bottom:10pt;border-bottom:1px solid #d9d7cd;}'
+    + 'h2{font-size:14pt;margin:16pt 0 5pt;} h3{font-size:12.5pt;margin:13pt 0 4pt;} h4{font-size:11.5pt;margin:11pt 0 3pt;}'
+    + 'p{margin:0 0 8pt;} ul,ol{margin:0 0 9pt;padding-left:16pt;} li{margin:0 0 3pt;}'
+    + '</style></head><body><h1>' + esc(title) + '</h1><div class="meta">O-AI · ' + esc(when) + '</div>' + blocks + '</body></html>';
+}
+ipcMain.handle('save-pdf', async (_, d) => {
+  try {
+    const title = String((d && d.title) || 'Document').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 120) || 'Document';
+    const body = String((d && d.text) || '').trim();
+    if (!body) return { ok: false, error: 'there was nothing to put in the PDF' };
+    let dir; try { dir = app.getPath('desktop'); } catch (_) { dir = app.getPath('home'); }
+    const safe = (title.replace(/[^\p{L}\p{N} _.-]+/gu, ' ').replace(/\s+/g, ' ').trim() || 'document').slice(0, 60);
+    let file = path.join(dir, safe + '.pdf');
+    for (let n = 2; fs.existsSync(file) && n < 100; n++) file = path.join(dir, safe + ' (' + n + ').pdf');
+    const win = new BrowserWindow({ show: false, webPreferences: { offscreen: true, javascript: false, sandbox: true, contextIsolation: true, nodeIntegration: false } });
+    try {
+      await win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(_pdfHtml(title, body)));
+      const pdf = await win.webContents.printToPDF({ printBackground: true, pageSize: 'A4' });
+      fs.writeFileSync(file, pdf);
+    } finally { try { if (!win.isDestroyed()) win.destroy(); } catch (_) {} }
+    log('[pdf] saved ' + file);
+    return { ok: true, path: file, name: path.basename(file) };
+  } catch (e) { return { ok: false, error: e.message }; }
 });
 ipcMain.handle('presence-status', () => Object.assign({ ok: true }, _presence()));
 // Call me right now (from chat: "call me", or the model's [[ACTION:call_me_now:…]]).
@@ -2919,7 +2976,7 @@ function startOaiBridge() {
           // and the desktop never disagree about what "O-AI" is.
           const b = await _activeBrain();
           if (b.kind === 'none') return sendJson(res, 503, { ok:false, error:'No brain yet. Open the O-AI app and load a model, or add a cloud key in Settings → Brain.' });
-          const r = await llmChat(Array.isArray(data.messages) ? data.messages : [], Math.max(64, Math.min(8192, Number(data.maxTokens) || 1024)));
+          const r = await llmChat(Array.isArray(data.messages) ? data.messages : [], Math.max(64, Math.min(8192, Number(data.maxTokens) || 1024)), null, null, String(data.surface || 'extension'));
           try { oaiBus && oaiBus.emit(CORE_EVENTS.MODEL_RESPONSE, { via: 'bridge', ok: !!(r && r.ok), chars: (r && r.content || '').length }); } catch (_) {}
           sendJson(res, 200, r);
         } catch (err) { sendJson(res, 500, { ok:false, error: err.message }); }
@@ -5289,7 +5346,14 @@ async function callProvider(prov, key, model, messages, maxTokens, onToken, onRe
 // and the action tags it can emit. Local models already get the renderer's identity prompt and
 // have small context windows, so they don't get this (it's ~600 tokens).
 const OAI_PRIMER_MARK = '[O-AI RUNTIME]';
-function _oaiPrimer(brainLabel, withTags) {
+const SURFACES = {
+  app:       'in the O-AI desktop app on their Windows PC — the chat window they are typing in right now. They can see formatting, code blocks and links here.',
+  call:      'on a VOICE CALL with them (Instagram audio call). Everything you write is spoken out loud: short spoken sentences, no markdown, no lists, never read out URLs or code.',
+  instagram: 'in a direct message on Instagram, from the spare account O-AI uses. Write like a person texting: short, plain, no markdown or code blocks.',
+  extension: 'in the O-AI browser extension side panel in their Chrome, next to the web page they are looking at.',
+  phone:     'in the O-AI app on their phone, relayed to this PC. Keep answers short and easy to read on a small screen.',
+};
+function _oaiPrimer(brainLabel, withTags, surface) {
   const s = readStore() || {}, rc = reachConfig();
   const name = s.userName ? String(s.userName).slice(0, 40) : '';
   const jobs = _scheduler ? _scheduler.list().length : 0;
@@ -5299,6 +5363,8 @@ function _oaiPrimer(brainLabel, withTags) {
     + 'Right now your thinking runs on ' + (brainLabel || 'a cloud model') + ', which the user connected themselves in Settings → Brain, '
     + 'but you are O-AI: the same assistant they talk to in the app, by voice, in the browser extension, from their phone, and on Instagram calls. '
     + 'You are not a generic chatbot and never say you are "just a language model" or that you can\'t act on their computer.\n'
+    + 'WHERE YOU ARE RIGHT NOW: you are talking with them ' + (SURFACES[surface] || SURFACES.app)
+    + ' Always know which of these you are on, and say so honestly if asked. The user is the same person everywhere, and your memory and reminders are shared across all of them.\n'
     + 'Now: ' + now.toLocaleString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' })
     + (name ? '. User: ' + name : '') + '. Reminders scheduled: ' + jobs + '. Reach me (calls): ' + (rc.enabled ? 'ON' : 'off') + '.\n'
     + (withTags ? '\nWHAT O-AI CAN DO — explain any of these when asked "how do I…", and use the tags yourself in normal chat replies:\n'
@@ -5313,6 +5379,7 @@ function _oaiPrimer(brainLabel, withTags) {
     + 'The user can also call that spare account and talk to O-AI. Schedule a call with [[ACTION:call_me:WHEN|WHAT TO SAY]]. '
     + 'Setup: Settings → Reach me (their own Instagram username, sign in to the spare account, quiet hours, test call). Calls need a frontier brain like this one.\n'
     + '• On the PC — open apps and websites, read/write files, run commands, read web pages, send email ([[ACTION:mail:to@x.com|Subject|Body]]), control mouse and keyboard (if allowed in Privacy). '
+    + 'Save a document to their Desktop as a PDF with [[ACTION:save_pdf:Title|the full text]]. For "research X and save it as a PDF", use [[ACTION:agent_task:research X thoroughly and save the write-up to my Desktop as a PDF]] — the agent researches the web and writes the file. '
     + 'Agent mode runs multi-step tasks; the app hands clear tasks to it automatically.\n'
     + '• Also: voice chat (wake word "O-AI", natural offline voice), Memory (facts O-AI learned), Models (local offline brains), O-AI Studio (build custom AIs), O-Code (coding), Tools & MCP, Co-Work, '
     + 'the Chrome extension (same brain), the phone app link, Ctrl+Shift+Space to summon O-AI anywhere, Ctrl+K for search and commands.\n'
@@ -5321,7 +5388,7 @@ function _oaiPrimer(brainLabel, withTags) {
     + 'If the instructions below ask for a specific output format (for example a JSON plan), follow that format exactly and do not add action tags to it.';
 }
 // Put the primer at the top of the first system message (or add one) — once.
-function _withOaiPrimer(messages, brainLabel) {
+function _withOaiPrimer(messages, brainLabel, surface) {
   const list = Array.isArray(messages) ? messages.map(m => Object.assign({}, m)) : [];
   if (list.some(m => m && m.role === 'system' && String(m.content || '').includes(OAI_PRIMER_MARK))) return list;
   // A caller that teaches action tags in its own system prompt (the app chat, the call agent)
@@ -5329,14 +5396,14 @@ function _withOaiPrimer(messages, brainLabel) {
   // so the model never prints a tag that nothing will run.
   const withTags = list.some(m => m && m.role === 'system' && /\[\[ACTION:/.test(String(m.content || '')));
   let primer = '';
-  try { primer = _oaiPrimer(brainLabel, withTags); } catch (_) { return list; }
+  try { primer = _oaiPrimer(brainLabel, withTags, surface); } catch (_) { return list; }
   if (!withTags) primer = primer.replace(/\s*\[\[ACTION:[^\]]*\]\]/g, '');
   const i = list.findIndex(m => m && m.role === 'system');
   if (i >= 0) list[i].content = primer + '\n\n' + String(list[i].content || '');
   else list.unshift({ role: 'system', content: primer });
   return list;
 }
-async function providerChat(messages, maxTokens, onToken, onReasoning) {
+async function providerChat(messages, maxTokens, onToken, onReasoning, surface) {
   const cfg = providersConfig();
   const pid = cfg.active;
   if (!pid || pid === 'local' || pid === 'remote') return null; // not a cloud provider
@@ -5346,7 +5413,7 @@ async function providerChat(messages, maxTokens, onToken, onReasoning) {
   const key = _decSecret(cfg.keys && cfg.keys[pid]); if (!key) return { ok: false, error: 'No API key set for ' + prov.label };
   const model = (cfg.models && cfg.models[pid]) || prov.defaultModel;
   let label = model; try { label = OAIModels.describe(pid, model).label || model; } catch (_) {}
-  return callProvider(prov, key, model, _withOaiPrimer(messages, label), maxTokens, onToken, onReasoning);
+  return callProvider(prov, key, model, _withOaiPrimer(messages, label, surface), maxTokens, onToken, onReasoning);
 }
 // Turn a raw provider error into something a human can act on, WITHOUT naming the provider
 // (O-AI's identity is that it is the brain, not a wrapper — see _enforceIdentity).
@@ -5371,10 +5438,10 @@ function _notifyDegraded(reason) {
   } catch (_) {}
 }
 // Shared chat entry: cloud provider (if selected) → remote worker → local model.
-async function llmChat(messages, maxTokens, onToken, onReasoning) {
+async function llmChat(messages, maxTokens, onToken, onReasoning, surface) {
   let _degraded = null;
   try {
-    const pc = await providerChat(messages, maxTokens, onToken, onReasoning);
+    const pc = await providerChat(messages, maxTokens, onToken, onReasoning, surface);
     if (pc) {
       if (pc.ok) return pc;
       // Part of the answer already streamed to the user: falling back now would print a second,
@@ -5390,7 +5457,7 @@ async function llmChat(messages, maxTokens, onToken, onReasoning) {
   catch (e) { _degraded = _degradeReason(e.message); log('[provider] error: ' + e.message); }
   const rc = remoteConfig();
   if (rc.enabled && rc.url) {
-    const r = await _postJson(rc.url.replace(/\/$/, '') + '/chat', { messages: _withOaiPrimer(messages, 'a remote O-AI worker'), maxTokens: maxTokens || 1024 }, _decSecret(rc.tokenEnc), 180000);
+    const r = await _postJson(rc.url.replace(/\/$/, '') + '/chat', { messages: _withOaiPrimer(messages, 'a remote O-AI worker', surface), maxTokens: maxTokens || 1024 }, _decSecret(rc.tokenEnc), 180000);
     if (r && r.ok) {
       const sp = _splitReasoning(r.content);
       r.content = sp.content; r.reasoning = sp.reasoning; r.via = 'remote'; r.provider = 'remote';
@@ -5647,7 +5714,7 @@ async function _kaggleTrainer(trainingPlan, ctx) {
   return { ok: true, files: saved, jobId };
 }
 ipcMain.handle('chat', async(_,{messages, maxTokens}) => {
-  return llmChat(messages, maxTokens);
+  return llmChat(messages, maxTokens, null, null, 'app');
 });
 // Streaming variant: identical to `chat`, but forwards each local-model token chunk to the
 // renderer over the 'chat-token' channel (tagged with streamId so a stale turn's late tokens
@@ -5661,7 +5728,7 @@ ipcMain.handle('chat-stream', async(evt,{messages, maxTokens, streamId}) => {
   // Reasoning streams on its own channel: the bubble can show a "thinking" disclosure while
   // the voice pipeline (which only hears chat-token) can never speak a chain of thought.
   const think = (delta) => { try { if (alive()) evt.sender.send('chat-reasoning', { streamId, delta }); } catch (_) {} };
-  return llmChat(messages, maxTokens, send, think);
+  return llmChat(messages, maxTokens, send, think, 'app');
 });
 // Bridge / extension link status — for the admin self-test. running = the local
 // server the extension connects to is up; lastReqMsAgo = how long since anything
@@ -6466,7 +6533,7 @@ async function _relayAgentReAct(messages) {
   const msgs = messages.slice();
   msgs[0] = { role: 'system', content: (msgs[0] && msgs[0].content || '') + proto };
   for (let step = 0; step < 5; step++) {
-    const r = await llmChat(msgs, 900);
+    const r = await llmChat(msgs, 900, null, null, 'phone');
     if (!r || !r.ok) return { ok: false, error: (r && r.error) || 'no model available' };
     const text = String(r.content || '');
     const m = text.match(/TOOL\s+([a-z_]+)\s*(\{[\s\S]*?\})?/i);
@@ -6476,7 +6543,7 @@ async function _relayAgentReAct(messages) {
     msgs.push({ role: 'assistant', content: text });
     msgs.push({ role: 'user', content: 'OBSERVATION: ' + result.slice(0, 4000) });
   }
-  const r = await llmChat(msgs.concat([{ role: 'user', content: 'Give your final answer now in plain text.' }]), 900);
+  const r = await llmChat(msgs.concat([{ role: 'user', content: 'Give your final answer now in plain text.' }]), 900, null, null, 'phone');
   return { ok: !!(r && r.ok), content: (r && r.content) || "Sorry, I couldn't complete that.", error: r && r.error };
 }
 
