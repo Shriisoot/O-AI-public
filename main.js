@@ -1217,7 +1217,14 @@ async function _synthWavB64(text) {
   } catch (_) { return null; }
 }
 function igCaller() {
-  if (!_igCaller) _igCaller = IGCall.createInstagramCaller({ BrowserWindow, session: require('electron').session, ipcMain, log, synthWav: _synthWavB64 });
+  if (!_igCaller) _igCaller = IGCall.createInstagramCaller({ BrowserWindow, session: require('electron').session, ipcMain, log, synthWav: _synthWavB64,
+    // The chat with the owner, once found (profile → Message → Expand), is remembered so calls go straight there.
+    getThreadUrl: (h) => ((reachConfig().threadUrls || {})[h]) || '',
+    setThreadUrl: (h, u) => { const c = reachConfig(); c.threadUrls = Object.assign({}, c.threadUrls || {}, { [h]: u }); saveReachConfig(c); },
+    // The owner conversation's call id (from the call window's ig_thread_id) — lets the listener
+    // verify an incoming call really is the owner's conversation, not just a matching name.
+    getCallThreadId: (h) => ((reachConfig().callThreadIds || {})[h]) || '',
+    setCallThreadId: (h, id) => { const c = reachConfig(); if ((c.callThreadIds || {})[h] === id) return; c.callThreadIds = Object.assign({}, c.callThreadIds || {}, { [h]: id }); saveReachConfig(c); } });
   return _igCaller;
 }
 function _presence() {
@@ -1243,7 +1250,7 @@ async function _reachCall(message, opts) {
   const brain = await _activeBrain();
   if (!brain.highEnd) return { ok: false, method: 'none', detail: 'calling needs a frontier model active — ' + (brain.label || 'no model') + ' isn\'t one' };
   _toast('O-AI is calling you', 'On Instagram — ' + String(message).slice(0, 120));
-  const r = await igCaller().call({ to: c.ownerHandle, message, urgent: o.urgent, quietStart: c.quietStart, quietEnd: c.quietEnd, history: c.callHistory || [] });
+  const r = await igCaller().call({ to: c.ownerHandle, message, urgent: o.urgent, quietStart: c.quietStart, quietEnd: c.quietEnd, history: c.callHistory || [], test: !!o.test, show: !!o.test });
   if (r.method && r.method !== 'none') { const c2 = reachConfig(); c2.callHistory = (c2.callHistory || []).concat(r.attemptedAt).slice(-20); saveReachConfig(c2); }
   log('[reach] ' + o.reason + ' → ' + r.method + ': ' + r.detail);
   return r;
@@ -1461,7 +1468,8 @@ async function _syncCallListener() {
     return { listening: true };
   } catch (e) { log('[call] listener sync failed: ' + e.message); return { listening: false, reason: e.message }; }
 }
-ipcMain.handle('reach-test', () => _reachCall('Hi, it\'s O-AI. This is a test call — if you can hear this, calling works.', { urgent: true, reason: 'test call' }));
+// A test call is user-pressed: it runs in a VISIBLE window (you can watch it ring) and may be retried.
+ipcMain.handle('reach-test', () => _reachCall('Hi, it\'s O-AI. This is a test call — if you can hear this, calling works.', { urgent: true, reason: 'test call', test: true }));
 const _dmHistory = [];
 // A quiet Instagram DM to the owner (e.g. "your task finished") — same owner-only target and
 // frontier-brain gate as calls, its own rate limit (4/hour, 5 min apart), and never in quiet hours.

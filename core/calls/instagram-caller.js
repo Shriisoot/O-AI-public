@@ -110,6 +110,22 @@ function buildTypeScript(text) {
     + 'if(!ok&&"value" in el){el.value=T;el.dispatchEvent(new Event("input",{bubbles:true}));ok=true;}'
     + 'return {typed:!!ok};}return {typed:false};})()';
 }
+// Reaching a DM thread on instagram.com (verified against the live site, Oct 2026): ig.me/m/<user>
+// lands on instagram.com/m/<user> — not a thread. What works: the profile page → "Message" opens a
+// floating chat panel → its "Expand" control opens the full thread at /direct/t/<id>/, whose header
+// has the "Audio call" / "Video call" buttons.
+const MESSAGE_BTN_PROBE = '(function(){return !![].slice.call(document.querySelectorAll(\'[role="button"],button,div[role="button"]\')).find(function(x){return /^message$/i.test((x.innerText||"").trim());});})()';
+const MESSAGE_CLICK = '(function(){var b=[].slice.call(document.querySelectorAll(\'[role="button"],button,div[role="button"]\')).find(function(x){return /^message$/i.test((x.innerText||"").trim());});if(b){b.click();return true;}return false;})()';
+const EXPAND_CLICK = '(function(){var s=[].slice.call(document.querySelectorAll(\'svg[aria-label="Expand"],svg title\')).find(function(x){return /^expand$/i.test((x.getAttribute&&x.getAttribute("aria-label"))||x.textContent||"");});'
+  + 'if(!s)return false;var el=s;while(el&&el!==document.body){if(el.tagName==="A"||el.tagName==="BUTTON"||el.getAttribute("role")==="button"||el.hasAttribute("tabindex")){el.click();return true;}el=el.parentElement;}return false;})()';
+// What the call window shows — for the log, so a failed call says WHY.
+const CALL_STATE_PROBE = '(function(){var t=(document.body&&document.body.innerText||"").replace(/\\s+/g," ").trim();return {url:location.href,text:t.slice(0,240)};})()';
+// The call window (instagram.com/call/?has_video=…&ig_thread_id=…) opens on a lobby — "Ready to
+// call? · Start call" — and only rings after that second click (verified live, Oct 2026).
+const START_CALL_CLICK = '(function(){var b=[].slice.call(document.querySelectorAll(\'[role="button"],button,div[role="button"]\')).find(function(x){var t=((x.innerText||"")+" "+(x.getAttribute("aria-label")||"")).trim();return /^(start call|call|join call|start audio call)\\b/i.test(t);});if(b){b.click();return true;}return false;})()';
+const LOBBY_PROBE = '(function(){var t=(document.body&&document.body.innerText||"");return /ready to call\\?|start call/i.test(t);})()';
+function callThreadId(u) { const m = /[?&]ig_thread_id=(\d+)/.exec(String(u || '')); return m ? m[1] : ''; }
+function isThreadUrl(u) { return /^https:\/\/(www\.)?instagram\.com\/direct\/t\/\d+/i.test(String(u || '')); }
 const SEND_SCRIPT = '(function(){var b=[].slice.call(document.querySelectorAll(\'div[role="button"],button\')).find(function(x){return /^send$/i.test((x.textContent||"").trim());});if(b){b.click();return true;}return false;})()';
 
 // ── Live two-way call (the owner calls the spare account and talks to O-AI) ──────────────
@@ -181,6 +197,12 @@ function createInstagramCaller(deps) {
   const { BrowserWindow, session, ipcMain } = deps || {};
   const log = (deps && deps.log) || (() => {});
   const synthWav = (deps && deps.synthWav) || (async () => null);
+  // Remembered DM thread links (persisted by main) so calls don't re-discover the chat each time.
+  const _threadMem = {};
+  const getThreadUrl = (h) => { try { return (deps && deps.getThreadUrl) ? deps.getThreadUrl(h) : _threadMem[h]; } catch (_) { return _threadMem[h]; } };
+  const setThreadUrl = (h, u) => { _threadMem[h] = u; try { if (deps && deps.setThreadUrl) deps.setThreadUrl(h, u); } catch (_) {} };
+  // The owner conversation's call id (ig_thread_id) — used to verify an incoming call is really the owner.
+  const setCallThreadId = (h, id) => { try { if (deps && deps.setCallThreadId) deps.setCallThreadId(h, id); } catch (_) {} };
   const now = (deps && deps.now) || Date.now;
   const sleep = (deps && deps.sleep) || ((ms) => new Promise(r => setTimeout(r, ms)));
   const PRELOAD = path.join(__dirname, 'ig-call-preload.js');
@@ -265,17 +287,45 @@ function createInstagramCaller(deps) {
     while (now() < end) { try { const v = await fn(); if (v) return v; } catch (_) {} await sleep(stepMs || 500); }
     return null;
   }
-  async function openThread(to) {
-    const win = track(new BrowserWindow(winOpts(false)));
+  async function openThread(to, opts) {
+    const o = opts || {};
+    const show = !!o.show;
+    const win = track(new BrowserWindow(Object.assign(winOpts(show), show ? { width: 900, height: 720, title: 'O-AI · calling you on Instagram' } : {})));
     let child = null;
     win.webContents.setWindowOpenHandler(({ url }) => IG_ORIGIN_RX.test(url)
-      ? { action: 'allow', overrideBrowserWindowOptions: winOpts(false) } : { action: 'deny' });
-    win.webContents.on('did-create-window', (w) => { child = track(w); });
-    win.loadURL(dmUrl(to)).catch(() => {});
-    const url = await waitFor(() => { const u = win.webContents.getURL(); return /\/direct\/t\//.test(u) || /\/accounts\/login/.test(u) ? u : null; }, 25000, 500);
-    if (!url) return { win, error: 'Instagram did not open the chat with @' + cleanHandle(to) + ' (can the spare account message you?)' };
-    if (/\/accounts\/login/.test(url)) return { win, error: 'the spare account is not logged in — link it again in Settings' };
-    return { win, getChild: () => child };
+      ? { action: 'allow', overrideBrowserWindowOptions: Object.assign(winOpts(show), show ? { width: 720, height: 640, title: 'O-AI · Instagram call' } : {}) } : { action: 'deny' });
+    win.webContents.on('did-create-window', (w) => { child = track(w); log('[ig-call] call window opened: ' + String(w.webContents.getURL() || '').slice(0, 120)); });
+    const isLogin = (u) => /\/accounts\/login/.test(String(u || ''));
+    const handle = cleanHandle(to);
+    // 1) The remembered thread link, if we have one (fast path).
+    const known = getThreadUrl(handle);
+    if (known && isThreadUrl(known)) {
+      win.loadURL(known).catch(() => {});
+      const u = await waitFor(() => { const x = win.webContents.getURL(); return isThreadUrl(x) || isLogin(x) ? x : null; }, 15000, 500);
+      if (u && isLogin(u)) return { win, error: 'the spare account is signed out — sign in again in Settings → Reach me' };
+      if (u && isThreadUrl(u)) { await sleep(2500); return { win, getChild: () => child, url: u }; }
+      log('[ig-call] remembered thread did not open — finding it again');
+    }
+    // 2) Profile → Message → (floating panel) Expand → /direct/t/<id>/
+    win.loadURL('https://www.instagram.com/' + encodeURIComponent(handle) + '/').catch(() => {});
+    const page = await waitFor(async () => {
+      const u = win.webContents.getURL(); if (isLogin(u)) return 'login';
+      return (await win.webContents.executeJavaScript(MESSAGE_BTN_PROBE).catch(() => false)) ? 'ok' : null;
+    }, 25000, 800);
+    if (page === 'login') return { win, error: 'the spare account is signed out — sign in again in Settings → Reach me' };
+    if (!page) return { win, error: 'couldn\'t find a Message button on @' + handle + '\'s profile (check the username, and that the spare account can message you)' };
+    await win.webContents.executeJavaScript(MESSAGE_CLICK).catch(() => false);
+    const url = await waitFor(async () => {
+      const u = win.webContents.getURL();
+      if (isThreadUrl(u)) return u;
+      await win.webContents.executeJavaScript(EXPAND_CLICK).catch(() => false);   // the floating chat panel
+      return null;
+    }, 25000, 1200);
+    if (!url) return { win, error: 'Instagram did not open the chat with @' + handle + ' — make sure the spare account follows you and you follow it back' };
+    setThreadUrl(handle, url.split('?')[0]);
+    log('[ig-call] found the chat with @' + handle);
+    await sleep(2500);                                         // the thread header renders late
+    return { win, getChild: () => child, url };
   }
   async function sendDm(win, message) {
     const typed = await waitFor(async () => { const r = await win.webContents.executeJavaScript(buildTypeScript(message)); return r && r.typed; }, 12000, 800);
@@ -295,7 +345,8 @@ function createInstagramCaller(deps) {
     if (!isValidHandle(to)) return 'invalid Instagram username';
     if (!o.urgent && inQuietHours(new Date(now()), o.quietStart, o.quietEnd)) return 'quiet hours';
     // Persisted history (from main) and this session's history overlap — count each call once.
-    const gate = canCall(Array.from(new Set((o.history || []).concat(history))), now(), o.limits);
+    // A user-pressed test call may retry after 20 s (up to 6 an hour) — failures shouldn't lock you out.
+    const gate = canCall(Array.from(new Set((o.history || []).concat(history))), now(), o.test ? { maxPerHour: 6, minGapMs: 20000 } : o.limits);
     if (!gate.ok) return gate.reason === 'rate-limit' ? 'too many calls in the last hour' : 'a call was placed just now';
     return null;
   }
@@ -309,20 +360,49 @@ function createInstagramCaller(deps) {
     if (live || answering) return { ok: false, method: 'none', detail: 'you are on a call with O-AI right now', attemptedAt };
     if (busy) return { ok: false, method: 'none', detail: 'another call is in progress', attemptedAt };
     if (!(await status()).linked) return { ok: false, method: 'none', detail: 'spare account not linked', attemptedAt };
-    busy = true; history.push(attemptedAt);
+    busy = true;   // history is recorded only once the call button was actually pressed
     let wav = null;
     try { wav = await synthWav(message); } catch (_) { wav = null; }
     currentInjection = buildAudioInjection(wav || '', { gapMs: 1500 });
     let thread = null;
     try {
-      thread = await openThread(to);
+      thread = await openThread(to, { show: !!o.show });
       if (thread.error) return { ok: false, method: 'none', detail: thread.error, attemptedAt };
-      await sleep(2500);                                         // the SPA renders the header late
-      const click = await waitFor(async () => { const r = await thread.win.webContents.executeJavaScript(buildClickScript()); return r && r.clicked ? r : null; }, 12000, 1000);
+      const click = await waitFor(async () => { const r = await thread.win.webContents.executeJavaScript(buildClickScript()); return r && r.clicked ? r : null; }, 15000, 1000);
       if (click) {
         log('[ig-call] call button via ' + click.via);
+        history.push(attemptedAt);
         const child = await waitFor(() => thread.getChild && thread.getChild(), 8000, 400);
         const callWin = child || thread.win;
+        // Press "Start call" in the lobby, then make sure the lobby is really gone (= it's ringing).
+        // Positive evidence only: the lobby appeared and then went away after our click, or the
+        // screen itself says it's calling. An empty, still-loading page is NOT "ringing".
+        let started = false, sawLobby = false;
+        for (let i = 0; i < 14 && !started; i++) {
+          await sleep(1000);
+          if (callWin.isDestroyed()) break;
+          const inLobby = await callWin.webContents.executeJavaScript(LOBBY_PROBE).catch(() => false);
+          if (inLobby) {
+            sawLobby = true;
+            await callWin.webContents.executeJavaScript(START_CALL_CLICK).catch(() => false);
+            await sleep(1500);
+            if (!(await callWin.webContents.executeJavaScript(LOBBY_PROBE).catch(() => true))) started = true;
+          } else if (sawLobby) started = true;
+          else {
+            const st0 = await callWin.webContents.executeJavaScript(CALL_STATE_PROBE).catch(() => null);
+            if (st0 && /\b(calling|ringing|connecting)\b/i.test(String(st0.text || ''))) started = true;
+          }
+        }
+        try { const st = await callWin.webContents.executeJavaScript(CALL_STATE_PROBE); log('[ig-call] after Start call: ' + JSON.stringify(st).slice(0, 300)); try { const tid = callThreadId(st.url); if (tid) setCallThreadId(cleanHandle(to), tid); } catch (_) {} } catch (_) {}
+        if (!started) {
+          log('[ig-call] the call never left the "Ready to call?" screen');
+          const dmOk0 = await sendDm(thread.win, '⏰ O-AI: ' + message).catch(() => false);
+          return dmOk0 ? { ok: true, method: 'dm', detail: 'Instagram didn\'t start the call (stuck on "Ready to call?") — sent a DM instead', attemptedAt }
+                       : { ok: false, method: 'none', detail: 'Instagram didn\'t start the call (stuck on "Ready to call?")', attemptedAt };
+        }
+        log('[ig-call] ringing');
+        // Record what the call screen says (ringing / "can't call" / mic prompt) — the honest outcome.
+        for (const t of [4000, 12000]) setTimeout(() => { try { if (!callWin.isDestroyed()) callWin.webContents.executeJavaScript(CALL_STATE_PROBE).then(st => log('[ig-call] call screen @' + (t / 1000) + 's: ' + JSON.stringify(st).slice(0, 300))).catch(() => {}); } catch (_) {} }, t);
         const hangupAt = now() + o.ringMs + o.talkMs;
         await waitFor(() => (callWin.isDestroyed() || now() >= hangupAt) ? true : null, o.ringMs + o.talkMs + 2000, 1000);
         // DM the text too when the voice could not be synthesized, so the message still lands.
@@ -460,5 +540,6 @@ module.exports = {
   PARTITION, GATED_PERMISSIONS, permissionAllowed, isValidHandle, cleanHandle, inQuietHours, canCall, dmUrl,
   buildAudioInjection, CALL_BUTTON_SELECTORS, buildClickScript, COMPOSER_SELECTORS, buildTypeScript,
   buildLiveCallInjection, INCOMING_PROBE, ACCEPT_SCRIPT, HANGUP_SCRIPT, callerIsOwner,
+  MESSAGE_BTN_PROBE, MESSAGE_CLICK, EXPAND_CLICK, CALL_STATE_PROBE, isThreadUrl, START_CALL_CLICK, LOBBY_PROBE, callThreadId,
   createInstagramCaller,
 };

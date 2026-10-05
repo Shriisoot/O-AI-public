@@ -26,17 +26,30 @@ function fakeElectron(opt) {
         async executeJavaScript(src) {
           this.scripts.push(src);
           if (/clickable\(el\)/.test(src)) {
-            if (o.clickFound && o.openChild && this.wcHandlers['did-create-window']) { const c = new BW({}); this.wcHandlers['did-create-window'](c); }
+            if (o.clickFound && o.openChild && this.wcHandlers['did-create-window']) { const c = new BW({}); c.inLobby = true; c.url = 'https://www.instagram.com/call/?has_video=false&ig_thread_id=999'; this.wcHandlers['did-create-window'](c); }
             return { clicked: o.clickFound, via: o.clickFound ? 'svg[aria-label="Audio call"]' : null };
           }
           if (/insertText/.test(src)) return { typed: o.typed };
+          // call window: lobby → "Start call" → ringing (o.lobbyStuck keeps the lobby up)
+          if (/ready to call/.test(src)) return !!self.inLobby;
+          if (/start call\|call\|join call/.test(src)) { if (!o.lobbyStuck) self.inLobby = false; return true; }
+          if (/innerText\|\|""\)\.replace/.test(src)) return { url: self.url || 'https://www.instagram.com/call/?ig_thread_id=999', text: self.inLobby ? 'Ready to call? Start call' : 'Calling…' };
+          if (/\^message\$/.test(src) && !/click\(\)/.test(src)) return /instagram\.com\/[a-z0-9._]+\/$/i.test(self.url);   // Message button present
+          if (/\^message\$/.test(src)) { self.messaged = true; return true; }
+          if (/\^expand\$/.test(src)) { if (self.messaged) self.url = o.finalUrl; return !!self.messaged; }
           return false;
         },
         sendInputEvent(e) { this.inputs.push(e); },
       };
       windows.push(this);
     }
-    loadURL(u) { this.url = o.finalUrl; this.loaded = u; return Promise.resolve(); }
+    loadURL(u) {
+      this.loaded = u; this.loads = (this.loads || []).concat(u);
+      if (/\/accounts\/login/.test(o.finalUrl)) this.url = o.finalUrl;       // signed out: everything redirects
+      else if (/\/direct\/t\//.test(u)) this.url = o.threadOpens === false ? 'https://www.instagram.com/' : u;
+      else this.url = u;                                                     // profile page stays put
+      return Promise.resolve();
+    }
     on(ev, fn) { this.handlers[ev] = fn; }
     isDestroyed() { return this.destroyed; }
     destroy() { if (!this.destroyed) { this.destroyed = true; if (this.handlers.closed) this.handlers.closed(); } }
@@ -113,13 +126,13 @@ createSuite('calls').run(async (s) => {
 
   F = fakeElectron({ finalUrl: 'https://www.instagram.com/accounts/login/' }); caller = C.createInstagramCaller(F.deps);
   r = await caller.call({ to: 'owner', message: 'x' });
-  s.ok('logged-out redirect → clear error', !r.ok && /not logged in/.test(r.detail));
+  s.ok('logged-out redirect → clear error', !r.ok && /signed out/.test(r.detail));
   s.ok('…and every window was closed', F.windows.length > 0 && F.windows.every(w => w.destroyed));
 
   F = fakeElectron(); caller = C.createInstagramCaller(F.deps);
   r = await caller.call({ to: '@Owner', message: 'Take your meds', ringMs: 3000, talkMs: 3000 });
   s.ok('happy path: placed a call', r.ok && r.method === 'call');
-  s.ok('loaded the OWNER thread only', F.windows[0].loaded === 'https://ig.me/m/owner');
+  s.ok('opened the OWNER\'s profile, then the thread via Message → Expand', F.windows[0].loads[0] === 'https://www.instagram.com/owner/' && F.windows[0].messaged === true);
   s.ok('call windows opened hidden', F.windows.every(w => w.opts.show === false || w.opts.show === undefined));
   s.ok('all call windows closed afterwards', F.windows.every(w => w.destroyed));
   s.ok('isolated partition', F.ses.partition === C.PARTITION);
@@ -133,6 +146,37 @@ createSuite('calls').run(async (s) => {
   F = fakeElectron({ clickFound: false, typed: false }); caller = C.createInstagramCaller(F.deps);
   r = await caller.call({ to: 'owner', message: 'x', ringMs: 1000, talkMs: 1000 });
   s.ok('nothing found → honest failure, windows closed', !r.ok && r.method === 'none' && F.windows.every(w => w.destroyed));
+
+  // ── thread memory + rate limit only counts real attempts ──
+  const mem = {};
+  F = fakeElectron(); caller = C.createInstagramCaller(Object.assign({}, F.deps, { getThreadUrl: (h) => mem[h], setThreadUrl: (h, u) => { mem[h] = u; } }));
+  r = await caller.call({ to: 'owner', message: 'x', ringMs: 1000, talkMs: 1000 });
+  s.ok('the found thread link is remembered', r.ok && mem.owner === 'https://www.instagram.com/direct/t/123/');
+  F = fakeElectron(); caller = C.createInstagramCaller(Object.assign({}, F.deps, { getThreadUrl: (h) => mem[h], setThreadUrl: (h, u) => { mem[h] = u; } }));
+  r = await caller.call({ to: 'owner', message: 'x', ringMs: 1000, talkMs: 1000 });
+  s.ok('next call goes straight to the remembered thread', r.ok && F.windows[0].loads[0] === 'https://www.instagram.com/direct/t/123/');
+  F = fakeElectron({ finalUrl: 'https://www.instagram.com/' }); caller = C.createInstagramCaller(F.deps);
+  r = await caller.call({ to: 'owner', message: 'x' });
+  s.ok('thread never opens → clear reason, NOT counted as a call', !r.ok && /follow/.test(r.detail) && caller.history().length === 0);
+  r = await caller.call({ to: 'owner', message: 'x' });
+  s.ok('…so trying again is not blocked as "a call was placed just now"', !/just now/.test(r.detail));
+  F = fakeElectron(); caller = C.createInstagramCaller(F.deps);
+  r = await caller.call({ to: 'owner', message: 'x', test: true, history: [F.getClock() - 30000], ringMs: 1000, talkMs: 1000 });
+  s.ok('a test call 30 s after the last one is allowed', r.ok);
+  F = fakeElectron(); caller = C.createInstagramCaller(F.deps);
+  r = await caller.call({ to: 'owner', message: 'x', show: true, ringMs: 1000, talkMs: 1000 });
+  s.ok('a test call is visible on screen', r.ok && F.windows[0].opts.show === true);
+  F = fakeElectron(); caller = C.createInstagramCaller(F.deps);
+  r = await caller.call({ to: 'owner', message: 'x', ringMs: 1000, talkMs: 1000 });
+  s.ok('"Start call" is pressed in the call lobby', r.ok && r.method === 'call' && F.windows.some(w => w.webContents.scripts.some(x => /start call\|call\|join call/.test(x))));
+  F = fakeElectron({ lobbyStuck: true }); caller = C.createInstagramCaller(F.deps);
+  r = await caller.call({ to: 'owner', message: 'Standup', ringMs: 1000, talkMs: 1000 });
+  s.ok('stuck on "Ready to call?" → NOT reported as a call (DM fallback, honest detail)', r.method === 'dm' && /Ready to call/.test(r.detail));
+  const tids = {};
+  F = fakeElectron(); caller = C.createInstagramCaller(Object.assign({}, F.deps, { setCallThreadId: (h, id) => { tids[h] = id; } }));
+  await caller.call({ to: 'owner', message: 'x', ringMs: 1000, talkMs: 1000 });
+  s.eq('the owner conversation call id is learned', tids.owner, '999');
+  s.eq('callThreadId parses the call URL', C.callThreadId('https://www.instagram.com/call/?has_video=false&ig_thread_id=17842480284616605'), '17842480284616605');
 
   // ── permission + injection channel ──
   F = fakeElectron(); caller = C.createInstagramCaller(F.deps);
