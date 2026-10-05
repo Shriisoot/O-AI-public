@@ -261,6 +261,7 @@ contextBridge.exposeInMainWorld('oai', {
   reachCallNow:  o  => ipcRenderer.invoke('reach-call-now', o || {}),      // "call me now"
   reachInbox:    () => ipcRenderer.invoke('reach-inbox'),                   // what's in the spare account
   reachDm:       o  => ipcRenderer.invoke('reach-dm', o || {}),             // your own thread: read / reply
+  onCallTurn:    cb => { const h=(_,d)=>{ try{ cb(d); }catch(_){} }; ipcRenderer.on('call-turn', h); return () => ipcRenderer.removeListener('call-turn', h); },
   onReachProgress: cb => { const h=(_,d)=>{ try{ cb(d); }catch(_){} }; ipcRenderer.on('reach-progress', h); return () => ipcRenderer.removeListener('reach-progress', h); },
   onReachResult: cb => { const h=(_,d)=>{ try{ cb(d); }catch(_){} }; ipcRenderer.on('reach-call-result', h); return () => ipcRenderer.removeListener('reach-call-result', h); },
   presenceStatus: () => ipcRenderer.invoke('presence-status'),

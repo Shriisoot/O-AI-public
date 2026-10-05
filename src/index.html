@@ -2549,6 +2549,19 @@ function launchUI(){
     try{OAI.onResourceUpdate&&OAI.onResourceUpdate(d=>setRes(d.cpu||0,d.mem||0,d.gpu||0));}catch{}
     try{OAI.onTrainingProgress&&OAI.onTrainingProgress(d=>onTrainProgress(d));}catch{}
     try{OAI.onStudioTrainingProgress&&OAI.onStudioTrainingProgress(d=>onStudioTrainProgress(d));}catch{}
+    // A call (either direction) is written into the chat as it happens, so there's a record of
+    // what was said — and so a task asked for by voice is visible where everything else is.
+    try{OAI.onCallTurn&&OAI.onCallTurn(function(d){
+      if(!d)return;
+      try{
+        if(d.role==='start'){ addMsg('ai','<strong>'+esc(d.text)+'</strong> — what\'s said on the call appears here.'); return; }
+        if(d.role==='end'){ addMsg('ai','<em>Call ended.</em>'); return; }
+        const el=addMsg(d.role==='user'?'usr':'ai', esc(d.text).replace(/\n/g,'<br>'));
+        if(el) el.classList.add('from-call');
+        const p=(DATA.projects||[]).find(function(x){return x.id===curProjId;});
+        if(p){ p.messages=p.messages||[]; p.messages.push({role:d.role==='user'?'user':'assistant',content:d.text}); if(OAI)try{OAI.writeStore(DATA);}catch(_){} }
+      }catch(_){}
+    });}catch{}
     // Owner on a call with O-AI → run the (already passcode- and yes-checked) action tags here.
     try{OAI.onCallActions&&OAI.onCallActions(async function(d){
       let out=''; try{ out=await executeAgentActions(String((d&&d.text)||''), null, {fromCall:true}); }catch(e){ out='> [ERROR] '+e.message; }

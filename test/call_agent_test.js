@@ -195,6 +195,7 @@ createSuite('call_agent').run(async (s) => {
   s.ok('the live call window is not in inFlight (closeAll cannot drop the call)', /L\.callWin = w;\s+\/\/ NOT in inFlight/.test(igSrc));
   s.ok('live session exists before Accept (no lost "ready")', igSrc.indexOf('live = L;   // set before Accept') > 0 && igSrc.indexOf('live = L;   // set before Accept') < igSrc.indexOf('ACCEPT_SCRIPT).catch'));
   s.ok('passcode failures persist across calls', /passFails/.test(SRC) && /lockedOut = fails\.length >= 5/.test(SRC));
+  s.ok('a call in progress is never cut off by the 2-minute listener sync', /if \(st\.inCall\) return \{ listening: st\.listening, inCall: true \};/.test(SRC));
   s.ok('listener restarts when the owner changes', /const stale = st\.listening && !st\.inCall/.test(SRC));
   s.ok('lookups over a call get a spoken answer from the brain', /fetch_url\|visit\|list_reminders/.test(SRC) && /followUp: true/.test(SRC));
 

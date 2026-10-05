@@ -1254,7 +1254,16 @@ async function _reachCall(message, opts) {
   const brain = await _activeBrain();
   if (!brain.highEnd) return { ok: false, method: 'none', detail: 'calling needs a frontier model active — ' + (brain.label || 'no model') + ' isn\'t one' };
   _toast('O-AI is calling you', 'On Instagram — ' + String(message).slice(0, 120));
-  const r = await igCaller().call({ to: c.ownerHandle, message, urgent: o.urgent, quietStart: c.quietStart, quietEnd: c.quietEnd, history: c.callHistory || [], test: !!o.test });
+  // Instagram is used by one thing at a time (a DM check may be mid-flight). A reminder call is
+  // too important to drop over a few seconds of overlap — wait for it to clear, then dial.
+  const ig = igCaller();
+  for (let i = 0; i < 12; i++) {
+    const st = ig.listenerStatus();
+    if (!st.inCall && !ig.isBusy()) break;
+    if (st.inCall) return { ok: false, method: 'none', detail: 'you are already on a call with O-AI' };
+    await new Promise((res) => setTimeout(res, 2500));
+  }
+  const r = await ig.call({ to: c.ownerHandle, message, urgent: o.urgent, quietStart: c.quietStart, quietEnd: c.quietEnd, history: c.callHistory || [], test: !!o.test });
   if (r.method && r.method !== 'none') { const c2 = reachConfig(); c2.callHistory = (c2.callHistory || []).concat(r.attemptedAt).slice(-20); saveReachConfig(c2); }
   log('[reach] ' + o.reason + ' → ' + r.method + ': ' + r.detail);
   return r;
@@ -1422,16 +1431,20 @@ async function _runCall(L, opts) {
   const history = [];
   let busyTurn = false;
   const brain = await _activeBrain();
+  // The app shows the call as it happens, so there's a record of what was actually said.
+  const _turn = (role, text) => { const t = String(text || '').trim(); if (t) _sendMain('call-turn', { role, text: t.slice(0, 1200), outgoing: !!o.outgoing }); };
+  _sendMain('call-turn', { role: 'start', text: o.outgoing ? 'O-AI called you' : 'You called O-AI', outgoing: !!o.outgoing });
   L.on('ready', async () => {
     getWhisperPipeline().catch(() => {}); // warm STT while greeting
     if (!brain.highEnd) { await _speakInto(L, 'Hi, it\'s O-AI. Calls need a frontier brain, and a smaller one is active right now, so I can\'t talk properly. Pick one in Settings, Brain. Bye for now.'); return L.hangup(); }
     // O-AI speaks ONCE — what it rang about, or its greeting — then listens. It never loops.
     if (o.outgoing) {
       const opening = String(o.opening || '').trim();
-      await _speakInto(L, (opening ? opening + ' ' : '') + (sess.hasPasscode && !sess.verified ? 'Say your passcode if you want me to do anything on your PC.' : 'Anything you need?'));
+      const line = (opening ? opening + ' ' : '') + (sess.hasPasscode && !sess.verified ? 'Say your passcode if you want me to do anything on your PC.' : 'Anything you need?');
+      await _speakInto(L, line); _turn('ai', line);
       history.push({ role: 'assistant', content: opening || 'I called you.' });
     } else {
-      await _speakInto(L, sess.greeting());
+      const g = sess.greeting(); await _speakInto(L, g); _turn('ai', g);
     }
   });
   L.on('utterance', async (pcm) => {
@@ -1441,17 +1454,19 @@ async function _runCall(L, opts) {
       const heard = await _sttPcm(pcm);
       if (!heard) return;
       log('[call] heard: ' + heard.slice(0, 120));
+      _turn('user', heard);
       const step = sess.hear(heard);
       if (step.kind === 'ignore') return;
-      if (step.kind === 'end') { await _speakInto(L, step.say); return L.hangup(); }
+      if (step.kind === 'end') { await _speakInto(L, step.say); _turn('ai', step.say); return L.hangup(); }
       if (step.kind === 'verify-fail' || step.kind === 'locked') _noteFail();
       if (step.kind === 'verify-ok') { const c3 = reachConfig(); if ((c3.passFails || []).length) { c3.passFails = []; saveReachConfig(c3); } }
-      if (step.kind === 'verify-ok' || step.kind === 'verify-fail' || step.kind === 'locked' || step.kind === 'confirm-no') { await _speakInto(L, step.say); return; }
+      if (step.kind === 'verify-ok' || step.kind === 'verify-fail' || step.kind === 'locked' || step.kind === 'confirm-no') { await _speakInto(L, step.say); _turn('ai', step.say); return; }
       if (step.kind === 'confirm-yes') {
-        await _speakInto(L, 'On it.');
+        await _speakInto(L, 'On it.'); _turn('ai', 'On it.');
         const out = await _runCallActions(step.actions);
-        history.push({ role: 'assistant', content: '(done) ' + CallAgent.summarizeOutcome(out) });
-        return _speakInto(L, CallAgent.summarizeOutcome(out));
+        const said = CallAgent.summarizeOutcome(out);
+        history.push({ role: 'assistant', content: '(done) ' + said });
+        await _speakInto(L, said); _turn('ai', said); return;
       }
       history.push({ role: 'user', content: heard });
       const msgs = [{ role: 'system', content: CallAgent.systemPrompt({ userName: st.userName || '', verified: sess.verified, hasPasscode: sess.hasPasscode }) }].concat(history.slice(-12));
@@ -1460,9 +1475,9 @@ async function _runCall(L, opts) {
       if (!reply) return _speakInto(L, 'Sorry, I lost my train of thought — can you say that again?');
       history.push({ role: 'assistant', content: reply });
       const plan = sess.plan(reply);
-      if (plan.confirm) { sess.setPending(plan.confirm); return _speakInto(L, plan.speak); }
+      if (plan.confirm) { sess.setPending(plan.confirm); await _speakInto(L, plan.speak); _turn('ai', plan.speak); return; }
       if (plan.run.length) {
-        await _speakInto(L, plan.speak);
+        await _speakInto(L, plan.speak); _turn('ai', plan.speak);
         const out = await _runCallActions(plan.run);
         // Lookups (a web page, the reminder list) need an actual answer, not "Page content from…":
         // hand the result back to the brain once and speak its reply.
@@ -1470,15 +1485,16 @@ async function _runCall(L, opts) {
           history.push({ role: 'user', content: '(Result of what you just did — answer my question from it in one or two spoken sentences, no tags.)\n' + String(out).slice(0, 4000) });
           const r2 = await llmChat([{ role: 'system', content: CallAgent.systemPrompt({ userName: st.userName || '', verified: false, hasPasscode: false, followUp: true }) }].concat(history.slice(-12)), 220, null, null, 'call');
           const ans = r2 && r2.ok ? CallAgent.forSpeech(String(r2.content || '').replace(/\[\[ACTION:[^\]]*\]\]/g, ' ')) : '';
-          if (ans) { history.push({ role: 'assistant', content: ans }); return _speakInto(L, ans); }
+          if (ans) { history.push({ role: 'assistant', content: ans }); await _speakInto(L, ans); _turn('ai', ans); return; }
         }
-        return _speakInto(L, CallAgent.summarizeOutcome(out));
+        const said2 = CallAgent.summarizeOutcome(out);
+        await _speakInto(L, said2); _turn('ai', said2); return;
       }
-      return _speakInto(L, plan.speak);
+      await _speakInto(L, plan.speak); _turn('ai', plan.speak); return;
     } catch (e) { log('[call] turn failed: ' + e.message); }
     finally { busyTurn = false; }
   });
-  L.on('end', (why) => { _sendMain('reach-call-result', { jobId: null, result: { ok: true, method: 'call-ended', detail: 'call ended' } }); log('[call] ended: ' + why); });
+  L.on('end', (why) => { _sendMain('call-turn', { role: 'end', text: 'Call ended' }); _sendMain('reach-call-result', { jobId: null, result: { ok: true, method: 'call-ended', detail: 'call ended' } }); log('[call] ended: ' + why); });
 }
 const _onOwnerCall = (L) => _runCall(L, {});
 // ── O-AI replies to YOUR Instagram messages ────────────────────────────────────────────────
@@ -1542,6 +1558,9 @@ async function _syncCallListener() {
     const c = reachConfig();
     const want = !!(c.enabled && c.answerCalls && IGCall.isValidHandle(c.ownerHandle));
     const ig = igCaller(), st = ig.listenerStatus();
+    // Never touch the listener while a call is actually happening: stopping/restarting it ends
+    // the live session, which would hang up on the user mid-sentence (this runs every 2 minutes).
+    if (st.inCall) return { listening: st.listening, inCall: true };
     if (!want) { if (st.listening) ig.stopListener(); return { listening: false }; }
     if (!(await ig.status()).linked) { if (st.listening) ig.stopListener(); return { listening: false, reason: 'not linked' }; }
     const stale = st.listening && !st.inCall && (st.ownerHandle !== IGCall.cleanHandle(c.ownerHandle) || (st.ownerName || '') !== String(c.ownerName || '').trim());

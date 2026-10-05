@@ -657,7 +657,7 @@ function createInstagramCaller(deps) {
 
   function cancel() { closeAll(); currentInjection = ''; busy = false; }
 
-  return { openLogin, status, unlink, call, dm, cancel, inbox, ownerThread, startListener, stopListener, listenerStatus, history: () => history.slice() };
+  return { openLogin, status, unlink, call, dm, cancel, inbox, ownerThread, startListener, stopListener, listenerStatus, isBusy: () => busy, history: () => history.slice() };
 }
 
 module.exports = {
