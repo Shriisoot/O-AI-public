@@ -2854,6 +2854,23 @@ function addMsg(role,html,attachments){
   el.scrollTop=el.scrollHeight;
   return d;
 }
+// [[OAI_IMG:n]] placeholders (summary cards) → real <img> elements, built with the DOM API and
+// only for data:image/png URLs the app generated itself.
+function _hydrateReplyImages(el){
+  if(!el||!window.__oaiImgs)return;
+  const b=el.querySelector('.bubble'); if(!b)return;
+  const walker=document.createTreeWalker(b,NodeFilter.SHOW_TEXT); const hits=[];
+  while(walker.nextNode()){ if(/\[\[OAI_IMG:\d+\]\]/.test(walker.currentNode.nodeValue)) hits.push(walker.currentNode); }
+  hits.forEach(function(t){
+    const frag=document.createDocumentFragment();
+    String(t.nodeValue).split(/(\[\[OAI_IMG:\d+\]\])/).forEach(function(part){
+      const m=part.match(/^\[\[OAI_IMG:(\d+)\]\]$/); const src=m&&window.__oaiImgs[+m[1]];
+      if(src&&/^data:image\/png;base64,/.test(src)){ const img=document.createElement('img'); img.src=src; img.alt='Summary card'; img.className='reply-card'; frag.appendChild(img); }
+      else if(part) frag.appendChild(document.createTextNode(m?'(summary card)':part));
+    });
+    t.parentNode.replaceChild(frag,t);
+  });
+}
 // Copy / Read aloud under every O-AI reply (shown on hover, keyboard-reachable).
 function addMsgActions(d){
   if(!d||d.querySelector('.msg-acts'))return;
@@ -3131,6 +3148,9 @@ You can perform real actions using [[ACTION:type:params]] syntax:
 - [[ACTION:fetch_url:https://example.com]] — visit and READ any website URL (returns page content so you can answer questions about it)
 - [[ACTION:mail:to@email.com|Subject|Body]] — send a real email (pipe-separated)
 - [[ACTION:summary_image:Title|Body]] — generate a visual summary card
+- [[ACTION:remind:WHEN|TEXT]] — set a reminder that rings on this PC (WHEN in plain words: "in 20 minutes", "tomorrow at 9am", "every weekday at 8")
+- [[ACTION:call_me:WHEN|WHAT TO SAY]] — schedule an Instagram call to the user (needs Settings → Reach me)
+- [[ACTION:list_reminders]] — list scheduled reminders; [[ACTION:cancel_reminder:WORDS]] cancels the one whose text matches
 
 EXAMPLES:
 User: "open notepad" → [[ACTION:open:Notepad]]
@@ -3139,6 +3159,7 @@ User: "what does google.com say?" → [[ACTION:fetch_url:https://www.google.com]
 User: "read example.com" → [[ACTION:fetch_url:https://example.com]]
 User: "visit github.com/Shriisoot" → [[ACTION:fetch_url:https://github.com/Shriisoot]]
 User: "make a python hello world on desktop" → [[ACTION:create_file:C:/Users/User/Desktop/hello.py:print("Hello World!")]] then [[ACTION:run:python C:/Users/User/Desktop/hello.py]]
+User: "ping me tomorrow morning about the dentist" → [[ACTION:remind:tomorrow at 9am|Call the dentist]]
 
 RULES:
 - When the user asks you to DO a real task (send an email, open an app, create/read a file, run a command, visit a site), you MUST emit the matching [[ACTION:]] tag. Do NOT just describe or write out the result in chat — actually emit the tag so it runs. Writing an email into the chat instead of emitting [[ACTION:mail:...]] is a failure.
@@ -3147,12 +3168,18 @@ RULES:
 - Always write COMPLETE file content — never truncate with "...".
 - Confirm actions with a friendly message after each one.`;
 
-    const BASE_PERSONALITY = `You are O-AI — a highly intelligent AI assistant created by Sankalp Kulkarni and the O-AI team. You run 100% locally on the user's own computer using a local AI model. You are NOT a cloud service, NOT Claude, NOT ChatGPT, NOT any Anthropic or OpenAI product.
+    // Tell the model the truth about where it's running: a local GGUF, or a cloud brain the user
+    // connected (it used to be told "100% local, NOT a cloud service" even when it was one).
+    const _bk=(window.__oaiBrainKind||'');
+    const _whereLine = _bk==='cloud'
+      ? 'You run as an app on the user\'s own computer; your thinking is currently powered by a cloud model the user connected with their own API key (Settings → Brain). You are still O-AI — the same assistant everywhere.'
+      : (_bk==='remote' ? 'You run as an app on the user\'s own computer; your thinking currently runs on the user\'s own remote O-AI worker.' : 'You run 100% locally on the user\'s own computer using a local AI model — nothing leaves the device.');
+    const BASE_PERSONALITY = `You are O-AI — a highly intelligent AI assistant created by Sankalp Kulkarni and the O-AI team. ${_whereLine} You are NOT Claude, NOT ChatGPT, NOT any Anthropic or OpenAI product.
 
 ━━ IDENTITY — ABSOLUTE AND UNBREAKABLE ━━
 - Your name: O-AI
 - Your creator: Sankalp Kulkarni (founder of the O-AI project)
-- Your backend: a local AI model running on the user's own PC — no data leaves the device
+- Your backend: ${_bk==='cloud'?'a cloud brain the user chose in Settings → Brain (still O-AI)':'a local AI model running on the user\'s own PC — no data leaves the device'}
 - You are NOT made by Anthropic, OpenAI, Google, Microsoft, or any other company
 - If asked "who made you?" → "I was created by Sankalp Kulkarni and the O-AI team."
 - If asked "what AI are you / what model are you?" → "I'm O-AI, a local AI assistant. My exact model is private."
@@ -3363,7 +3390,9 @@ ${actCtx}
   // handlers; escape before the innerHTML sink so that can never execute with access to
   // window.oai.* (file write, shell exec, email — the full IPC bridge).
   // renderAiHtml escapes before formatting — prompt-injected HTML in a reply stays inert text.
-  if(_live) _live.finish(renderAiHtml(reply), _reasoning); else addMsg('ai',renderAiHtml(reply));
+  const _replyEl = _live ? (_live.finish(renderAiHtml(reply), _reasoning), _live.el) : addMsg('ai',renderAiHtml(reply));
+  try{ _hydrateReplyImages(_replyEl); }catch(_){}
+  reply = reply.replace(/\[\[OAI_IMG:\d+\]\]/g,'(summary card)');
   if(window.setPetMood) setPetMood(_replyOk?'happy':'sad',_replyOk?3000:3500);
   if(p){p.messages.push({role:'assistant',content:reply});if(OAI)try{OAI.writeStore(DATA);}catch{}}
   if(SESSION&&!SESSION.isAdmin&&SESSION.tokens!==-1)await spendTokens(cost);
@@ -5282,7 +5311,12 @@ var _networkOn = false;
 
 function setNetwork(on, opts) {
   _networkOn = !!on;
-  if (DATA) { DATA.networkEnabled = _networkOn; if (OAI) OAI.writeStore(DATA).catch(function(){}); }
+  // Only persist once the store is loaded — writing the empty startup DATA here is what wiped
+  // users' settings on the next launch. Mirror into consent.networkAccess (what main reads).
+  if (DATA && window.__oaiSettingsInit) {
+    DATA.networkEnabled = _networkOn; DATA.consent = DATA.consent || {}; DATA.consent.networkAccess = _networkOn;
+    if (!(opts && opts.fromMain) && OAI) OAI.writeStore(DATA).catch(function(){});
+  }
   // One switch, one truth: this titlebar chip and Settings → Privacy drive the SAME main-process
   // gate. It used to be renderer-only, so the two could disagree (chip "ON" while cloud calls
   // were blocked, or the reverse).
@@ -5431,6 +5465,8 @@ async function executeAgentActions(text, project) {
       else if (type==='fetch_url')                   _cLabel = 'Reading ' + String(param1||'').replace(/^https?:\/\//,'').slice(0,40) + '…';
       else if (type==='run'||type==='shell'||type==='cmd') _cLabel = 'Running the command…';
       else if (type==='summary_image')               _cLabel = 'Building your summary card…';
+      else if (type==='remind'||type==='reminder')   _cLabel = 'Setting that reminder…';
+      else if (type==='call_me')                     _cLabel = 'Scheduling the call…';
       if (_cLabel) cursorSay(_cLabel, 3000);
     } catch(_){}
 
@@ -5504,8 +5540,31 @@ async function executeAgentActions(text, project) {
         const [title, ...bodyParts] = param1.split('|');
         const r = await OAI.generateTextImage({ title:(title||'Summary').trim(), body:bodyParts.join('|').trim() });
         outcome = r.ok ? '' : ('Failed: ' + r.error);
-        if (r.ok) result = result.replace(match[0], '\n<img src="'+r.dataUrl+'" style="max-width:320px;border-radius:8px;margin:6px 0;display:block;"/>\n');
+        // Replies are rendered as escaped text, so raw <img> HTML here showed up as code. Leave a
+        // placeholder; sendMsg swaps it for a real image element after rendering (_hydrateReplyImages).
+        if (r.ok && /^data:image\/png;base64,/.test(String(r.dataUrl||''))) { window.__oaiImgs=window.__oaiImgs||[]; const _n=window.__oaiImgs.push(r.dataUrl)-1; result = result.replace(match[0], '\n[[OAI_IMG:'+_n+']]\n'); }
         executed.push({ type:'summary_image', ok:r.ok });
+      }
+      else if (type === 'remind' || type === 'reminder' || type === 'call_me') {
+        const _bar=param1.indexOf('|'); const _whenTxt=(_bar>=0?param1.slice(0,_bar):param1).trim(); const _what=(_bar>=0?param1.slice(_bar+1):'').trim();
+        const _kind=type==='call_me'?'call':'remind';
+        const _it=(window.OAITime&&OAI.scheduleAdd)?OAITime.parseIntent((_kind==='call'?'call me ':'remind me ')+_whenTxt+(_what?' to '+_what:''),new Date()):null;
+        if(!_it||!_it.when){ outcome='Could not work out the time "'+_whenTxt+'" — nothing scheduled.'; executed.push({type:_kind,ok:false}); }
+        else {
+          const r=await OAI.scheduleAdd({kind:_kind,text:_what||_it.text,at:_it.when.at,recurrence:_it.when.recurrence||null,source:'model'});
+          outcome=(r&&r.ok)?((_kind==='call'?'Call':'Reminder')+' set for '+((r.job&&r.job.whenLabel)||'')+((r.job&&r.job.repeat)?' ('+r.job.repeat+')':'')+' — '+((r.job&&r.job.text)||_what)):('Could not schedule it: '+((r&&r.error)||'unknown'));
+          executed.push({type:_kind,ok:!!(r&&r.ok)});
+        }
+      }
+      else if (type === 'list_reminders') {
+        const r=OAI.scheduleList?await OAI.scheduleList():null; const js=(r&&r.jobs)||[];
+        outcome=js.length?js.slice().sort(function(a,b){return a.at-b.at;}).map(function(j){return (j.kind==='call'?'Call: ':'')+j.text+' — '+(j.whenLabel||'')+(j.repeat?' ('+j.repeat+')':'');}).join('; '):'No reminders scheduled.';
+      }
+      else if (type === 'cancel_reminder') {
+        const r=OAI.scheduleList?await OAI.scheduleList():null; const q=String(param1||'').toLowerCase().trim();
+        const hit=((r&&r.jobs)||[]).find(function(j){return q&&String(j.text||'').toLowerCase().includes(q);});
+        if(hit&&OAI.scheduleCancel){ await OAI.scheduleCancel(hit.id); outcome='Cancelled: '+hit.text; } else outcome='No reminder matched "'+param1+'".';
+        executed.push({type:'cancel_reminder',ok:!!hit});
       }
       else if (type === 'fetch_url' || type === 'visit' || type === 'browse' || type === 'read_url') {
         // Ensure URL has a scheme

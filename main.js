@@ -282,7 +282,26 @@ You think like a professional investigator. You are methodical, thorough, and ne
   }
   // Cache the parsed store. Without this every readStore() re-read AND re-parsed the whole
   // JSON file from disk — the relay tick alone calls it several times per 5s poll.
-  try { _storeCache = JSON.parse(fs.readFileSync(STORE_FILE, 'utf8')); } catch { _storeCache = {}; }
+  // A store that fails to parse (power cut / forced quit mid-write on an older build) used to
+  // become {} silently — onboarding, chats, API keys all "reset". Now: fall back to the last
+  // good backup, and keep the damaged file aside instead of overwriting it.
+  for (const f of [STORE_FILE, STORE_FILE + '.bak', STORE_FILE + '.tmp']) {
+    try {
+      if (!fs.existsSync(f)) continue;
+      const parsed = JSON.parse(fs.readFileSync(f, 'utf8'));
+      if (parsed && typeof parsed === 'object') {
+        if (f !== STORE_FILE) {
+          log('[store] main store unreadable — recovered from ' + path.basename(f));
+          try { fs.copyFileSync(STORE_FILE, STORE_FILE + '.corrupt-' + Date.now()); } catch (_) {}
+          _storeDirty = true; // re-persist the recovered copy as the main file
+        }
+        _storeCache = parsed; return _storeCache;
+      }
+    } catch (_) {}
+  }
+  log('[store] no readable store or backup — starting empty');
+  try { fs.copyFileSync(STORE_FILE, STORE_FILE + '.corrupt-' + Date.now()); } catch (_) {}
+  _storeCache = {};
   return _storeCache;
 }
 // Store writes were a real jank source on low-spec machines: a synchronous,
@@ -290,10 +309,20 @@ You think like a professional investigator. You are methodical, thorough, and ne
 // calls (each toggle, each message). Now writes update an in-memory cache
 // synchronously (so readStore() is always current — no read-after-write races) and
 // the disk flush is debounced + compact. Flushed synchronously on quit so nothing is lost.
-let _storeCache = null, _storeDirty = false, _storeFlushTimer = null;
+let _storeCache = null, _storeDirty = false, _storeFlushTimer = null, _storeBakAt = 0;
+// Atomic write: the new JSON goes to store.json.tmp and is renamed over store.json, so the file
+// on disk is always either the old complete store or the new complete store — never half of one.
+// A rolling store.json.bak (at most once a minute) is the recovery point readStore() falls back to.
 function _storeFlush() {
   if (!_storeDirty || _storeCache == null) return;
-  try { ensureDirs(); fs.writeFileSync(STORE_FILE, JSON.stringify(_storeCache)); _storeDirty = false; } catch (_) {}
+  try {
+    ensureDirs();
+    const json = JSON.stringify(_storeCache), tmp = STORE_FILE + '.tmp';
+    fs.writeFileSync(tmp, json);
+    if (Date.now() - _storeBakAt > 60000 && fs.existsSync(STORE_FILE)) { try { fs.copyFileSync(STORE_FILE, STORE_FILE + '.bak'); _storeBakAt = Date.now(); } catch (_) {} }
+    try { fs.renameSync(tmp, STORE_FILE); } catch (_) { fs.writeFileSync(STORE_FILE, json); try { fs.unlinkSync(tmp); } catch (_) {} } // rename can fail if AV holds the file
+    _storeDirty = false;
+  } catch (e) { try { log('[store] flush failed: ' + e.message); } catch (_) {} }
 }
 function writeStore(data) {
   _storeCache = data; _storeDirty = true;
@@ -3131,7 +3160,22 @@ function startOaiBridge() {
   oaiBridge.listen(OAI_BRIDGE_PORT, '127.0.0.1', () => log('[bridge] O-AI extension bridge live at http://127.0.0.1:' + OAI_BRIDGE_PORT));
 }
 
+// One O-AI at a time. Closing the window keeps O-AI in the tray, so "reopening" it used to start
+// a SECOND copy: two processes each with their own in-memory store overwriting each other's
+// writes (settings / keys appearing to reset), a second bridge failing on :7421, and Chromium
+// refusing the second process the cookie/profile lock (the Instagram sign-in wouldn't persist).
+// Now a second launch just brings the running window forward.
+const _gotSingleLock = app.requestSingleInstanceLock();
+if (!_gotSingleLock) { app.quit(); }
+else app.on('second-instance', () => {
+  try {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show(); mainWindow.focus();
+  } catch (_) {}
+});
 app.whenReady().then(() => {
+  if (!_gotSingleLock) return;
   ensureDirs();
   auth.setUsersFile(USERS_FILE);
   // Clear stale model path so we don't get "failed load" on startup
@@ -3253,7 +3297,14 @@ const MAIN_OWNED_KEYS = [
   'externalModels',  // GGUF files loaded from outside the models dir
   'petPosition',
   'savedSession',    // written through its own save-session/clear-session IPC
+  'reachMe',         // Reach me: owner handle, quiet hours, call history (reach-set IPC)
+  'schedule',        // reminders/calls — the main-process scheduler owns the job list
+  'emailAccounts',   // email accounts (encrypted passwords) via their own IPC
+  'pluginKV', 'syncManifest', 'syncConfig', 'cursorEnabled',
 ];
+// consent.* is mostly renderer-owned, but these two are set through dedicated IPCs whose
+// handlers write the store directly — a stale renderer snapshot must not revert them.
+const MAIN_OWNED_CONSENT = ['networkAccess', 'pcControl'];
 // Two leaf fields the renderer legitimately sets itself (unlike MAIN_OWNED_KEYS, which the
 // renderer never controls) were being persisted to disk as PLAIN TEXT: the legacy single-
 // account SMTP password (smtp.pass — the modern multi-account emailAccounts[].passEnc path
@@ -3287,9 +3338,19 @@ function _decryptSecretsForRenderer(obj) {
 ipcMain.handle('store-read',  ()    => _decryptSecretsForRenderer(readStore()));
 ipcMain.handle('store-write', (_,d) => {
   const cur = readStore() || {};
-  const merged = Object.assign({}, d || {});
+  if (!d || typeof d !== 'object' || Array.isArray(d)) return false;
+  // A write that doesn't even carry onboardingDone while the store has it is a partial object
+  // written before the renderer finished loading (that is exactly how "the app forgot
+  // everything" happened). Layer it ON TOP of the store instead of replacing the store.
+  const partial = cur.onboardingDone === true && d.onboardingDone === undefined;
+  if (partial) log('[store] partial renderer write (' + Object.keys(d).slice(0, 6).join(',') + ') merged, not replaced');
+  const merged = partial ? Object.assign({}, cur, d) : Object.assign({}, d);
   for (const k of MAIN_OWNED_KEYS) {
     if (cur[k] === undefined) delete merged[k]; else merged[k] = cur[k];
+  }
+  if (cur.consent && typeof cur.consent === 'object') {
+    merged.consent = Object.assign({}, merged.consent || {});
+    for (const k of MAIN_OWNED_CONSENT) if (cur.consent[k] !== undefined) merged.consent[k] = cur.consent[k];
   }
   writeStore(_encryptSecretsForDisk(merged));
   return true;
@@ -4947,6 +5008,51 @@ async function callProvider(prov, key, model, messages, maxTokens, onToken, onRe
   if (!res.content) return { ok: false, error: res.reasoning ? 'the model spent its whole answer budget thinking — ask again or shorten the request' : 'the reply came back empty', partial: streamed };
   return { ok: true, content: res.content, reasoning: res.reasoning || '', via: prov.id, provider: prov.id, model, streamed };
 }
+// ── O-AI runtime primer ────────────────────────────────────────────────────────────────────
+// A cloud model (NVIDIA, Claude, GPT…) or remote worker knows nothing about the app it is
+// running inside. Every request that leaves this PC carries this block at the top of its
+// system prompt, so the model knows it IS O-AI, what O-AI can do, how the user does things,
+// and the action tags it can emit. Local models already get the renderer's identity prompt and
+// have small context windows, so they don't get this (it's ~600 tokens).
+const OAI_PRIMER_MARK = '[O-AI RUNTIME]';
+function _oaiPrimer(brainLabel) {
+  const s = readStore() || {}, rc = reachConfig();
+  const name = s.userName ? String(s.userName).slice(0, 40) : '';
+  const jobs = _scheduler ? _scheduler.list().length : 0;
+  const now = new Date();
+  return OAI_PRIMER_MARK + ' Read this first.\n'
+    + 'You are O-AI — the personal AI assistant app on the user\'s Windows PC, created by Sankalp Kulkarni. '
+    + 'Right now your thinking runs on ' + (brainLabel || 'a cloud model') + ', which the user connected themselves in Settings → Brain, '
+    + 'but you are O-AI: the same assistant they talk to in the app, by voice, in the browser extension, from their phone, and on Instagram calls. '
+    + 'You are not a generic chatbot and never say you are "just a language model" or that you can\'t act on their computer.\n'
+    + 'Now: ' + now.toLocaleString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+    + (name ? '. User: ' + name : '') + '. Reminders scheduled: ' + jobs + '. Reach me (calls): ' + (rc.enabled ? 'ON' : 'off') + '.\n'
+    + '\nWHAT O-AI CAN DO — explain any of these when asked "how do I…", and use the tags yourself in normal chat replies:\n'
+    + '• Reminders — the user says "remind me at 6 to call mom", "remind me every weekday at 9 to stand up", or types /remind, /reminders. '
+    + 'They ring on the PC even when the window is hidden. You set one with [[ACTION:remind:WHEN|TEXT]] (WHEN in plain words: "in 20 minutes", "tomorrow at 9am", "every day at 8pm"). '
+    + 'List them with [[ACTION:list_reminders]]; cancel with [[ACTION:cancel_reminder:WORDS FROM ITS TEXT]].\n'
+    + '• Calls ("Reach me") — O-AI can phone the user on Instagram from a spare account they signed into, to read a reminder aloud, or when something needs them while they are away from the PC. '
+    + 'The user can also call that spare account and talk to O-AI. Schedule a call with [[ACTION:call_me:WHEN|WHAT TO SAY]]. '
+    + 'Setup: Settings → Reach me (their own Instagram username, sign in to the spare account, quiet hours, test call). Calls need a frontier brain like this one.\n'
+    + '• On the PC — open apps and websites, read/write files, run commands, read web pages, send email ([[ACTION:mail:to@x.com|Subject|Body]]), control mouse and keyboard (if allowed in Privacy). '
+    + 'Agent mode runs multi-step tasks; the app hands clear tasks to it automatically.\n'
+    + '• Also: voice chat (wake word "O-AI", natural offline voice), Memory (facts O-AI learned), Models (local offline brains), O-AI Studio (build custom AIs), O-Code (coding), Tools & MCP, Co-Work, '
+    + 'the Chrome extension (same brain), the phone app link, Ctrl+Shift+Space to summon O-AI anywhere, Ctrl+K for search and commands.\n'
+    + '• Settings: Brain (API keys, models), Reach me, Voice, Performance, Privacy (the Online switch, permissions), Connections (email, Search Console, phone), Data (backup).\n'
+    + '\nRULES: Never invent that something was done — say what you did or will do. Ask for an email address you don\'t know. '
+    + 'If the instructions below ask for a specific output format (for example a JSON plan), follow that format exactly and do not add action tags to it.';
+}
+// Put the primer at the top of the first system message (or add one) — once.
+function _withOaiPrimer(messages, brainLabel) {
+  const list = Array.isArray(messages) ? messages.map(m => Object.assign({}, m)) : [];
+  if (list.some(m => m && m.role === 'system' && String(m.content || '').includes(OAI_PRIMER_MARK))) return list;
+  let primer = '';
+  try { primer = _oaiPrimer(brainLabel); } catch (_) { return list; }
+  const i = list.findIndex(m => m && m.role === 'system');
+  if (i >= 0) list[i].content = primer + '\n\n' + String(list[i].content || '');
+  else list.unshift({ role: 'system', content: primer });
+  return list;
+}
 async function providerChat(messages, maxTokens, onToken, onReasoning) {
   const cfg = providersConfig();
   const pid = cfg.active;
@@ -4956,7 +5062,8 @@ async function providerChat(messages, maxTokens, onToken, onReasoning) {
   if (!_networkAllowed()) return { ok: false, error: 'internet access is switched off in Settings → Privacy' };
   const key = _decSecret(cfg.keys && cfg.keys[pid]); if (!key) return { ok: false, error: 'No API key set for ' + prov.label };
   const model = (cfg.models && cfg.models[pid]) || prov.defaultModel;
-  return callProvider(prov, key, model, messages, maxTokens, onToken, onReasoning);
+  let label = model; try { label = OAIModels.describe(pid, model).label || model; } catch (_) {}
+  return callProvider(prov, key, model, _withOaiPrimer(messages, label), maxTokens, onToken, onReasoning);
 }
 // Turn a raw provider error into something a human can act on, WITHOUT naming the provider
 // (O-AI's identity is that it is the brain, not a wrapper — see _enforceIdentity).
@@ -5000,7 +5107,7 @@ async function llmChat(messages, maxTokens, onToken, onReasoning) {
   catch (e) { _degraded = _degradeReason(e.message); log('[provider] error: ' + e.message); }
   const rc = remoteConfig();
   if (rc.enabled && rc.url) {
-    const r = await _postJson(rc.url.replace(/\/$/, '') + '/chat', { messages, maxTokens: maxTokens || 1024 }, _decSecret(rc.tokenEnc), 180000);
+    const r = await _postJson(rc.url.replace(/\/$/, '') + '/chat', { messages: _withOaiPrimer(messages, 'a remote O-AI worker'), maxTokens: maxTokens || 1024 }, _decSecret(rc.tokenEnc), 180000);
     if (r && r.ok) {
       const sp = _splitReasoning(r.content);
       r.content = sp.content; r.reasoning = sp.reasoning; r.via = 'remote'; r.provider = 'remote';

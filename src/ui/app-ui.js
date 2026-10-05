@@ -18,6 +18,7 @@
   function safe(fn) { try { return fn(); } catch (e) { try { console.warn('[O-AI ui]', e && e.message || e); } catch (_) {} } }
 
   var UI = window.OAIUI = window.OAIUI || {};
+  var storeReady = false;   // true after launchUI() has loaded DATA (the 'oai:ready' event)
 
   // ── Companion ────────────────────────────────────────────────────────
   var buddy = null, sleepTimer = null;
@@ -99,6 +100,7 @@
     var a = App();
     if (a && a.setBrainFlags) a.setBrainFlags(b.kind === 'cloud', b.kind === 'remote');
     window.__oaiBrainLabel = b.kind === 'none' ? '' : (b.label || '');
+    window.__oaiBrainKind = b.kind || '';
     var badge = $('brain-badge'), lbl = $('brain-label'), tier = $('brain-tier');
     if (badge) {
       badge.classList.remove('local', 'cloud', 'remote', 'none', 'frontier');
@@ -109,7 +111,8 @@
     }
     if (lbl) lbl.textContent = brainShort(b);
     if (tier) tier.textContent = b.highEnd ? 'Frontier' : '';
-    if (typeof b.network === 'boolean' && a && a.setNetwork) safe(function () { a.setNetwork(b.network, { fromMain: true }); });
+    // Reflect main's network gate in the chip — but never before the store has loaded.
+    if (typeof b.network === 'boolean' && a && a.setNetwork && storeReady) safe(function () { a.setNetwork(b.network, { fromMain: true }); });
     paintBrainHint();
     if (a && a.updateActiveAiHeader) safe(a.updateActiveAiHeader);
     if (a && a.curProjId && a.updateChatHdr) safe(function () { a.updateChatHdr(); });
@@ -427,6 +430,7 @@
   }
   // Fired by launchUI() once the store is loaded (DATA is real from here on).
   window.addEventListener('oai:ready', function () {
+    storeReady = true;
     safe(function () { if (buddy) { buddy.setName(companionName()); buddy.setVisible(companionOn()); } });
     safe(wireCompanionSettings);
     refreshBrain(); refreshReminders(); refreshReach();

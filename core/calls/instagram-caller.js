@@ -22,6 +22,15 @@
 const path = require('path');
 
 const PARTITION = 'persist:oai-instagram';
+// Permissions O-AI decides for this session. media: microphone/camera, Instagram only (that's how
+// O-AI's voice reaches a call). The rest are denied: an Instagram session never needs them.
+// Anything NOT listed (e.g. storage access for an embedded security check) keeps Chromium's
+// normal behaviour.
+const GATED_PERMISSIONS = new Set(['media', 'geolocation', 'notifications', 'midi', 'midiSysex', 'hid', 'serial', 'usb', 'idle-detection', 'clipboard-read', 'display-capture', 'openExternal', 'pointerLock', 'keyboardLock', 'window-management']);
+function permissionAllowed(perm, url) {
+  if (perm === 'media') return IG_ORIGIN_RX.test(String(url || ''));
+  return !GATED_PERMISSIONS.has(perm);
+}
 const IG_ORIGIN_RX = /^https:\/\/(www\.)?instagram\.com(\/|$)/i;
 const HOUR = 3600000;
 
@@ -117,9 +126,11 @@ function createInstagramCaller(deps) {
   function getSession() {
     if (ses) return ses;
     ses = session.fromPartition(PARTITION);
-    const allow = (perm, url) => perm === 'media' && IG_ORIGIN_RX.test(String(url || ''));
-    ses.setPermissionRequestHandler((wc, perm, cb, details) => cb(allow(perm, (details && details.requestingUrl) || (wc && wc.getURL && wc.getURL()))));
-    if (ses.setPermissionCheckHandler) ses.setPermissionCheckHandler((wc, perm, origin) => allow(perm, origin));
+    ses.setPermissionRequestHandler((wc, perm, cb, details) => cb(permissionAllowed(perm, (details && details.requestingUrl) || (wc && wc.getURL && wc.getURL()))));
+    // Checks: only answer for the permissions we gate. Everything else keeps Chromium's normal
+    // answer — denying ALL checks (the old behaviour) broke pages' own embedded frames, e.g. the
+    // sign-in security check spinning forever after the checkbox was clicked.
+    if (ses.setPermissionCheckHandler) ses.setPermissionCheckHandler((wc, perm, origin) => GATED_PERMISSIONS.has(perm) ? permissionAllowed(perm, origin) : true);
     return ses;
   }
   if (ipcMain && ipcMain.on) {
@@ -131,6 +142,12 @@ function createInstagramCaller(deps) {
   const winOpts = (show) => ({
     show, width: 460, height: 720, autoHideMenuBar: true, title: 'O-AI · Instagram',
     webPreferences: { partition: PARTITION, preload: PRELOAD, contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false },
+  });
+  // The sign-in window is a plain browser window: no O-AI preload, no injection, nothing on the
+  // page but Instagram. The user types their own password and completes Instagram's own checks.
+  const loginOpts = () => ({
+    show: true, width: 480, height: 760, autoHideMenuBar: true, title: 'Sign in to your spare Instagram account',
+    webPreferences: { partition: PARTITION, contextIsolation: true, sandbox: true, nodeIntegration: false },
   });
   function track(win) { inFlight.add(win); win.on('closed', () => inFlight.delete(win)); return win; }
   function closeAll() { for (const w of Array.from(inFlight)) { try { if (!w.isDestroyed()) w.destroy(); } catch (_) {} } inFlight.clear(); }
@@ -144,8 +161,13 @@ function createInstagramCaller(deps) {
   async function openLogin() {
     getSession();
     if (loginWin && !loginWin.isDestroyed()) { loginWin.focus(); return { ok: true }; }
-    loginWin = new BrowserWindow(winOpts(true));
-    loginWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    loginWin = new BrowserWindow(loginOpts());
+    // Verification steps can open a pop-up (security check, "verify it's you", help pages).
+    // Blocking every pop-up stalled sign-in; allow https pop-ups as child windows in the same
+    // isolated session, and nothing else.
+    loginWin.webContents.setWindowOpenHandler(({ url }) => /^https:\/\//i.test(String(url || ''))
+      ? { action: 'allow', overrideBrowserWindowOptions: Object.assign(loginOpts(), { parent: loginWin, width: 520, height: 700, title: 'Instagram' }) }
+      : { action: 'deny' });
     loginWin.on('closed', () => { loginWin = null; });
     loginWin.loadURL('https://www.instagram.com/accounts/login/');
     return { ok: true };
@@ -255,7 +277,7 @@ function createInstagramCaller(deps) {
 }
 
 module.exports = {
-  PARTITION, isValidHandle, cleanHandle, inQuietHours, canCall, dmUrl,
+  PARTITION, GATED_PERMISSIONS, permissionAllowed, isValidHandle, cleanHandle, inQuietHours, canCall, dmUrl,
   buildAudioInjection, CALL_BUTTON_SELECTORS, buildClickScript, COMPOSER_SELECTORS, buildTypeScript,
   createInstagramCaller,
 };

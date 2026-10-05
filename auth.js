@@ -1,6 +1,7 @@
 // auth.js — O-AI v3.0 Auth & Token System
 'use strict';
 const crypto = require('crypto');
+const path = require('path');
 const fs     = require('fs');
 
 // SECURITY: never hardcode a real password here. This file ships inside the packaged app
@@ -47,30 +48,43 @@ function verifyPass(password, stored) {
   });
 }
 
+function _parseUsers(f) {
+  try {
+    if (!fs.existsSync(f)) return null;
+    const raw = fs.readFileSync(f, 'utf8').trim();
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : null;
+  } catch { return null; }
+}
 function loadUsers() {
   if (!usersFile) return [];
-  if (!fs.existsSync(usersFile)) return [];
-  try {
-    const raw = fs.readFileSync(usersFile, 'utf8').trim();
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    // Must be an array — if not, wipe and start fresh
-    if (!Array.isArray(parsed)) {
-      console.warn('[O-AI auth] users.json was not an array, resetting.');
-      fs.writeFileSync(usersFile, '[]');
-      return [];
+  if (!fs.existsSync(usersFile) && !fs.existsSync(usersFile + '.bak')) return [];
+  // An unreadable users.json used to be overwritten with [] — deleting every account. Now the
+  // last good backup is used, and a damaged file is kept aside rather than destroyed.
+  for (const f of [usersFile, usersFile + '.bak', usersFile + '.tmp']) {
+    const u = _parseUsers(f);
+    if (u) {
+      if (f !== usersFile) {
+        console.warn('[O-AI auth] users.json unreadable — recovered from ' + path.basename(f));
+        try { if (fs.existsSync(usersFile)) fs.copyFileSync(usersFile, usersFile + '.corrupt-' + Date.now()); } catch {}
+        try { saveUsers(u); } catch {}
+      }
+      return u;
     }
-    return parsed;
-  } catch (e) {
-    console.warn('[O-AI auth] Failed to parse users.json:', e.message, '— resetting.');
-    try { fs.writeFileSync(usersFile, '[]'); } catch {}
-    return [];
   }
+  console.warn('[O-AI auth] users.json unreadable and no backup — keeping the file aside.');
+  try { if (fs.existsSync(usersFile)) fs.copyFileSync(usersFile, usersFile + '.corrupt-' + Date.now()); } catch {}
+  return [];
 }
 
+// Atomic write (tmp + rename) with a backup of the previous good file.
 function saveUsers(users) {
   if (!usersFile) return;
-  fs.writeFileSync(usersFile, JSON.stringify(users, null, 2));
+  const json = JSON.stringify(users, null, 2), tmp = usersFile + '.tmp';
+  fs.writeFileSync(tmp, json);
+  try { if (fs.existsSync(usersFile) && _parseUsers(usersFile)) fs.copyFileSync(usersFile, usersFile + '.bak'); } catch {}
+  try { fs.renameSync(tmp, usersFile); } catch { fs.writeFileSync(usersFile, json); try { fs.unlinkSync(tmp); } catch {} }
 }
 
 async function seedAdmin() {
