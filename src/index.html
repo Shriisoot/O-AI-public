@@ -1358,6 +1358,12 @@ html,body,.auth-inp,.auth-tab,.auth-submit,.ob-inp,.ob-btn,.finput,.tbtn,button,
           <div class="srow"><div class="sinfo"><div class="sname">Spare Instagram account</div><div class="sdesc" id="reach-link-status">Not linked. O-AI calls from a spare account you sign into yourself — O-AI never sees its password.</div></div><div style="display:flex;gap:8px;"><button class="tbtn" id="reach-link-btn">Sign in…</button><button class="tbtn" id="reach-unlink-btn" style="display:none;">Unlink</button></div></div>
         </div>
         <div class="sgroup">
+          <div class="sgroup-title">When you call O-AI</div>
+          <div class="srow"><div class="sinfo"><div class="sname">Answer when I call the spare account</div><div class="sdesc" id="reach-answer-status">Call the spare account from your phone and talk to O-AI — ask questions, set reminders, or have it do things on this PC. O-AI only picks up calls from <b>your</b> account.</div></div><div class="tog" id="tog-reach-answer"></div></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Your Instagram display name</div><div class="sdesc">The name shown when you call (e.g. "Sankalp Kulkarni"). Used with your username to recognise you.</div></div><input type="text" class="sinput" id="reach-owner-name" placeholder="Your name on Instagram" maxlength="60" autocomplete="off" style="width:220px;"/></div>
+          <div class="srow"><div class="sinfo"><div class="sname">Call passcode</div><div class="sdesc" id="reach-pass-desc">4–8 digits you say on the call before O-AI does anything on your PC. Without one, calls are chat-only. Stored only as a hash.</div></div><div style="display:flex;gap:8px;align-items:center;"><input type="password" class="sinput" id="reach-passcode" placeholder="e.g. 4719" inputmode="numeric" maxlength="8" autocomplete="new-password" style="width:120px;"/><button class="tbtn" id="reach-pass-save">Set</button></div></div>
+        </div>
+        <div class="sgroup">
           <div class="sgroup-title">When you're away</div>
           <div class="srow"><div class="sinfo"><div class="sname">Call me if a reminder fires while I'm away</div><div class="sdesc">"Away" means your PC has been idle or locked.</div></div><div class="tog on" id="tog-reach-away"></div></div>
           <div class="srow"><div class="sinfo"><div class="sname">Away after</div><div class="sdesc">Minutes of no keyboard or mouse.</div></div><input type="number" class="sinput" id="reach-away-min" min="2" max="240" value="10" style="width:90px;"/></div>
@@ -2541,8 +2547,14 @@ function launchUI(){
     try{OAI.onResourceUpdate&&OAI.onResourceUpdate(d=>setRes(d.cpu||0,d.mem||0,d.gpu||0));}catch{}
     try{OAI.onTrainingProgress&&OAI.onTrainingProgress(d=>onTrainProgress(d));}catch{}
     try{OAI.onStudioTrainingProgress&&OAI.onStudioTrainingProgress(d=>onStudioTrainProgress(d));}catch{}
+    // Owner on a call with O-AI → run the (already passcode- and yes-checked) action tags here.
+    try{OAI.onCallActions&&OAI.onCallActions(async function(d){
+      let out=''; try{ out=await executeAgentActions(String((d&&d.text)||''), null, {fromCall:true}); }catch(e){ out='> [ERROR] '+e.message; }
+      try{ OAI.callActionsDone({id:d&&d.id, text:out}); }catch(_){}
+      try{ addMsg('ai','<strong>From your call</strong> — '+esc(String(out).replace(/^>\s*\[[A-Z_]+\]\s*/gm,'').trim()||'done')); }catch(_){}
+    });}catch{}
     // Extension handoff: a PC task forwarded from the browser extension → run it in Agent mode.
-    try{OAI.onExternalAgentTask&&OAI.onExternalAgentTask(d=>{try{startAgentFromExternal(d&&d.goal);}catch(_){}});}catch{}
+    try{OAI.onExternalAgentTask&&OAI.onExternalAgentTask(d=>{try{startAgentFromExternal(d&&d.goal, d&&d.source);}catch(_){}});}catch{}
     // Phone asked to email but no SMTP is set up → open the signed-in Gmail compose in the browser.
     try{OAI.onRelayGmailCompose&&OAI.onRelayGmailCompose(d=>{try{gmailComposeSend(d.to,d.subject,d.body,true,d.from);}catch(_){}});}catch{}
     // Cloud brain failed and we silently answered with a weaker fallback. The user MUST see this,
@@ -5435,8 +5447,12 @@ function enforceIdentity(text){
 // AI AGENT — execute computer actions from AI responses
 // AI uses [[ACTION:type:params]] syntax in responses
 // ════════════════════════════════════════════════════════════════
-async function executeAgentActions(text, project) {
+async function executeAgentActions(text, project, opts) {
   if (!OAI || !text) return text;
+  // fromCall: the owner asked for this on a voice call. Nobody is at the PC to click a dialog,
+  // so nothing here may block on confirm()/prompt(), and destructive ops are refused outright
+  // (core/calls/call-agent.js already filters them — this is the second lock).
+  const _fromCall = !!(opts && opts.fromCall);
   const actionRx = /\[\[ACTION:([^\]]+)\]\]/g;
   let match;
   let result = text;
@@ -5474,6 +5490,7 @@ async function executeAgentActions(text, project) {
     // but when they come from plain chat (agent toggle off) we confirm first — so an action
     // the model emitted on its own can't wipe a file or run a command without a yes.
     const _destructive = (type==='run'||type==='shell'||type==='cmd'||type==='delete_file');
+    if (_destructive && _fromCall) { result = result.replace(match[0], '\n> [' + type.toUpperCase() + '] Not allowed from a call.\n'); continue; }
     if (_destructive && !(typeof agentActive!=='undefined' && agentActive)) {
       const _label = (type==='delete_file') ? ('delete this file:\n\n'+param1) : ('run this command:\n\n'+param1);
       let _ok=false; try{ _ok=window.confirm('O-AI wants to '+_label+'\n\nAllow it?'); }catch(_){ _ok=false; }
@@ -5526,6 +5543,7 @@ async function executeAgentActions(text, project) {
         // clearly meant someone else), ASK for the address instead of sending to the wrong place.
         const _own = (SESSION && SESSION.email ? String(SESSION.email).toLowerCase() : '');
         const _bad = !toAddr || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(toAddr) || /@(example|email)\.(com|org)$/i.test(toAddr) || (_own && toAddr.toLowerCase()===_own);
+        if (_bad && _fromCall) { outcome = 'I need a real email address for that — say it again with the address.'; executed.push({ type:'mail', ok:false }); result=result.replace(match[0], '\n> [MAIL] ' + outcome + '\n'); continue; }
         if (_bad) {
           let _entered=''; try{ _entered=(window.prompt('Who should I send this email to? Enter their email address'+(toAddr?(' (I had "'+toAddr+'")'):'')+':', (toAddr && !/@(example|email)\./i.test(toAddr)) ? toAddr : '')||'').trim(); }catch(_){ _entered=''; }
           if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(_entered)) { outcome = 'No valid recipient given — email not sent.'; executed.push({ type:'mail', ok:false }); result=result.replace(match[0], '\n_(email not sent — I need a real recipient address)_\n'); continue; }
@@ -7486,13 +7504,14 @@ async function runReactiveAgent(task, toolsPrompt, opts){
 }
 
 // Handoff from the browser extension: open Agent mode, drop in the goal, and run it.
-function startAgentFromExternal(goal){
+function startAgentFromExternal(goal, source){
   goal=String(goal||'').trim(); if(!goal)return;
+  var _src=source==='call'?'your call':(source==='phone'?'your phone':'the browser extension');
   navTo('v-agent');
   if(!agentActive){ try{setAgentMode(true);}catch(_){} }
   var inp=document.getElementById('agent-task-inp'); if(inp)inp.value=goal;
-  try{ notify('Handling a task from the browser extension…','var(--bright)'); }catch(_){}
-  try{ agentLog('↪ From extension: '+goal,'step'); }catch(_){}
+  try{ notify('Handling a task from '+_src+'…'); }catch(_){}
+  try{ agentLog('↪ From '+_src+': '+goal,'step'); }catch(_){}
   setTimeout(function(){ try{ runAgentTask(); }catch(_){} }, 350); // let Agent mode initialise first
 }
 async function runAgentTask(){

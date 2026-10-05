@@ -198,6 +198,8 @@
   }
   function onReachResult(d) {
     var r = (d && d.result) || {};
+    if (r.method === 'answered') { var c = window.OAICompanion && OAICompanion.current; if (c) { c.setState('speaking'); c.say('On a call with you.', 4000); } notify('O-AI answered your call.'); return; }
+    if (r.method === 'call-ended') { var c2 = window.OAICompanion && OAICompanion.current; if (c2) c2.setState('idle'); return; }
     if (r.ok) notify(r.method === 'call' ? 'Called you on Instagram.' : 'Sent you a message on Instagram.');
     else if (r.detail) notify('Couldn’t reach you on Instagram — ' + r.detail + '.', 'var(--warn)');
   }
@@ -279,6 +281,17 @@
     set('reach-status', function (el) {
       if (r.lastCall) el.textContent = 'Last call attempt: ' + new Date(r.lastCall).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) + '.';
     });
+    set('tog-reach-answer', function (el) { el.classList.toggle('on', !!r.answerCalls); });
+    set('reach-owner-name', function (el) { if (document.activeElement !== el) el.value = r.ownerName || ''; });
+    set('reach-pass-desc', function (el) {
+      el.innerHTML = r.hasPasscode ? '<span class="status-line ok">● Passcode set</span> — say it on the call before O-AI does anything on your PC. Enter a new one to change it, or clear it to make calls chat-only.'
+        : '4–8 digits you say on the call before O-AI does anything on your PC. Without one, calls are chat-only. Stored only as a hash.';
+    });
+    set('reach-answer-status', function (el) {
+      if (!r.answerCalls) return;
+      el.innerHTML = r.listening ? '<span class="status-line ok">● Listening</span> — call the spare account from <b>@' + esc(r.ownerHandle || 'you') + '</b> and O-AI picks up.'
+        : (!r.linked ? '<span class="status-line warn">● Waiting</span> — sign in to the spare account above.' : (!r.enabled ? '<span class="status-line warn">● Waiting</span> — turn on "Let O-AI call me" above.' : '<span class="status-line warn">● Starting…</span>'));
+    });
     paintReachGate();
   }
   function pad(t) { var m = String(t).match(/^(\d{1,2}):(\d{2})$/); return m ? ('0' + m[1]).slice(-2) + ':' + m[2] : t; }
@@ -333,6 +346,22 @@
       if (r && r.ok) reachStatus(r.method === 'call' ? 'Call placed — pick up on Instagram.' : 'Couldn’t start a call, so O-AI sent you a message instead.', 'ok');
       else reachStatus((r && r.detail) || 'The call didn’t go through.', 'err');
       refreshReach();
+    });
+    var ta2 = $('tog-reach-answer');
+    if (ta2) ta2.addEventListener('click', async function () {
+      var want = !ta2.classList.contains('on');
+      if (want && !(($('reach-handle') || {}).value || '').trim()) { reachStatus('Add your Instagram username first.', 'warn'); return; }
+      var r = await saveReach({ answerCalls: want });
+      if (r && r.ok) notify(want ? 'O-AI will answer when you call the spare account.' : 'O-AI won’t answer calls.');
+    });
+    var on2 = $('reach-owner-name'); if (on2) on2.addEventListener('change', function () { saveReach({ ownerName: on2.value }); });
+    var ps = $('reach-pass-save');
+    if (ps) ps.addEventListener('click', async function () {
+      var inp = $('reach-passcode'); var v = String((inp && inp.value) || '').replace(/\s+/g, '');
+      if (v && !/^\d{4,8}$/.test(v)) { reachStatus('The passcode must be 4 to 8 digits.', 'warn'); return; }
+      var r = await saveReach({ callPasscode: v });
+      if (inp) inp.value = '';
+      if (r && r.ok) notify(v ? 'Call passcode set.' : 'Call passcode cleared — calls are chat-only.');
     });
     var gb = $('reach-goto-brain'); if (gb) gb.addEventListener('click', function (e) { e.preventDefault(); openSettings('st-brain'); });
     var tab = document.querySelector('.stab[data-pane="st-reach"]'); if (tab) tab.addEventListener('click', refreshReach);

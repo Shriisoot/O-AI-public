@@ -112,6 +112,65 @@ function buildTypeScript(text) {
 }
 const SEND_SCRIPT = '(function(){var b=[].slice.call(document.querySelectorAll(\'div[role="button"],button\')).find(function(x){return /^send$/i.test((x.textContent||"").trim());});if(b){b.click();return true;}return false;})()';
 
+// ── Live two-way call (the owner calls the spare account and talks to O-AI) ──────────────
+// Runs in the call page's main world. It (1) makes the call's "microphone" a stream O-AI can
+// speak into on demand (window.__oaiSay(wavBase64)), and (2) taps the REMOTE audio track (the
+// owner's voice) through a simple energy VAD, posting each finished utterance as 16 kHz mono
+// PCM to the preload. Every message carries a per-session nonce the preload checks, so other
+// scripts on the page can't feed fake "speech" in. Half-duplex: listening pauses while O-AI talks.
+function buildLiveCallInjection(nonce) {
+  const N = JSON.stringify(String(nonce || ''));
+  return '(function(){if(window.__oaiLive)return;window.__oaiLive=true;var N=' + N + ';'
+    + 'function post(m){m.__oai=1;m.n=N;try{window.postMessage(m,"*",m.pcm?[m.pcm]:[]);}catch(e){}}'
+    + 'var Ctx=window.AudioContext||window.webkitAudioContext;var ctx=null,dest=null,q=Promise.resolve(),talking=false;'
+    + 'function ensure(){if(!ctx){ctx=new Ctx();dest=ctx.createMediaStreamDestination();}try{ctx.resume();}catch(e){}return ctx;}'
+    + 'window.__oaiSay=function(b64){ensure();q=q.then(function(){return new Promise(function(res){try{var s=atob(b64),u=new Uint8Array(s.length);for(var i=0;i<s.length;i++)u[i]=s.charCodeAt(i);'
+    + 'ctx.decodeAudioData(u.buffer).then(function(buf){var src=ctx.createBufferSource();src.buffer=buf;src.connect(dest);talking=true;post({t:"saying"});'
+    + 'src.onended=function(){setTimeout(function(){talking=false;post({t:"said"});res();},250);};src.start();},function(){post({t:"said"});res();});}catch(e){post({t:"said"});res();}});});};'
+    + 'var md=navigator.mediaDevices;if(md&&md.getUserMedia){var orig=md.getUserMedia.bind(md),origEnum=md.enumerateDevices?md.enumerateDevices.bind(md):null;'
+    + 'md.getUserMedia=function(c){if(c&&c.audio){ensure();var st=new MediaStream(dest.stream.getAudioTracks());'
+    + 'if(c.video){try{var cv=document.createElement("canvas");cv.width=320;cv.height=240;var g=cv.getContext("2d");g.fillStyle="#0b0b0a";g.fillRect(0,0,320,240);var v=cv.captureStream(5).getVideoTracks()[0];if(v)st.addTrack(v);}catch(e){}}'
+    + 'return Promise.resolve(st);}return orig(c);};'
+    + 'if(origEnum){md.enumerateDevices=async function(){var l=[];try{l=await origEnum();}catch(e){}if(!l.some(function(d){return d.kind==="audioinput";}))l=l.concat([{deviceId:"oai-voice",kind:"audioinput",label:"O-AI Voice",groupId:"oai",toJSON:function(){return this;}}]);return l;};}}'
+    + 'function listen(stream){ensure();var srcN=ctx.createMediaStreamSource(stream),proc=ctx.createScriptProcessor(4096,1,1),sr=ctx.sampleRate;'
+    + 'var buf=[],len=0,speaking=false,silent=0,voiced=0;'
+    + 'function flush(){if(voiced>350&&len){var all=new Float32Array(len),o=0;for(var i=0;i<buf.length;i++){all.set(buf[i],o);o+=buf[i].length;}'
+    + 'var ratio=sr/16000,out=new Float32Array(Math.floor(all.length/ratio));for(var j=0;j<out.length;j++)out[j]=all[Math.floor(j*ratio)];post({t:"utt",pcm:out.buffer});}'
+    + 'buf=[];len=0;speaking=false;silent=0;voiced=0;}'
+    + 'proc.onaudioprocess=function(ev){if(talking){if(speaking)flush();return;}var d=ev.inputBuffer.getChannelData(0),r=0;for(var i=0;i<d.length;i++)r+=d[i]*d[i];r=Math.sqrt(r/d.length);var ms=d.length/sr*1000;'
+    + 'if(r>0.012){speaking=true;silent=0;voiced+=ms;buf.push(new Float32Array(d));len+=d.length;}'
+    + 'else if(speaking){buf.push(new Float32Array(d));len+=d.length;silent+=ms;if(silent>900)flush();}'
+    + 'if(len>sr*15)flush();};'
+    + 'var mute=ctx.createGain();mute.gain.value=0;srcN.connect(proc);proc.connect(mute);mute.connect(ctx.destination);'
+    + 'stream.getAudioTracks().forEach(function(t){t.addEventListener("ended",function(){post({t:"ended"});});});post({t:"live"});}'
+    + 'var RPC=window.RTCPeerConnection;if(RPC){var Hooked=class extends RPC{constructor(a,b){super(a,b);var seen=false;this.addEventListener("track",function(e){if(seen||!e.track||e.track.kind!=="audio")return;seen=true;listen(e.streams&&e.streams[0]?e.streams[0]:new MediaStream([e.track]));});}};'
+    + 'window.RTCPeerConnection=Hooked;if(window.webkitRTCPeerConnection)window.webkitRTCPeerConnection=Hooked;}'
+    + '})();';
+}
+// Finds an incoming-call prompt in the inbox page: its text (who's calling) and whether an
+// Accept/Answer control is present. Instagram's markup changes — keep this broad and textual.
+const INCOMING_PROBE = '(function(){var rx=/calling you|is calling|incoming (audio |video )?call|wants to (video )?call/i;'
+  + 'var cands=[].slice.call(document.querySelectorAll(\'[role="dialog"],[role="alertdialog"],[aria-live],div[style*="position: fixed"]\'));'
+  + 'for(var i=0;i<cands.length;i++){var el=cands[i],t=(el.innerText||"").trim();if(!t||t.length>400||!rx.test(t))continue;'
+  + 'var btns=[].slice.call(el.querySelectorAll(\'button,[role="button"]\'));var acc=btns.find(function(b){var l=((b.getAttribute("aria-label")||"")+" "+(b.innerText||"")).trim();return /^(accept|answer|join|join call|accept call)\\b/i.test(l)||/\\b(accept|answer)\\b/i.test(b.getAttribute("aria-label")||"");});'
+  + 'return {ringing:true,text:t.slice(0,200),canAccept:!!acc};}return {ringing:false};})()';
+const ACCEPT_SCRIPT = '(function(){var rx=/calling you|is calling|incoming (audio |video )?call|wants to (video )?call/i;'
+  + 'var cands=[].slice.call(document.querySelectorAll(\'[role="dialog"],[role="alertdialog"],[aria-live],div[style*="position: fixed"]\'));'
+  + 'for(var i=0;i<cands.length;i++){var el=cands[i];if(!rx.test(el.innerText||""))continue;var btns=[].slice.call(el.querySelectorAll(\'button,[role="button"]\'));'
+  + 'var acc=btns.find(function(b){var l=((b.getAttribute("aria-label")||"")+" "+(b.innerText||"")).trim();return /^(accept|answer|join|join call|accept call)\\b/i.test(l)||/\\b(accept|answer)\\b/i.test(b.getAttribute("aria-label")||"");});'
+  + 'if(acc){acc.click();return true;}}return false;})()';
+const HANGUP_SCRIPT = '(function(){var b=[].slice.call(document.querySelectorAll(\'button,[role="button"]\')).find(function(x){return /end call|hang up|leave call|^leave$/i.test((x.getAttribute("aria-label")||"")+" "+(x.innerText||""));});if(b){b.click();return true;}return false;})()';
+// Is this incoming call from the owner? Their username or (if set) their display name must
+// appear in the prompt. Unknown callers are never answered.
+function callerIsOwner(promptText, ownerHandle, ownerName) {
+  const t = String(promptText || '').toLowerCase();
+  const h = cleanHandle(ownerHandle);
+  const n = String(ownerName || '').trim().toLowerCase();
+  if (h && isValidHandle(h) && new RegExp('(^|[^a-z0-9._])' + h.replace(/[.]/g, '\\.') + '([^a-z0-9._]|$)').test(t)) return true;
+  if (n.length >= 2 && t.includes(n)) return true;
+  return false;
+}
+
 // ── ELECTRON part ──────────────────────────────────────────────────────
 function createInstagramCaller(deps) {
   const { BrowserWindow, session, ipcMain } = deps || {};
@@ -121,6 +180,8 @@ function createInstagramCaller(deps) {
   const sleep = (deps && deps.sleep) || ((ms) => new Promise(r => setTimeout(r, ms)));
   const PRELOAD = path.join(__dirname, 'ig-call-preload.js');
   let ses = null, loginWin = null, currentInjection = '', inFlight = new Set(), busy = false;
+  // Incoming-call listener state.
+  let listenWin = null, listenTimer = null, listenOpts = null, liveNonce = '', live = null, answering = false;
   const history = [];
 
   function getSession() {
@@ -136,7 +197,24 @@ function createInstagramCaller(deps) {
   if (ipcMain && ipcMain.on) {
     // The preload asks for the injection; only windows in OUR partition get it, only during a call.
     ipcMain.on('ig-call-injection', (e) => {
-      try { e.returnValue = (ses && e.sender && e.sender.session === ses) ? currentInjection : ''; } catch (_) { e.returnValue = ''; }
+      try {
+        const ours = ses && e.sender && e.sender.session === ses;
+        // An outgoing call's injection wins; otherwise, while listening, every window in the
+        // session gets the live two-way voice injection (Instagram may open the call in a popup).
+        e.returnValue = !ours ? '' : (currentInjection || (listenOpts ? buildLiveCallInjection(liveNonce) : ''));
+      } catch (_) { e.returnValue = ''; }
+    });
+    ipcMain.on('ig-call-nonce', (e) => { try { e.returnValue = (ses && e.sender && e.sender.session === ses && listenOpts) ? liveNonce : ''; } catch (_) { e.returnValue = ''; } });
+    // Messages from the live injection (already nonce-checked by the preload).
+    ipcMain.on('ig-call-live', (e, d) => {
+      try {
+        if (!ses || !e.sender || e.sender.session !== ses || !live) return;
+        const t = d && d.t;
+        if (t === 'live') { live.wc = e.sender; live.ready = true; live._emit('ready'); }
+        else if (t === 'utt' && d.pcm) { if (!live.wc) live.wc = e.sender; live._emit('utterance', new Float32Array(d.pcm)); }
+        else if (t === 'said') live._emit('said');
+        else if (t === 'ended') live.end('remote hung up');
+      } catch (_) {}
     });
   }
   const winOpts = (show) => ({
@@ -173,6 +251,7 @@ function createInstagramCaller(deps) {
     return { ok: true };
   }
   async function unlink() {
+    stopListener();
     try { await getSession().clearStorageData(); return { ok: true }; } catch (e) { return { ok: false, error: e.message }; }
   }
 
@@ -271,13 +350,103 @@ function createInstagramCaller(deps) {
     finally { closeAll(); }
   }
 
+  // ── Incoming calls: a hidden inbox window watches for the owner calling the spare account ──
+  function makeLive(callWin) {
+    const handlers = { ready: [], utterance: [], said: [], end: [] };
+    const L = {
+      wc: null, ready: false, ended: false, startedAt: now(),
+      on(ev, cb) { (handlers[ev] = handlers[ev] || []).push(cb); return L; },
+      _emit(ev, arg) { (handlers[ev] || []).forEach(cb => { try { cb(arg); } catch (_) {} }); },
+      // Speak a WAV into the call; resolves when it finished playing (or after a safety timeout).
+      say(wavB64) {
+        return new Promise((resolve) => {
+          if (L.ended || !L.wc || L.wc.isDestroyed() || !wavB64) return resolve(false);
+          let done = false; const fin = (v) => { if (!done) { done = true; resolve(v); } };
+          handlers.said.push(() => fin(true));
+          setTimeout(() => fin(false), 60000);
+          L.wc.executeJavaScript('window.__oaiSay&&window.__oaiSay(' + JSON.stringify(String(wavB64)) + ')').catch(() => fin(false));
+        });
+      },
+      async hangup() {
+        try { if (L.wc && !L.wc.isDestroyed()) await L.wc.executeJavaScript(HANGUP_SCRIPT); } catch (_) {}
+        await sleep(800);
+        L.end('hung up');
+      },
+      end(why) {
+        if (L.ended) return; L.ended = true;
+        log('[ig-listen] call ended: ' + (why || ''));
+        try { if (callWin && callWin !== listenWin && !callWin.isDestroyed()) callWin.destroy(); } catch (_) {}
+        L._emit('end', why);
+        if (live === L) live = null;
+        // Back to the inbox so the next call can be seen.
+        try { if (listenWin && !listenWin.isDestroyed()) listenWin.loadURL('https://www.instagram.com/direct/inbox/').catch(() => {}); } catch (_) {}
+      },
+    };
+    return L;
+  }
+  async function pollIncoming() {
+    if (!listenOpts || !listenWin || listenWin.isDestroyed() || live || answering || busy) return;
+    let probe = null;
+    try { probe = await listenWin.webContents.executeJavaScript(INCOMING_PROBE); } catch (_) { return; }
+    if (!probe || !probe.ringing) return;
+    if (!callerIsOwner(probe.text, listenOpts.ownerHandle, listenOpts.ownerName)) {
+      if (!pollIncoming._warned || now() - pollIncoming._warned > 60000) { pollIncoming._warned = now(); log('[ig-listen] ignoring a call that is not from the owner'); }
+      return;
+    }
+    if (!probe.canAccept) return;
+    answering = true;
+    try {
+      let child = null;
+      const onChild = (w) => { child = track(w); };
+      listenWin.webContents.once('did-create-window', onChild);
+      const clicked = await listenWin.webContents.executeJavaScript(ACCEPT_SCRIPT).catch(() => false);
+      if (!clicked) return;
+      log('[ig-listen] answered a call from the owner');
+      await sleep(1500);
+      const callWin = child || listenWin;
+      const L = makeLive(callWin);
+      live = L;
+      callWin.on('closed', () => L.end('call window closed'));
+      // Give WebRTC a moment to attach the remote audio; if it never does, hang up cleanly.
+      setTimeout(() => { if (live === L && !L.ready) { log('[ig-listen] no audio from the call'); L.end('no audio'); } }, 20000);
+      setTimeout(() => { if (live === L) L.hangup(); }, 15 * 60000); // hard cap: 15-minute calls
+      try { listenOpts.onCall && listenOpts.onCall(L); } catch (e) { log('[ig-listen] onCall failed: ' + e.message); }
+    } finally { answering = false; }
+  }
+  async function startListener(o) {
+    stopListener();
+    if (!o || !isValidHandle(o.ownerHandle)) return { ok: false, error: 'set your Instagram username first' };
+    if (!(await status()).linked) return { ok: false, error: 'spare account not linked' };
+    listenOpts = { ownerHandle: cleanHandle(o.ownerHandle), ownerName: String(o.ownerName || '').trim(), onCall: o.onCall };
+    liveNonce = require('crypto').randomBytes(16).toString('hex');
+    listenWin = new BrowserWindow(winOpts(false));
+    listenWin.webContents.setWindowOpenHandler(({ url }) => IG_ORIGIN_RX.test(url)
+      ? { action: 'allow', overrideBrowserWindowOptions: winOpts(false) } : { action: 'deny' });
+    listenWin.on('closed', () => { listenWin = null; });
+    listenWin.loadURL('https://www.instagram.com/direct/inbox/').catch(() => {});
+    listenTimer = setInterval(() => { pollIncoming().catch(() => {}); }, 2000);
+    // Keep the session fresh: reload the inbox every 30 minutes when idle.
+    listenWin.__reload = setInterval(() => { try { if (!live && listenWin && !listenWin.isDestroyed()) listenWin.reload(); } catch (_) {} }, 30 * 60000);
+    log('[ig-listen] listening for calls from @' + listenOpts.ownerHandle);
+    return { ok: true };
+  }
+  function stopListener() {
+    if (listenTimer) { clearInterval(listenTimer); listenTimer = null; }
+    if (live) { try { live.end('listener stopped'); } catch (_) {} }
+    if (listenWin && !listenWin.isDestroyed()) { try { clearInterval(listenWin.__reload); listenWin.destroy(); } catch (_) {} }
+    listenWin = null; listenOpts = null; liveNonce = '';
+    return { ok: true };
+  }
+  function listenerStatus() { return { listening: !!listenOpts, inCall: !!live }; }
+
   function cancel() { closeAll(); currentInjection = ''; busy = false; }
 
-  return { openLogin, status, unlink, call, dm, cancel, history: () => history.slice() };
+  return { openLogin, status, unlink, call, dm, cancel, startListener, stopListener, listenerStatus, history: () => history.slice() };
 }
 
 module.exports = {
   PARTITION, GATED_PERMISSIONS, permissionAllowed, isValidHandle, cleanHandle, inQuietHours, canCall, dmUrl,
   buildAudioInjection, CALL_BUTTON_SELECTORS, buildClickScript, COMPOSER_SELECTORS, buildTypeScript,
+  buildLiveCallInjection, INCOMING_PROBE, ACCEPT_SCRIPT, HANGUP_SCRIPT, callerIsOwner,
   createInstagramCaller,
 };

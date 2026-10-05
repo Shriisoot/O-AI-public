@@ -1203,7 +1203,8 @@ ipcMain.handle('tts-kokoro', async (_, { text, voice, speed }) => {
 const OAITime = require('./core/scheduler/timeparse');
 const { createScheduler } = require('./core/scheduler/scheduler');
 const IGCall = require('./core/calls/instagram-caller');
-const REACH_DEFAULTS = { enabled: false, ownerHandle: '', quietStart: '23:00', quietEnd: '07:00', awayCall: true, awayMinutes: 10, callHistory: [] };
+const REACH_DEFAULTS = { enabled: false, ownerHandle: '', ownerName: '', quietStart: '23:00', quietEnd: '07:00', awayCall: true, awayMinutes: 10, callHistory: [],
+  answerCalls: false, callPasscodeHash: '', callPasscodeSalt: '' };
 function reachConfig() { const s = readStore() || {}; return Object.assign({}, REACH_DEFAULTS, s.reachMe || {}); }
 function saveReachConfig(c) { const s = readStore() || {}; s.reachMe = c; writeStore(s); flushStoreSync(); }
 let _scheduler = null, _igCaller = null;
@@ -1294,7 +1295,9 @@ ipcMain.handle('schedule-snooze', (_, d) => { const j = _scheduler && _scheduler
 ipcMain.handle('reach-get', async () => {
   const c = reachConfig(), b = await _activeBrain();
   let linked = false; try { linked = (await igCaller().status()).linked; } catch (_) {}
-  return { ok: true, enabled: !!c.enabled, ownerHandle: c.ownerHandle || '', quietStart: c.quietStart, quietEnd: c.quietEnd, awayCall: c.awayCall !== false, awayMinutes: c.awayMinutes || 10,
+  let listening = false; try { listening = igCaller().listenerStatus().listening; } catch (_) {}
+  return { ok: true, enabled: !!c.enabled, ownerHandle: c.ownerHandle || '', ownerName: c.ownerName || '', quietStart: c.quietStart, quietEnd: c.quietEnd, awayCall: c.awayCall !== false, awayMinutes: c.awayMinutes || 10,
+    answerCalls: !!c.answerCalls, hasPasscode: !!(c.callPasscodeHash && c.callPasscodeSalt), listening,
     linked, eligible: !!b.highEnd, brainLabel: b.label || 'No model', lastCall: (c.callHistory || []).slice(-1)[0] || null };
 });
 ipcMain.handle('reach-set', async (_, d) => {
@@ -1303,6 +1306,20 @@ ipcMain.handle('reach-set', async (_, d) => {
   ['quietStart', 'quietEnd'].forEach(k => { if (d[k] != null && /^\d{1,2}:\d{2}$/.test(String(d[k]))) c[k] = String(d[k]); });
   if (d.awayCall != null) c.awayCall = !!d.awayCall;
   if (d.awayMinutes != null) c.awayMinutes = Math.max(2, Math.min(240, Number(d.awayMinutes) || 10));
+  if (d.ownerName != null) c.ownerName = String(d.ownerName).replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 60);
+  if (d.callPasscode != null) {
+    const code = String(d.callPasscode).replace(/\s+/g, '');
+    if (!code) { c.callPasscodeHash = ''; c.callPasscodeSalt = ''; }
+    else if (!CallAgent.isValidPasscode(code)) return { ok: false, error: 'The call passcode must be 4 to 8 digits.' };
+    else { const h = CallAgent.hashPasscode(code); c.callPasscodeHash = h.hash; c.callPasscodeSalt = h.salt; }
+  }
+  if (d.answerCalls != null) {
+    if (d.answerCalls) {
+      const b = await _activeBrain();
+      if (!b.highEnd) return { ok: false, error: 'Answering calls needs a frontier brain active (e.g. Nemotron 3 Ultra, Kimi K3, Claude Sonnet, GPT-5).' };
+    }
+    c.answerCalls = !!d.answerCalls;
+  }
   if (d.enabled != null) {
     if (d.enabled) {
       const b = await _activeBrain();
@@ -1311,10 +1328,122 @@ ipcMain.handle('reach-set', async (_, d) => {
     c.enabled = !!d.enabled;
   }
   saveReachConfig(c);
+  _syncCallListener().catch(() => {});
   return { ok: true };
 });
 ipcMain.handle('reach-link', async () => { try { return await igCaller().openLogin(); } catch (e) { return { ok: false, error: e.message }; } });
 ipcMain.handle('reach-unlink', async () => { try { return await igCaller().unlink(); } catch (e) { return { ok: false, error: e.message }; } });
+// ── The owner calls O-AI ─────────────────────────────────────────────────────────────────
+// With "Answer my calls" on, a hidden window signed in to the spare account watches for the
+// OWNER calling it (unknown callers are ignored). O-AI picks up, greets them in its own voice,
+// and each thing they say goes: speech-to-text → the active brain (as O-AI, call style) → voice
+// back into the call. Actions follow core/calls/call-agent.js: passcode first, emails and agent
+// tasks read back for a spoken "yes", shell/delete never.
+const CallAgent = require('./core/calls/call-agent');
+let _callSeq = 0;
+const _callActionWaiters = new Map();
+ipcMain.on('call-actions-done', (_, d) => {
+  const w = d && _callActionWaiters.get(d.id);
+  if (w) { _callActionWaiters.delete(d.id); w(String(d.text || '')); }
+});
+function _runCallActions(actions) {
+  const tags = (actions || []).filter(a => a && a.type !== 'agent_task').map(a => a.tag).join('\n');
+  const tasks = (actions || []).filter(a => a && a.type === 'agent_task').map(a => a.tag.replace(/^\[\[ACTION:agent_task:?/, '').replace(/\]\]$/, '').trim()).filter(Boolean);
+  const out = [];
+  for (const goal of tasks) {
+    try {
+      if (mainWindow && !mainWindow.isDestroyed()) { mainWindow.webContents.send('external-agent-task', { goal, source: 'call' }); out.push('> [AGENT_TASK] Started on your PC: ' + goal.slice(0, 120)); }
+      else out.push('> [AGENT_TASK] The O-AI window isn\'t open, so I couldn\'t start that.');
+    } catch (_) {}
+  }
+  if (!tags) return Promise.resolve(out.join('\n'));
+  if (!mainWindow || mainWindow.isDestroyed()) return Promise.resolve(out.concat('> [ERROR] The O-AI window isn\'t open.').join('\n'));
+  const id = 'c' + (++_callSeq);
+  return new Promise((resolve) => {
+    const t = setTimeout(() => { _callActionWaiters.delete(id); resolve(out.concat('> [ERROR] That took too long — check the O-AI window.').join('\n')); }, 90000);
+    _callActionWaiters.set(id, (text) => { clearTimeout(t); resolve(out.concat(text).join('\n')); });
+    try { mainWindow.webContents.send('call-actions', { id, text: tags }); } catch (_) { clearTimeout(t); resolve(out.join('\n')); }
+  });
+}
+async function _sttPcm(f32) {
+  try {
+    const wp = await getWhisperPipeline(); if (!wp || !f32 || f32.length < 4000) return '';
+    const r = await wp(f32, { sampling_rate: 16000 });
+    const g = SpeechGate.check(((r && r.text) || '').trim());
+    return g.drop ? '' : String(g.text || '').trim();
+  } catch (e) { log('[call] stt failed: ' + e.message); return ''; }
+}
+async function _speakInto(L, text) {
+  const t = CallAgent.forSpeech(text); if (!t || L.ended) return;
+  try {
+    const tts = await getKokoroTTS(); if (!tts) return;
+    const voice = String(((readStore() || {}).kokoroVoice) || 'af_heart');
+    const audio = await tts.generate(t.slice(0, 600), { voice, speed: 1.0 });
+    const wav = audio && typeof audio.toWav === 'function' ? audio.toWav() : null;
+    if (wav) await L.say(Buffer.from(wav).toString('base64'));
+  } catch (e) { log('[call] tts failed: ' + e.message); }
+}
+async function _onOwnerCall(L) {
+  const c = reachConfig(), st = readStore() || {};
+  _toast('O-AI answered your call', 'You\'re talking to O-AI on Instagram.');
+  _sendMain('reach-call-result', { jobId: null, result: { ok: true, method: 'answered', detail: 'answered your call' } });
+  const sess = CallAgent.createCallSession({ userName: st.userName || '', passcodeHash: c.callPasscodeHash, passcodeSalt: c.callPasscodeSalt });
+  const history = [];
+  let busyTurn = false;
+  const brain = await _activeBrain();
+  L.on('ready', async () => {
+    getWhisperPipeline().catch(() => {}); // warm STT while greeting
+    if (!brain.highEnd) { await _speakInto(L, 'Hi, it\'s O-AI. Calls need a frontier brain, and a smaller one is active right now, so I can\'t talk properly. Pick one in Settings, Brain. Bye for now.'); return L.hangup(); }
+    await _speakInto(L, sess.greeting());
+  });
+  L.on('utterance', async (pcm) => {
+    if (busyTurn || L.ended) return;           // half-duplex: one turn at a time
+    busyTurn = true;
+    try {
+      const heard = await _sttPcm(pcm);
+      if (!heard) return;
+      log('[call] heard: ' + heard.slice(0, 120));
+      const step = sess.hear(heard);
+      if (step.kind === 'ignore') return;
+      if (step.kind === 'end') { await _speakInto(L, step.say); return L.hangup(); }
+      if (step.kind === 'verify-ok' || step.kind === 'verify-fail' || step.kind === 'locked' || step.kind === 'confirm-no') { await _speakInto(L, step.say); return; }
+      if (step.kind === 'confirm-yes') {
+        await _speakInto(L, 'On it.');
+        const out = await _runCallActions(step.actions);
+        history.push({ role: 'assistant', content: '(done) ' + CallAgent.summarizeOutcome(out) });
+        return _speakInto(L, CallAgent.summarizeOutcome(out));
+      }
+      history.push({ role: 'user', content: heard });
+      const msgs = [{ role: 'system', content: CallAgent.systemPrompt({ userName: st.userName || '', verified: sess.verified, hasPasscode: sess.hasPasscode }) }].concat(history.slice(-12));
+      const r = await llmChat(msgs, 300);
+      const reply = r && r.ok ? String(r.content || '') : '';
+      if (!reply) return _speakInto(L, 'Sorry, I lost my train of thought — can you say that again?');
+      history.push({ role: 'assistant', content: reply });
+      const plan = sess.plan(reply);
+      if (plan.confirm) { sess.setPending(plan.confirm); return _speakInto(L, plan.speak); }
+      if (plan.run.length) {
+        await _speakInto(L, plan.speak);
+        const out = await _runCallActions(plan.run);
+        return _speakInto(L, CallAgent.summarizeOutcome(out));
+      }
+      return _speakInto(L, plan.speak);
+    } catch (e) { log('[call] turn failed: ' + e.message); }
+    finally { busyTurn = false; }
+  });
+  L.on('end', (why) => { _sendMain('reach-call-result', { jobId: null, result: { ok: true, method: 'call-ended', detail: 'call ended' } }); log('[call] ended: ' + why); });
+}
+// Start/stop the listener to match the settings + link state + brain tier.
+async function _syncCallListener() {
+  try {
+    const c = reachConfig();
+    const want = !!(c.enabled && c.answerCalls && IGCall.isValidHandle(c.ownerHandle));
+    const ig = igCaller(), st = ig.listenerStatus();
+    if (!want) { if (st.listening) ig.stopListener(); return { listening: false }; }
+    if (!(await ig.status()).linked) { if (st.listening) ig.stopListener(); return { listening: false, reason: 'not linked' }; }
+    if (!st.listening) await ig.startListener({ ownerHandle: c.ownerHandle, ownerName: c.ownerName || '', onCall: _onOwnerCall });
+    return { listening: true };
+  } catch (e) { log('[call] listener sync failed: ' + e.message); return { listening: false, reason: e.message }; }
+}
 ipcMain.handle('reach-test', () => _reachCall('Hi, it\'s O-AI. This is a test call — if you can hear this, calling works.', { urgent: true, reason: 'test call' }));
 const _dmHistory = [];
 // A quiet Instagram DM to the owner (e.g. "your task finished") — same owner-only target and
@@ -3165,6 +3294,9 @@ function startOaiBridge() {
 // writes (settings / keys appearing to reset), a second bridge failing on :7421, and Chromium
 // refusing the second process the cookie/profile lock (the Instagram sign-in wouldn't persist).
 // Now a second launch just brings the running window forward.
+// Audio must be able to start without a click: reminders speak when nobody is at the window,
+// and O-AI's voice plays into a call from a hidden window. (Must be set before app ready.)
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 const _gotSingleLock = app.requestSingleInstanceLock();
 if (!_gotSingleLock) { app.quit(); }
 else app.on('second-instance', () => {
@@ -3195,6 +3327,10 @@ app.whenReady().then(() => {
   createCursorWindow();
   createTray();
   try { startScheduler(); } catch (e) { log('[scheduler] start failed: ' + e.message); }
+  // Answer-my-calls listener: start once the app settles, then re-check every 2 minutes (covers
+  // signing in to the spare account later, or the brain changing tier).
+  setTimeout(() => { _syncCallListener().catch(() => {}); }, 8000);
+  setInterval(() => { _syncCallListener().catch(() => {}); }, 120000);
   // Summon O-AI from anywhere: Ctrl+Shift+Space brings the window forward with the composer focused.
   try {
     globalShortcut.register('CommandOrControl+Shift+Space', () => {
@@ -3219,7 +3355,8 @@ app.whenReady().then(() => {
     app.commandLine.appendSwitch('unsafely-treat-insecure-origin-as-secure', 'http://127.0.0.1');
     app.commandLine.appendSwitch('use-fake-ui-for-media-stream', '0');
     app.commandLine.appendSwitch('enable-features', 'WebSpeechAPI,SpeechSynthesis');
-    app.commandLine.appendSwitch('disable-web-security');
+    // (removed 'disable-web-security': switches set after ready are ignored anyway, and turning
+    //  web security off would also apply to the isolated Instagram windows.)
   } catch(_) {}
   mainWindow.webContents.session.setPermissionRequestHandler((wc, perm, cb) => {
     // Always grant mic, camera, media, speech, and all other permissions

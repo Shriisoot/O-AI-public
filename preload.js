@@ -259,5 +259,8 @@ contextBridge.exposeInMainWorld('oai', {
   reachEscalate: o  => ipcRenderer.invoke('reach-escalate', o || {}),
   onReachResult: cb => { const h=(_,d)=>{ try{ cb(d); }catch(_){} }; ipcRenderer.on('reach-call-result', h); return () => ipcRenderer.removeListener('reach-call-result', h); },
   presenceStatus: () => ipcRenderer.invoke('presence-status'),
+  // The owner is on a call with O-AI: run the action tags it asked for, report back.
+  onCallActions:  cb => { const h=(_,d)=>{ try{ cb(d); }catch(_){} }; ipcRenderer.on('call-actions', h); return () => ipcRenderer.removeListener('call-actions', h); },
+  callActionsDone: o => ipcRenderer.send('call-actions-done', o || {}),
   onQuickAsk:     cb => { const h=(_,d)=>{ try{ cb(d); }catch(_){} }; ipcRenderer.on('quick-ask', h); return () => ipcRenderer.removeListener('quick-ask', h); },
 });

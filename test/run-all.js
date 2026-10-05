@@ -48,6 +48,7 @@ const SUITES = [
   { id: 'calls', file: 'calls_test.js', area: 'Reach me: Instagram call safety gates, injection, fallback' },
   { id: 'markdown', file: 'markdown_test.js', area: 'Chat markdown renderer: escaping, fences, tables, links, reasoning split' },
   { id: 'companion', file: 'companion_test.js', area: 'Companion: mood/state resolution, blink timing' },
+  { id: 'call_agent', file: 'call_agent_test.js', area: 'Owner-calls-O-AI: passcode/read-back/never rules, caller check, IG permissions, primer, store guard' },
   { id: 'ui_integrity', file: 'ui_integrity_test.js', area: 'Console UI: renderer parses, ids/bridge/preload wired, settings complete, on-brand' },
 ];
 
