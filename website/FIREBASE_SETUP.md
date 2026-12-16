@@ -24,7 +24,7 @@ desktop app's data.
 
    ```js
    export const FIREBASE_CONFIG = {
-     apiKey: "REDACTED_CREDENTIAL",
+     apiKey: "REPLACE_ME_FIREBASE_API_KEY",
      authDomain: "o-aiweb.firebaseapp.com",
      projectId: "o-aiweb",
     storageBucket: "o-aiweb.firebasestorage.app",

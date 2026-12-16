@@ -4,7 +4,7 @@
 // a request belongs to, it does not authorize anything by itself. Access control
 // is enforced server-side by Firestore Security Rules. See FIREBASE_SETUP.md.
 export const FIREBASE_CONFIG = {
-  apiKey: "REDACTED_CREDENTIAL",
+  apiKey: "REPLACE_ME_FIREBASE_API_KEY",
   authDomain: "o-aiweb.firebaseapp.com",
   projectId: "o-aiweb",
   storageBucket: "o-aiweb.firebasestorage.app",
