@@ -46,8 +46,14 @@ build/*
 # Environment / secrets
 .env
 .env.local
+.env.*
+!.env.example
 auth-token.json
 credentials.json
+store.json
+users.json
+users.json.*
+training/oai_train.jsonl
 
 # Claude Code private settings
 .claude/
@@ -56,6 +62,14 @@ credentials.json
 O-Ai DOC PROMPT/
 Start_here.txt
 o-ai Fable prompt.md
+O-AI Claude Chat.md
+chat*.md
+YC_APPLICATION.md
+Instruction of interview.md
+O-AI.md
+website/_HANDOFF.md
+TrailFULL/
+training/oai-training-kit.zip
 
 # Firebase / mobile app secrets — identifies YOUR project, must never be public
 **/GoogleService-Info.plist

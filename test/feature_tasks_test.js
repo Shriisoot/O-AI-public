@@ -147,9 +147,9 @@ createSuite('feature-tasks').run(async (t) => {
 
   // Website-reading tasks must actually touch the named domain.
   t.ok('reject: plan ignores the website the user named',
-    _planSane(plan({ type: 'open', app: 'chrome' }), 'read example.com and tell me about it') === false);
+    _planSane(plan({ type: 'open', app: 'chrome' }), 'read wikipedia.org and tell me about it') === false);
   t.ok('accept: read_website for a "read X.com" task',
-    _planSane(plan({ type: 'read_website', url: 'example.com' }), 'read example.com and tell me about it') === true);
+    _planSane(plan({ type: 'read_website', url: 'wikipedia.org' }), 'read wikipedia.org and tell me about it') === true);
 
   // File tasks must actually create/write the file.
   t.ok('reject: multi-step file task with no file step',

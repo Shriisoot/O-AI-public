@@ -2,6 +2,10 @@
 
 **Please read this document carefully before downloading, installing, or using O-AI.**
 
+Local model inference can run offline. Optional cloud models, cloud voice,
+Firebase phone sync, web access, and email use external services when enabled;
+those services receive the data needed for the features you configure.
+
 ---
 
 ## 1. Intended Use
@@ -47,7 +51,7 @@ O-AI includes features that can control your mouse, keyboard, open applications,
 
 ## 5. Voice and Microphone
 
-O-AI can access your microphone for voice input. All audio processing happens **locally on your device** — no audio is sent to any server. You are responsible for complying with applicable laws regarding recording conversations in your jurisdiction.
+O-AI can access your microphone for voice input. Local voice options process audio on your device; optional cloud voice services can send audio or text to the configured provider. You are responsible for complying with applicable laws regarding recording conversations in your jurisdiction.
 
 ---
 
@@ -65,8 +69,8 @@ When you ask O-AI to browse the web, it makes HTTP requests to third-party websi
 
 ## 8. Data and Privacy
 
-- All AI inference, conversations, and memory are stored **locally on your machine** in `%APPDATA%\O-AI\` (Windows) or `~/.config/O-AI/` (Mac/Linux)
-- O-AI does **not** send your data, conversations, or usage statistics to any server
+- Local app conversations and memory are stored in `%APPDATA%\O-AI\` (Windows) or `~/.config/O-AI/` (Mac/Linux)
+- Enabled cloud models, voice, Firebase sync, web access, and email send relevant data to their configured external services
 - The developer has no access to your data
 - You are responsible for securing your own device and the data stored on it
 

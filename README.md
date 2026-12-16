@@ -1,6 +1,6 @@
 # O-AI — Local Intelligence System
 
-> **Your private AI assistant. No cloud. No subscriptions. No tracking. Everything runs on your machine.**
+> **An AI desktop assistant with local models, optional cloud providers, and tools for your own computer.**
 
 ![Version](https://img.shields.io/badge/version-1.1.0-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)
@@ -13,7 +13,9 @@
 
 O-AI is a fully local AI desktop assistant built on **Electron** + **llama.cpp** (via `node-llama-cpp`). It runs open-source LLMs entirely on your PC — no Ollama, no external server, no API keys, no internet connection required for the AI itself.
 
-It speaks, listens, controls your PC, browses the web on your behalf, sends emails, remembers your preferences, and has a JARVIS-style HUD overlay — all running offline.
+It speaks, listens, controls your PC, browses the web on your behalf, sends emails, remembers your preferences, and has a JARVIS-style HUD overlay. Local model inference works offline; web, email, optional cloud models, and Firebase phone sync require their respective services and configuration.
+
+This is an experimental project. Review computer-control actions and use a test environment for important files or accounts. See [Setup/KNOWN-ISSUES.md](Setup/KNOWN-ISSUES.md) for current limitations.
 
 ---
 
@@ -35,7 +37,7 @@ It speaks, listens, controls your PC, browses the web on your behalf, sends emai
 | **Social Accounts** | Remembers and opens your social media profiles |
 | **Desktop Pet** | Animated SVG companion (cat/dog/robot/ghost) with moods |
 | **Model Manager** | Download, load, delete GGUF models from inside the app |
-| **Privacy** | Zero telemetry · Zero external API calls · All data stays on your machine |
+| **Privacy** | Local inference and local storage by default; optional integrations send data to the services you configure |
 
 ---
 
@@ -62,8 +64,8 @@ chmod +x install-and-run.sh
 
 **Manual:**
 ```bash
-git clone https://github.com/Shriisoot/O-AI.git
-cd O-AI
+git clone https://github.com/Shriisoot/O-AI-public.git
+cd O-AI-public
 npm install
 npm start
 ```
@@ -146,10 +148,18 @@ User speaks/types
 ## Privacy
 
 - **Zero telemetry** — no analytics, no usage tracking, no crash reports sent anywhere
-- **Zero cloud AI** — every token is generated on your CPU/GPU
-- **No accounts** — no sign-up, no login, no subscription
-- **All data local** — stored at `%APPDATA%\O-AI\` (Windows) or `~/.config/O-AI/` (Mac/Linux)
-- The only network requests O-AI makes are ones *you explicitly ask for* (web search, email send, website read)
+- **Local inference** — GGUF models run on your CPU/GPU; optional cloud providers use the API key you supply
+- **Optional accounts** — local app accounts and Firebase phone sync have separate configuration
+- **Local storage** — app data is stored at `%APPDATA%\O-AI\` (Windows) or `~/.config/O-AI/` (Mac/Linux); enabled sync also stores selected data in Firebase
+- Online features, downloads, browser tools, cloud voice/models, research, and email can make network requests when enabled
+
+## Configuration and development
+
+No real API keys or Firebase app configuration are included. Add provider keys through the app's settings. Follow [the iOS setup guide](mobile/OAIPhone/README.md) and [website Firebase setup](website/FIREBASE_SETUP.md) for optional integrations. Keep your real configuration and generated training data out of Git.
+
+Local admin access is optional: set `OAI_ADMIN_EMAIL` before launching the app to designate your local admin account. Set `OAI_ADMIN_PASS` only if you want that account pre-seeded; there is no default admin password. The app does not automatically load `.env` files.
+
+Run the dependency-free test suite with `node test/run-all.js`. The public-host DNS check requires network access. See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md) before submitting changes or security reports.
 
 ---
 

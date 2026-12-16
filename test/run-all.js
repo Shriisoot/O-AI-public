@@ -12,6 +12,7 @@ const fs = require('fs');
 
 // Registered suites (Vol 19 — every subsystem under test).
 const SUITES = [
+  { id: 'public_auth', file: 'publication_auth_test.js', area: 'Public build: no default admin, explicit local configuration' },
   { id: 'core', file: 'core_modules_test.js', area: 'EventBus/ToolRegistry/MemoryService' },
   { id: 'planner', file: 'planner_test.js', area: 'Planner state machine + plan graph' },
   { id: 'ocode', file: 'ocode_test.js', area: 'O-Code diff/patch + repo index' },

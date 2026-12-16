@@ -102,7 +102,7 @@ OAIPhone/
     ModelsView.swift        List PC models + switch the loaded one
     DevicesView.swift       devices/ registry + Models link + rename + sign out
     SetupNeededView.swift   Shown until you add a real GoogleService-Info.plist
-  GoogleService-Info.plist  Firebase config for project o-ai-570b8 (see below to swap projects)
+  GoogleService-Info.plist  Your local Firebase config (not included; see setup below)
 ```
 
 ## Firestore collections (all under `users/{uid}/`)
@@ -134,8 +134,9 @@ O-AI Phone). In the [Firebase console](https://console.firebase.google.com):
    (or change it in Xcode → target *OAIPhone* → Signing & Capabilities, and use
    your value in Firebase instead — the two must match).
 3. Download **`GoogleService-Info.plist`**.
-4. In Xcode, drag it into the **`OAIPhone`** group, **replacing** the placeholder
-   file of the same name. Tick *Copy items if needed*, target *OAIPhone*.
+4. In Xcode, drag it into the **`OAIPhone`** group. This repository does not ship
+   a real configuration file. Tick *Copy items if needed*, target *OAIPhone*,
+   and keep the downloaded file untracked.
 
 Until you do step 4, the app shows a **Setup** screen instead of trying to
 connect with fake credentials.
